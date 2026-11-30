@@ -564,10 +564,8 @@ export async function POST(req: NextRequest) {
       select: { id: true, productId: true, warehouse: true, expiryDate: true, currentQty: true, unitPrice: true },
     });
     const invByProdAndWh = new Map<string, (typeof allInventories)[number]>();
-    const invByProdId = new Map<number, (typeof allInventories)[number]>();
     allInventories.forEach((inv) => {
       invByProdAndWh.set(`${inv.productId}||${inv.warehouse}`, inv);
-      if (!invByProdId.has(inv.productId)) invByProdId.set(inv.productId, inv);
     });
 
     const allPrices = await prisma.productPrice.findMany({
@@ -670,7 +668,7 @@ export async function POST(req: NextRequest) {
       const warehouse = product.warehouse || it.warehouse || '상온';
       const priceInput = Number(it.unitPrice) || 0;
       const key = `${product.id}||${warehouse}`;
-      const existInv = invByProdAndWh.get(key) || invByProdId.get(product.id);
+      const existInv = invByProdAndWh.get(key);
 
       const pPrices = pricesByPid.get(product.id) || [];
       const latestValid = pickLatestValidPrice(pPrices as any);

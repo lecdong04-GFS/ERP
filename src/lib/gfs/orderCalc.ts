@@ -638,7 +638,6 @@ export const EXCLUDED_ORDER_KEYWORDS = [
   '참치-사조대림',
   '다진맛김치(10kg*2pk)',
   '다진맛김치(10kg*2',
-  '오이피클랠리쉬',
   '순성)당근채',
 ];
 
@@ -673,8 +672,8 @@ export function isExcludedFromOrder(name?: string | null, targetDate?: string): 
   if (!name) return false;
   const lower = name.toLowerCase();
   const clean = lower.replace(/\s+/g, '');
-  // '[상온] 피클랠리쉬 (3KG * 6캔)' 등 단독 피클랠리쉬만 즉시 제외 ('늘푸른피클랠리쉬' 오매칭 방지)
   const cleanNoTag = clean.replace(/^\[[^\]]+\]/, '');
+  // '[상온] 피클랠리쉬 (3KG * 6캔)' 등 단독 피클랠리쉬만 제외 ('오이피클랠리쉬'는 정상 사용)
   if (cleanNoTag.startsWith('피클랠리쉬')) {
     return true;
   }

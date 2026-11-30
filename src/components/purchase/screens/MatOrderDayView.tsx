@@ -581,6 +581,8 @@ export const MatOrderDayView: React.FC = () => {
             partnerContact: r.partnerContact || '',
             isReplaced: Boolean(r.isReplaced),
             replacementNote: r.replacementNote || '',
+            consumedSinceSnap: Number(r.consumedSinceSnap) || 0,
+            snapAsOfDate: r.snapAsOfDate || '',
           };
         });
         setRows(loaded);

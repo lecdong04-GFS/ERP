@@ -183,6 +183,8 @@ export async function POST(req: NextRequest) {
 
     // N+1 쿼리 제거: 전체 품목 1회 조회 후 메모리 매칭
     const allProducts = await prisma.product.findMany({
+      where: { category: { notIn: ['완성품', '반제품'] } },
+      orderBy: [{ isUsed: 'desc' }, { id: 'asc' }],
       select: { id: true, productCode: true, name: true, category: true, warehouse: true, unit: true, spec: true },
     });
     const prodByCode = new Map(allProducts.map((p) => [p.productCode, p]));
@@ -205,9 +207,9 @@ export async function POST(req: NextRequest) {
       if (!rawCode && !productName) continue;
       const nmNorm = productName ? normName(productName) : '';
       const product =
+        (rawCode ? prodByCode.get(rawCode) : undefined) ||
         (productName ? prodByName.get(productName) : undefined) ||
         (nmNorm ? prodByNorm.get(nmNorm) : undefined) ||
-        (rawCode ? prodByCode.get(rawCode) : undefined) ||
         null;
       const qty = Number(r.currentQty) || 0;
       const price = Number(r.unitPrice) || 0;

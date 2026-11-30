@@ -355,7 +355,6 @@ export async function POST(req: NextRequest) {
                 unitPrice,
                 stockAmount: amount,
                 expiryDate,
-                lastInDate: stocktakeDate,
                 remark: r.remark || undefined,
               },
             });
@@ -372,7 +371,6 @@ export async function POST(req: NextRequest) {
                   unitPrice,
                   stockAmount: amount,
                   expiryDate,
-                  lastInDate: stocktakeDate,
                   remark: r.remark || undefined,
                 },
               });

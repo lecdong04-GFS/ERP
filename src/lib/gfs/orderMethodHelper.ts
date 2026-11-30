@@ -148,11 +148,12 @@ export function resolveOrderMethodInfo(params: {
       chosen = cold ? sorted[0] : sorted[sorted.length - 1];
       tempTag = cold ? '저온' : '상온';
     } else if (/대상/.test(supplier)) {
-      // 대상: 발주고 13시 vs 통합구매 14시
-      if (cold) {
-        chosen = sorted[0];
-      } else {
-        chosen = sorted[0];
+      // 대상: 저온(발주고 13시) vs 상온(통합구매 14시)
+      chosen = cold ? sorted[0] : sorted[sorted.length - 1];
+      tempTag = cold ? '저온' : '상온';
+      if (!cold && /통합구매|GS통합/i.test(raw)) {
+        finalChannel = '통합구매';
+        finalLabel = '통합구매';
       }
     } else {
       chosen = sorted[0];
