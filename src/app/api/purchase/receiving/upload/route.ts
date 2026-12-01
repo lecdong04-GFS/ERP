@@ -142,6 +142,7 @@ export async function POST(req: NextRequest) {
         }
 
         // 새 파트너 등록 필요 시 생성
+        let newPartnerSeq = 1;
         for (const [_, group] of grouped.entries()) {
           const pName = group.partnerName;
           if (!partnerMap.has(pName)) {
@@ -151,7 +152,7 @@ export async function POST(req: NextRequest) {
             if (found) {
               partnerMap.set(pName, found);
             } else {
-              const newId = `V${Date.now().toString().slice(-6)}${Math.floor(Math.random() * 100)}`;
+              const newId = `V${Date.now().toString().slice(-6)}${String(newPartnerSeq++).padStart(2, '0')}`;
               const created = await tx.partner.create({
                 data: {
                   id: newId,
@@ -160,6 +161,7 @@ export async function POST(req: NextRequest) {
                 },
               });
               partnerMap.set(pName, created);
+              allPartners.push(created);
             }
           }
         }
@@ -235,6 +237,14 @@ export async function POST(req: NextRequest) {
         }
         const lastSyncedInvPrice = new Map<number, number>();
         const ledgerCreates: any[] = [];
+        const poDetailCreates: any[] = [];
+        const dirtyPoDetailMap = new Map<number, { unit: string; receivedQty: number; remainQty: number }>();
+        const invCreates: any[] = [];
+        const dirtyInvMap = new Map<
+          number,
+          { currentQty: number; stockAmount: number; unitPrice: number; lastInDate: string; expiryDate: string; lotNo: string }
+        >();
+        let newProductSeq = 1;
 
         // 그룹별 Receiving 헤더 및 상세 생성
         let seq = 1;
@@ -301,7 +311,7 @@ export async function POST(req: NextRequest) {
             }
 
             if (!product) {
-              const pCode = `MAT-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 1000)}`;
+              const pCode = `MAT-${Date.now().toString().slice(-6)}-${String(newProductSeq++).padStart(3, '0')}`;
               product = await tx.product.create({
                 data: {
                   productCode: pCode,
@@ -415,36 +425,35 @@ export async function POST(req: NextRequest) {
               );
 
               if (!poDetail) {
-                const createdPod = await tx.purchaseOrderDetail.create({
-                  data: {
-                    purchaseOrderId: po.id,
-                    productId: product.id,
-                    productCode: product.productCode,
-                    productName: product.name,
-                    category: product.category,
-                    unit: savedUnit,
-                    orderQty,
-                    unitPrice: orderPrice,
-                    amount: detailAmount,
-                    receivedQty: item.recvQty,
-                    remainQty: Math.max(0, orderQty - item.recvQty),
-                  },
-                });
+                const newPodData = {
+                  purchaseOrderId: po.id,
+                  productId: product.id,
+                  productCode: product.productCode,
+                  productName: product.name,
+                  category: product.category,
+                  unit: savedUnit,
+                  orderQty,
+                  unitPrice: orderPrice,
+                  amount: detailAmount,
+                  receivedQty: item.recvQty,
+                  remainQty: Math.max(0, orderQty - item.recvQty),
+                };
+                poDetailCreates.push(newPodData);
                 if (!po.details) po.details = [];
-                po.details.push(createdPod);
+                po.details.push(newPodData);
               } else {
                 const newRecv = (poDetail.receivedQty || 0) + item.recvQty;
                 const newRemain = Math.max(0, (poDetail.orderQty || 0) - newRecv);
-                await tx.purchaseOrderDetail.update({
-                  where: { id: poDetail.id },
-                  data: {
-                    unit: poDetail.unit || savedUnit,
-                    receivedQty: newRecv,
-                    remainQty: newRemain,
-                  },
-                });
+                poDetail.unit = poDetail.unit || savedUnit;
                 poDetail.receivedQty = newRecv;
                 poDetail.remainQty = newRemain;
+                if (poDetail.id) {
+                  dirtyPoDetailMap.set(poDetail.id, {
+                    unit: poDetail.unit,
+                    receivedQty: newRecv,
+                    remainQty: newRemain,
+                  });
+                }
               }
             }
 
@@ -467,39 +476,40 @@ export async function POST(req: NextRequest) {
                 const finalUnitPrice =
                   bagBuyPrice > 0 ? bagBuyPrice : (Number(existingInv.unitPrice) || 0);
                 const nextStockAmount = Math.round(nextQty * finalUnitPrice);
-                await tx.inventory.update({
-                  where: { id: existingInv.id },
-                  data: {
+                existingInv.currentQty = nextQty;
+                existingInv.unitPrice = finalUnitPrice;
+                existingInv.stockAmount = nextStockAmount;
+                existingInv.lastInDate = groupDate;
+                existingInv.expiryDate = expiryDate;
+                existingInv.lotNo = lotNo;
+                if (existingInv.id) {
+                  dirtyInvMap.set(existingInv.id, {
                     currentQty: nextQty,
                     stockAmount: nextStockAmount,
                     unitPrice: finalUnitPrice,
                     lastInDate: groupDate,
                     expiryDate,
                     lotNo,
-                  },
-                });
-                existingInv.currentQty = nextQty;
-                existingInv.unitPrice = finalUnitPrice;
-                existingInv.stockAmount = nextStockAmount;
+                  });
+                }
               } else {
-                const createdInv = await tx.inventory.create({
-                  data: {
-                    productId: product.id,
-                    productCode: product.productCode,
-                    productName: product.name,
-                    category: product.category,
-                    lotNo,
-                    expiryDate,
-                    warehouse,
-                    currentQty: bagRecvQty,
-                    unit: product.unit || '봉',
-                    unitPrice: bagBuyPrice,
-                    stockAmount: Math.round(bagRecvQty * bagBuyPrice),
-                    lastInDate: groupDate,
-                  },
-                });
-                invMap.set(invKey, createdInv);
-                invByProdId.set(product.id, createdInv);
+                const newInvData = {
+                  productId: product.id,
+                  productCode: product.productCode,
+                  productName: product.name,
+                  category: product.category,
+                  lotNo,
+                  expiryDate,
+                  warehouse,
+                  currentQty: bagRecvQty,
+                  unit: product.unit || '봉',
+                  unitPrice: bagBuyPrice,
+                  stockAmount: Math.round(bagRecvQty * bagBuyPrice),
+                  lastInDate: groupDate,
+                };
+                invCreates.push(newInvData);
+                invMap.set(invKey, newInvData);
+                invByProdId.set(product.id, newInvData);
               }
             }
 
@@ -565,28 +575,56 @@ export async function POST(req: NextRequest) {
           totalImportedReceivings++;
         }
 
+        if (invCreates.length > 0) {
+          await tx.inventory.createMany({ data: invCreates });
+        }
+        const dirtyInvEntries = Array.from(dirtyInvMap.entries());
+        for (let i = 0; i < dirtyInvEntries.length; i += 15) {
+          await Promise.all(
+            dirtyInvEntries.slice(i, i + 15).map(([id, data]) =>
+              tx.inventory.update({ where: { id }, data })
+            )
+          );
+        }
+
+        if (poDetailCreates.length > 0) {
+          await tx.purchaseOrderDetail.createMany({ data: poDetailCreates });
+        }
+        const dirtyPoEntries = Array.from(dirtyPoDetailMap.entries());
+        for (let i = 0; i < dirtyPoEntries.length; i += 15) {
+          await Promise.all(
+            dirtyPoEntries.slice(i, i + 15).map(([id, data]) =>
+              tx.purchaseOrderDetail.update({ where: { id }, data })
+            )
+          );
+        }
+
         if (ledgerCreates.length > 0) {
           await tx.materialLedger.createMany({ data: ledgerCreates });
         }
 
-        // 발주 연동(syncPo) 시 모든 수정/생성된 PO 헤더의 총액 및 입수상태를 상세 합계 기준으로 재계산
+        // 발주 연동(syncPo) 시 모든 수정/생성된 PO 헤더의 총액 및 입수상태를 메모리 상세 합계 기준으로 재계산
         if (options.syncPo) {
-          for (const po of poMap.values()) {
-            const allDetails = await tx.purchaseOrderDetail.findMany({
-              where: { purchaseOrderId: po.id },
-            });
-            const sumAmount = Math.round(
-              allDetails.reduce((s, d) => s + (Number(d.amount) || 0), 0)
+          const poList = Array.from(poMap.values());
+          for (let i = 0; i < poList.length; i += 15) {
+            await Promise.all(
+              poList.slice(i, i + 15).map((po) => {
+                const allDetails = po.details || [];
+                const sumAmount = Math.round(
+                  allDetails.reduce((s: number, d: any) => s + (Number(d.amount) || 0), 0)
+                );
+                const allDone =
+                  allDetails.length > 0 && allDetails.every((d: any) => (d.remainQty || 0) <= 0);
+                const anyRecv = allDetails.some((d: any) => (d.receivedQty || 0) > 0);
+                return tx.purchaseOrder.update({
+                  where: { id: po.id },
+                  data: {
+                    totalAmount: sumAmount,
+                    status: allDone ? '입고완료' : anyRecv ? '부분입고' : '발주',
+                  },
+                });
+              })
             );
-            const allDone = allDetails.length > 0 && allDetails.every((d) => (d.remainQty || 0) <= 0);
-            const anyRecv = allDetails.some((d) => (d.receivedQty || 0) > 0);
-            await tx.purchaseOrder.update({
-              where: { id: po.id },
-              data: {
-                totalAmount: sumAmount,
-                status: allDone ? '입고완료' : anyRecv ? '부분입고' : '발주',
-              },
-            });
           }
         }
       },
