@@ -199,17 +199,45 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // [캐싱 3] 발주서(PO) 사전 조회
+        // [캐싱 3] 발주서(PO) 사전 조회 (명시된 orderNo + 미입고 대기 중인 기존 발주서 일괄 조회)
         const orderNos = Array.from(
           new Set(rows.map((r) => (r.orderNo || '').trim()).filter(Boolean))
         );
-        const existingPos = await tx.purchaseOrder.findMany({
-          where: { orderNo: { in: orderNos } },
-          include: { details: true },
-        });
+        const poOrConditions: any[] = [];
+        if (orderNos.length > 0) {
+          poOrConditions.push({ orderNo: { in: orderNos } });
+        }
+        if (options.syncPo) {
+          poOrConditions.push({
+            status: { notIn: ['발주취소', '취소', '입고완료'] },
+            details: { some: { remainQty: { gt: 0 } } },
+          });
+        }
+        const existingPos =
+          poOrConditions.length > 0
+            ? await tx.purchaseOrder.findMany({
+                where: { OR: poOrConditions },
+                include: { details: true },
+                orderBy: [{ orderDate: 'asc' }, { id: 'asc' }],
+              })
+            : [];
         const poMap = new Map<string, any>();
+        const syncedPoMap = new Map<string, any>();
+        const pendingDetailsByProductId = new Map<number, Array<{ po: any; detail: any }>>();
         for (const po of existingPos) {
           poMap.set(po.orderNo, po);
+          if (orderNos.includes(po.orderNo)) {
+            syncedPoMap.set(po.orderNo, po);
+          }
+          if (!['발주취소', '취소', '입고완료'].includes(po.status)) {
+            for (const d of po.details || []) {
+              if ((d.remainQty || 0) > 0) {
+                const list = pendingDetailsByProductId.get(d.productId) || [];
+                list.push({ po, detail: d });
+                pendingDetailsByProductId.set(d.productId, list);
+              }
+            }
+          }
         }
 
         // [캐싱 4] 재고(Inventory) 사전 조회 (품목당 정본 1행 우선 매칭으로 중복 창고 행 생성 원천 차단)
@@ -416,6 +444,7 @@ export async function POST(req: NextRequest) {
                 });
                 poMap.set(orderNo, po);
               }
+              syncedPoMap.set(orderNo, po);
 
               // PurchaseOrderDetail 확인 또는 생성
               const poDetail = po.details?.find((d: any) => d.productId === product.id);
@@ -457,6 +486,36 @@ export async function POST(req: NextRequest) {
                     receivedQty: newRecv,
                     remainQty: newRemain,
                   });
+                }
+              }
+            } else if (options.syncPo && item.recvQty > 0) {
+              // 발주번호가 없는 엑셀 업로드 시 동일 품목의 미입고 발주(FIFO) 자동 차감 연동
+              const candidates = pendingDetailsByProductId.get(product.id);
+              if (candidates && candidates.length > 0) {
+                const samePartner = candidates.filter(
+                  (c) => c.po.partnerId === partnerId && (c.po.orderDate || '') <= groupDate && (c.detail.remainQty || 0) > 0
+                );
+                const anyPartner = candidates.filter(
+                  (c) => (c.po.orderDate || '') <= groupDate && (c.detail.remainQty || 0) > 0
+                );
+                const orderedCandidates = samePartner.length > 0 ? samePartner : anyPartner;
+                let remainingToDeduct = item.recvQty;
+                for (const { po, detail } of orderedCandidates) {
+                  if (remainingToDeduct <= 0) break;
+                  const avail = Number(detail.remainQty) || 0;
+                  if (avail <= 0) continue;
+                  const deduct = Math.min(remainingToDeduct, avail);
+                  const newRecv = (Number(detail.receivedQty) || 0) + deduct;
+                  const newRemain = Math.max(0, (Number(detail.orderQty) || 0) - newRecv);
+                  detail.receivedQty = newRecv;
+                  detail.remainQty = newRemain;
+                  dirtyPoDetailMap.set(detail.id, {
+                    unit: detail.unit || savedUnit,
+                    receivedQty: newRecv,
+                    remainQty: newRemain,
+                  });
+                  syncedPoMap.set(po.orderNo, po);
+                  remainingToDeduct -= deduct;
                 }
               }
             }
@@ -649,7 +708,7 @@ export async function POST(req: NextRequest) {
 
         // 발주 연동(syncPo) 시 모든 수정/생성된 PO 헤더의 총액 및 입수상태를 메모리 상세 합계 기준으로 재계산
         if (options.syncPo) {
-          const poList = Array.from(poMap.values());
+          const poList = Array.from(syncedPoMap.values());
           for (let i = 0; i < poList.length; i += 15) {
             await Promise.all(
               poList.slice(i, i + 15).map((po) => {
