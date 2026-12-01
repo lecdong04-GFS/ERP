@@ -235,7 +235,11 @@ export async function POST(req: NextRequest) {
           if (list) list.push(pr);
           else pricesByProductId.set(pr.productId, [pr]);
         }
-        const lastSyncedInvPrice = new Map<number, number>();
+        const priceCreates: any[] = [];
+        const dirtyPriceMap = new Map<number, { purchasePrice: number; remark: string }>();
+        const invPriceSyncMap = new Map<number, number>();
+        const receivingHeaders: any[] = [];
+        const pendingReceivingDetails: { receivingNo: string; detail: any }[] = [];
         const ledgerCreates: any[] = [];
         const poDetailCreates: any[] = [];
         const dirtyPoDetailMap = new Map<number, { unit: string; receivedQty: number; remainQty: number }>();
@@ -357,39 +361,39 @@ export async function POST(req: NextRequest) {
             if (options.updatePrice && bagBuyPrice > 0) {
               const latestPrices = (pricesByProductId.get(product.id) || []).slice(0, 10);
               const curMasterBag = pickLatestValidPurchasePrice(latestPrices);
-              if (Math.abs(curMasterBag - bagBuyPrice) > 0.01) {
+              const priceChanged = Math.abs(curMasterBag - bagBuyPrice) > 0.01;
+              if (priceChanged) {
                 const sameDay = latestPrices.find(
                   (pr) => normalizeDate(pr.effectiveDate) === groupDate
                 );
+                const priceRemark = `입고파일 단가수정 반영 (${groupDate})`;
                 if (sameDay) {
-                  await tx.productPrice.update({
-                    where: { id: sameDay.id },
-                    data: {
-                      purchasePrice: bagBuyPrice,
-                      remark: `입고파일 단가수정 반영 (${groupDate})`,
-                    },
-                  });
                   sameDay.purchasePrice = bagBuyPrice;
-                } else {
-                  const createdPrice = await tx.productPrice.create({
-                    data: {
-                      productId: product.id,
+                  if (sameDay.id) {
+                    dirtyPriceMap.set(sameDay.id, {
                       purchasePrice: bagBuyPrice,
-                      effectiveDate: groupDate,
-                      remark: `입고파일 단가수정 반영 (${groupDate})`,
-                    },
-                  });
+                      remark: priceRemark,
+                    });
+                  }
+                } else {
+                  const newPriceData = {
+                    productId: product.id,
+                    purchasePrice: bagBuyPrice,
+                    effectiveDate: groupDate,
+                    remark: priceRemark,
+                  };
+                  priceCreates.push(newPriceData);
                   const list = pricesByProductId.get(product.id);
-                  if (list) list.unshift(createdPrice);
-                  else pricesByProductId.set(product.id, [createdPrice]);
+                  if (list) list.unshift(newPriceData as any);
+                  else pricesByProductId.set(product.id, [newPriceData as any]);
                 }
               }
-              if (lastSyncedInvPrice.get(product.id) !== bagBuyPrice) {
-                await tx.inventory.updateMany({
-                  where: { productId: product.id },
-                  data: { unitPrice: bagBuyPrice },
-                });
-                lastSyncedInvPrice.set(product.id, bagBuyPrice);
+              const existingProdInv = invByProdId.get(product.id);
+              if (
+                existingProdInv?.id &&
+                (priceChanged || Math.abs((Number(existingProdInv.unitPrice) || 0) - bagBuyPrice) > 0.01)
+              ) {
+                invPriceSyncMap.set(product.id, bagBuyPrice);
               }
             }
 
@@ -556,23 +560,63 @@ export async function POST(req: NextRequest) {
             totalImportedDetails++;
           }
 
-          // Receiving 마스터 전표 레코드 생성
-          await tx.receiving.create({
-            data: {
-              receivingNo,
-              receivingDate: groupDate,
-              partnerId,
-              partnerName: group.partnerName,
-              status: '입고완료',
-              totalAmount: groupTotalAmt,
-              remark: `[입고현황 파일 업로드] 총 ${detailCreates.length}개 품목 정상 검수 완료`,
-              details: {
-                create: detailCreates,
-              },
-            },
+          // Receiving 마스터 전표 및 상세 배치 큐 적재
+          receivingHeaders.push({
+            receivingNo,
+            receivingDate: groupDate,
+            partnerId,
+            partnerName: group.partnerName,
+            status: '입고완료',
+            totalAmount: groupTotalAmt,
+            remark: `[입고현황 파일 업로드] 총 ${detailCreates.length}개 품목 정상 검수 완료`,
           });
+          for (const d of detailCreates) {
+            pendingReceivingDetails.push({ receivingNo, detail: d });
+          }
 
           totalImportedReceivings++;
+        }
+
+        if (receivingHeaders.length > 0) {
+          await tx.receiving.createMany({ data: receivingHeaders });
+          const createdReceivings = await tx.receiving.findMany({
+            where: { receivingNo: { in: receivingHeaders.map((h) => h.receivingNo) } },
+            select: { id: true, receivingNo: true },
+          });
+          const recvIdByNo = new Map<string, number>();
+          for (const r of createdReceivings) {
+            recvIdByNo.set(r.receivingNo, r.id);
+          }
+          const detailRows = pendingReceivingDetails
+            .map((item) => {
+              const receivingId = recvIdByNo.get(item.receivingNo);
+              return receivingId ? { receivingId, ...item.detail } : null;
+            })
+            .filter(Boolean);
+          if (detailRows.length > 0) {
+            await tx.receivingDetail.createMany({ data: detailRows });
+          }
+        }
+
+        if (priceCreates.length > 0) {
+          await tx.productPrice.createMany({ data: priceCreates });
+        }
+        const dirtyPriceEntries = Array.from(dirtyPriceMap.entries());
+        for (let i = 0; i < dirtyPriceEntries.length; i += 15) {
+          await Promise.all(
+            dirtyPriceEntries.slice(i, i + 15).map(([id, data]) =>
+              tx.productPrice.update({ where: { id }, data })
+            )
+          );
+        }
+
+        const invPriceEntries = Array.from(invPriceSyncMap.entries());
+        for (let i = 0; i < invPriceEntries.length; i += 15) {
+          await Promise.all(
+            invPriceEntries.slice(i, i + 15).map(([productId, unitPrice]) =>
+              tx.inventory.updateMany({ where: { productId }, data: { unitPrice } })
+            )
+          );
         }
 
         if (invCreates.length > 0) {
