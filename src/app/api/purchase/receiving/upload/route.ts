@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+
+export const maxDuration = 60;
 import { requireSession } from '@/lib/apiAuth';
 import { kstToday, makeDocNo } from '@/lib/kst';
 import { normName } from '@/lib/gfs/norm';
@@ -219,6 +221,21 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        // [캐싱 5] 구매단가(ProductPrice) 사전 조회
+        const allPrices = options.updatePrice
+          ? await tx.productPrice.findMany({
+              orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }],
+            })
+          : [];
+        const pricesByProductId = new Map<number, typeof allPrices>();
+        for (const pr of allPrices) {
+          const list = pricesByProductId.get(pr.productId);
+          if (list) list.push(pr);
+          else pricesByProductId.set(pr.productId, [pr]);
+        }
+        const lastSyncedInvPrice = new Map<number, number>();
+        const ledgerCreates: any[] = [];
+
         // 그룹별 Receiving 헤더 및 상세 생성
         let seq = 1;
         for (const [_, group] of grouped.entries()) {
@@ -328,11 +345,7 @@ export async function POST(req: NextRequest) {
 
             // 구매단가 최신화 (ProductPrice: 변동 시에만 봉단가 기준 추가 + 동일 품목 전체 재고 단가 동기화)
             if (options.updatePrice && bagBuyPrice > 0) {
-              const latestPrices = await tx.productPrice.findMany({
-                where: { productId: product.id },
-                orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }],
-                take: 10,
-              });
+              const latestPrices = (pricesByProductId.get(product.id) || []).slice(0, 10);
               const curMasterBag = pickLatestValidPurchasePrice(latestPrices);
               if (Math.abs(curMasterBag - bagBuyPrice) > 0.01) {
                 const sameDay = latestPrices.find(
@@ -346,8 +359,9 @@ export async function POST(req: NextRequest) {
                       remark: `입고파일 단가수정 반영 (${groupDate})`,
                     },
                   });
+                  sameDay.purchasePrice = bagBuyPrice;
                 } else {
-                  await tx.productPrice.create({
+                  const createdPrice = await tx.productPrice.create({
                     data: {
                       productId: product.id,
                       purchasePrice: bagBuyPrice,
@@ -355,12 +369,18 @@ export async function POST(req: NextRequest) {
                       remark: `입고파일 단가수정 반영 (${groupDate})`,
                     },
                   });
+                  const list = pricesByProductId.get(product.id);
+                  if (list) list.unshift(createdPrice);
+                  else pricesByProductId.set(product.id, [createdPrice]);
                 }
               }
-              await tx.inventory.updateMany({
-                where: { productId: product.id },
-                data: { unitPrice: bagBuyPrice },
-              });
+              if (lastSyncedInvPrice.get(product.id) !== bagBuyPrice) {
+                await tx.inventory.updateMany({
+                  where: { productId: product.id },
+                  data: { unitPrice: bagBuyPrice },
+                });
+                lastSyncedInvPrice.set(product.id, bagBuyPrice);
+              }
             }
 
             // 발주서 연동 (PurchaseOrder / PurchaseOrderDetail: 박스 수량 및 박스 단가 기준)
@@ -483,29 +503,27 @@ export async function POST(req: NextRequest) {
               }
             }
 
-            // 자재수불부 (MaterialLedger: 봉 수량 및 봉 단가 기준)
+            // 자재수불부 (MaterialLedger: 봉 수량 및 봉 단가 기준 배치 등록)
             if (options.createLedger && item.recvQty > 0) {
               const curInv = invByProdId.get(product.id);
               const ledgerCurQty = curInv ? curInv.currentQty : bagRecvQty;
-              await tx.materialLedger.create({
-                data: {
-                  ledgerDate: groupDate,
-                  productId: product.id,
-                  productCode: product.productCode,
-                  productName: product.name,
-                  category: product.category,
-                  unit: product.unit || '봉',
-                  carryOverQty: 0,
-                  inQty: bagRecvQty,
-                  outQty: 0,
-                  adjustQty: 0,
-                  currentQty: ledgerCurQty,
-                  unitPrice: bagBuyPrice,
-                  stockAmount: Math.round(ledgerCurQty * bagBuyPrice),
-                  txnType: '정규입고',
-                  refNo: receivingNo,
-                  remark: `[파일업로드] ${group.partnerName} (${cleanName}, 차량:${item.carNo || '-'}, 온도:${item.carTemp || '-'})`,
-                },
+              ledgerCreates.push({
+                ledgerDate: groupDate,
+                productId: product.id,
+                productCode: product.productCode,
+                productName: product.name,
+                category: product.category,
+                unit: product.unit || '봉',
+                carryOverQty: 0,
+                inQty: bagRecvQty,
+                outQty: 0,
+                adjustQty: 0,
+                currentQty: ledgerCurQty,
+                unitPrice: bagBuyPrice,
+                stockAmount: Math.round(ledgerCurQty * bagBuyPrice),
+                txnType: '정규입고',
+                refNo: receivingNo,
+                remark: `[파일업로드] ${group.partnerName} (${cleanName}, 차량:${item.carNo || '-'}, 온도:${item.carTemp || '-'})`,
               });
             }
 
@@ -545,6 +563,10 @@ export async function POST(req: NextRequest) {
           });
 
           totalImportedReceivings++;
+        }
+
+        if (ledgerCreates.length > 0) {
+          await tx.materialLedger.createMany({ data: ledgerCreates });
         }
 
         // 발주 연동(syncPo) 시 모든 수정/생성된 PO 헤더의 총액 및 입수상태를 상세 합계 기준으로 재계산
