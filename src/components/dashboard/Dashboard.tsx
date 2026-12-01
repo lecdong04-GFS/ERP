@@ -297,11 +297,10 @@ export const Dashboard: React.FC = () => {
               </span>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-lg border text-[11.5px] font-black font-mono shrink-0 ${
-                expectedPoAmount === 0 && actualPoAmount > 0
+              className={`px-2 py-0.5 rounded-lg border text-[11.5px] font-black font-mono shrink-0 ${expectedPoAmount === 0 && actualPoAmount > 0
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   : 'bg-amber-50 border-amber-200 text-amber-900'
-              }`}
+                }`}
             >
               {actualPoAmount + expectedPoAmount > 0
                 ? expectedPoAmount === 0
@@ -402,14 +401,14 @@ export const Dashboard: React.FC = () => {
                   const theme = whName.includes('냉장1')
                     ? { bg: 'bg-sky-50/50 border-sky-200', badge: 'bg-white text-sky-800 border-sky-200', bar: 'bg-sky-500', dot: 'bg-sky-500' }
                     : whName.includes('냉장2')
-                    ? { bg: 'bg-blue-50/50 border-blue-200', badge: 'bg-white text-blue-800 border-blue-200', bar: 'bg-blue-600', dot: 'bg-blue-600' }
-                    : whName.includes('냉동')
-                    ? { bg: 'bg-cyan-50/50 border-cyan-200', badge: 'bg-white text-cyan-800 border-cyan-200', bar: 'bg-cyan-500', dot: 'bg-cyan-500' }
-                    : whName.includes('상온')
-                    ? { bg: 'bg-amber-50/50 border-amber-200', badge: 'bg-white text-amber-800 border-amber-200', bar: 'bg-amber-500', dot: 'bg-amber-500' }
-                    : whName.includes('부자재')
-                    ? { bg: 'bg-purple-50/50 border-purple-200', badge: 'bg-white text-purple-800 border-purple-200', bar: 'bg-purple-500', dot: 'bg-purple-500' }
-                    : { bg: 'bg-slate-50 border-slate-200', badge: 'bg-white text-slate-700 border-slate-200', bar: 'bg-slate-500', dot: 'bg-slate-400' };
+                      ? { bg: 'bg-blue-50/50 border-blue-200', badge: 'bg-white text-blue-800 border-blue-200', bar: 'bg-blue-600', dot: 'bg-blue-600' }
+                      : whName.includes('냉동')
+                        ? { bg: 'bg-cyan-50/50 border-cyan-200', badge: 'bg-white text-cyan-800 border-cyan-200', bar: 'bg-cyan-500', dot: 'bg-cyan-500' }
+                        : whName.includes('상온')
+                          ? { bg: 'bg-amber-50/50 border-amber-200', badge: 'bg-white text-amber-800 border-amber-200', bar: 'bg-amber-500', dot: 'bg-amber-500' }
+                          : whName.includes('부자재')
+                            ? { bg: 'bg-purple-50/50 border-purple-200', badge: 'bg-white text-purple-800 border-purple-200', bar: 'bg-purple-500', dot: 'bg-purple-500' }
+                            : { bg: 'bg-slate-50 border-slate-200', badge: 'bg-white text-slate-700 border-slate-200', bar: 'bg-slate-500', dot: 'bg-slate-400' };
                   const amt = Math.round(w.amount || 0);
                   const pct = warehouseTotal > 0 ? Math.min(100, Math.round((amt / warehouseTotal) * 100)) : 0;
                   return (
@@ -498,32 +497,31 @@ export const Dashboard: React.FC = () => {
                   const statusLabel = isAllDone
                     ? '발주완료'
                     : isOverdue
-                    ? '마감경과'
-                    : isUrgent
-                    ? `${diffMin}분 남음`
-                    : diffMin != null
-                    ? `${Math.floor(diffMin / 60)}시간 ${diffMin % 60}분 남음`
-                    : '수시';
+                      ? '마감경과'
+                      : isUrgent
+                        ? `${diffMin}분 남음`
+                        : diffMin != null
+                          ? `${Math.floor(diffMin / 60)}시간 ${diffMin % 60}분 남음`
+                          : '수시';
 
                   const statusCls = isAllDone
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : isOverdue
-                    ? 'bg-rose-50 text-rose-700 border-rose-200'
-                    : isUrgent
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : 'bg-slate-100 text-slate-700 border-slate-200';
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : isUrgent
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-slate-100 text-slate-700 border-slate-200';
 
                   return (
                     <div
                       key={slot.slot}
                       onClick={() => navigate('pur-mat-order-day')}
-                      className={`px-3 py-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
-                        isUrgent
+                      className={`px-3 py-2 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${isUrgent
                           ? 'bg-amber-50/60 border-amber-300 hover:bg-amber-50'
                           : isOverdue
-                          ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50/70'
-                          : 'bg-slate-50/60 border-slate-200 hover:bg-slate-100/70'
-                      }`}
+                            ? 'bg-rose-50/40 border-rose-200 hover:bg-rose-50/70'
+                            : 'bg-slate-50/60 border-slate-200 hover:bg-slate-100/70'
+                        }`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">

@@ -115,7 +115,7 @@ export async function GET(req: NextRequest) {
       take: 60,
     });
     const rawOrderDates = orderDateRows.map((r) => r.orderDate).filter(Boolean);
-    const availableDates = Array.from(new Set(['2026-11-08', '2026-11-07', ...rawOrderDates]));
+    const availableDates = Array.from(new Set(['2026-11-28', '2026-11-08', '2026-11-07', ...rawOrderDates]));
 
     // ── 1. DB에 저장된 최종 확정 생산실적(ProductionResult) 확인 ──
     const dbResults = await prisma.productionResult.findMany({
@@ -321,7 +321,9 @@ export async function GET(req: NextRequest) {
       success: true,
       date,
       source: 'CANONICAL_TEMPLATE',
-      sourceLabel: date === '2026-11-07'
+      sourceLabel: date === '2026-11-28'
+        ? 'GFS 2026-11-28(토) 생산일보 정본 (47,122개)'
+        : date === '2026-11-07'
         ? 'GFS 2026-11-07(토) 생산일보 정본 (특판 5,000개 수주 포함)'
         : 'GFS 2026-11-08(일) 생산일보 정본 템플릿 연동',
       issueMemo: canonical.issueMemo,

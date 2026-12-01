@@ -33,7 +33,7 @@ import { erpConfirm } from '@/context/ConfirmContext';
 
 export const ProductionResultStatusView: React.FC = () => {
   const { openPrintModal } = usePrintReport();
-  const [baseDate, setBaseDate] = useState('2026-11-08');
+  const [baseDate, setBaseDate] = useState('2026-11-28');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | '삼각' | '줄김밥' | '도시락' | '조리빵' | '특판'>('ALL');
   const [viewMode, setViewMode] = useState<'SUMMARY' | 'SHIFT1' | 'SHIFT2' | 'FULL'>('SUMMARY');
   const [searchKeyword, setSearchKeyword] = useState('');
@@ -450,10 +450,11 @@ export const ProductionResultStatusView: React.FC = () => {
               }}
               className="font-mono text-[11px] font-bold text-blue-900 bg-transparent outline-none cursor-pointer max-w-[210px]"
             >
+              <option value="2026-11-28">2026-11-28 (11/28 토 정본 47,122개)</option>
               <option value="2026-11-08">2026-11-08 (11/8 일 정본 59,676개)</option>
               <option value="2026-11-07">2026-11-07 (11/7 토 정본 55,119개 - 특판포함)</option>
               {availableDates
-                .filter((d) => d !== '2026-11-08' && d !== '2026-11-07')
+                .filter((d) => d !== '2026-11-28' && d !== '2026-11-08' && d !== '2026-11-07')
                 .map((d) => (
                   <option key={d} value={d}>
                     {d} (수주 실데이터)
@@ -482,7 +483,7 @@ export const ProductionResultStatusView: React.FC = () => {
           ) : (
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 border border-blue-400 rounded text-blue-900 text-[11px] font-bold shadow-2xs">
               <Sparkles size={12} className="text-blue-600" />
-              <span>📋 {baseDate === '2026-11-07' ? '11/7 토 정본 (특판 5,000개 포함)' : '11/8 일 정본 템플릿'}</span>
+              <span>📋 {baseDate === '2026-11-28' ? '11/28 토 정본 (47,122개)' : baseDate === '2026-11-07' ? '11/7 토 정본 (특판 5,000개 포함)' : '11/8 일 정본 템플릿'}</span>
             </div>
           )}
 
