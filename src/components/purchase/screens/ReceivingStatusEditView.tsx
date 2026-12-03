@@ -828,92 +828,30 @@ export const ReceivingStatusEditView: React.FC = () => {
   };
 
   // ── 12-2. 원·부자재 입고관리대장 (GFS-S-600-01) 출력 ──
-  // ★ 해당 날짜(targetDate)에 실제 입고될 품목(D-1/D-2 리드타임 기반 입고예정일 일치) 또는 당일 확정 입고분만 출력
+  // ★ 해당 날짜(targetDate)의 [확정 입고분 + 미입고 예정분(D-1/D-2·입고희망일 기준)]을 한 장표로 통합 출력
   const handlePrintReceivingLedger = () => {
     const isExpected = viewMode === 'expected';
     const targetDate = isExpected ? expectedTargetDate || todayStr : endDate || todayStr;
     const kw = keyword.trim().toLowerCase();
 
-    let ledgerItems: Array<{
-      orderDate: string;
-      productName: string;
-      spec: string;
-      unit: string;
-      totalQty: number;
-      shortageQty: number;
-      expiryDate: string;
-      carTemp: string;
-      markStatus: string;
-      lookStatus: string;
-      carClean: string;
-      totalJudge: string;
-      remark: string;
-    }> = [];
-
-    if (isExpected) {
-      // 입고예정 모드: 반드시 targetDate(그날 입고예정일)에 해당하는 품목만 엄격 필터링 (D-1/D-2 반영)
-      const dayPending = pendingRows
-        .filter((p) => {
-          if (p.expectedDeliveryDate !== targetDate) return false;
-          if (supplierFilter !== 'ALL' && p.partnerName !== supplierFilter) return false;
-          if (kw) {
-            const hit =
-              p.productName.toLowerCase().includes(kw) ||
-              p.productCode.toLowerCase().includes(kw) ||
-              p.orderNo.toLowerCase().includes(kw) ||
-              p.partnerName.toLowerCase().includes(kw) ||
-              p.warehouse.toLowerCase().includes(kw);
-            if (!hit) return false;
-          }
-          return true;
-        })
-        .sort(
-          (a, b) =>
-            a.partnerName.localeCompare(b.partnerName) ||
-            a.productName.localeCompare(b.productName)
-        );
-
-      if (dayPending.length === 0) {
-        alert(`${targetDate}에 입고 예정인 품목이 없습니다. 입고예정일을 확인해 주세요.`);
-        return;
-      }
-
-      ledgerItems = dayPending.map((r) => ({
-        orderDate: r.orderDate || targetDate,
-        productName: r.productName,
-        spec: r.packUnit > 1 ? `${r.packUnit}${r.unit}` : '',
-        unit: r.unit || 'box',
-        totalQty: r.remainQty,
-        shortageQty: 0,
-        expiryDate: '',
-        carTemp: '',
-        markStatus: '',
-        lookStatus: '',
-        carClean: '',
-        totalJudge: '',
-        remark: r.partnerName,
-      }));
-    } else {
-      // 입고현황 모드: 기간 조회(7일 등) 상태여도 targetDate(종료일) 당일 입고분만 엄격 필터링
-      const dayReceived = filteredRows
-        .filter((r) => r.status !== '취소' && r.receivingDate === targetDate)
-        .sort(
-          (a, b) =>
-            a.partnerName.localeCompare(b.partnerName) ||
-            a.productName.localeCompare(b.productName)
-        );
-
-      if (dayReceived.length === 0) {
-        const expectedOnDay = pendingRows.filter((p) => p.expectedDeliveryDate === targetDate).length;
-        alert(
-          expectedOnDay > 0
-            ? `${targetDate} 확정 입고 내역이 없습니다.\n상단 [입고 예정] 탭에서 ${targetDate} 예정 품목(${expectedOnDay}건)으로 입고관리대장을 출력해 주세요.`
-            : `${targetDate} 입고 확정 데이터가 없습니다. 조회 종료일을 확인해 주세요.`
-        );
-        return;
-      }
-
-      ledgerItems = dayReceived.map((r) => ({
+    // 1) 당일 확정 입고분 (receivingDate === targetDate)
+    const dayReceived = rows
+      .filter((r) => {
+        if (r.status === '취소') return false;
+        if (r.receivingDate !== targetDate) return false;
+        if (supplierFilter !== 'ALL' && r.partnerName !== supplierFilter) return false;
+        if (kw) {
+          const hit =
+            r.productName.toLowerCase().includes(kw) ||
+            r.productCode.toLowerCase().includes(kw) ||
+            r.receivingNo.toLowerCase().includes(kw) ||
+            r.partnerName.toLowerCase().includes(kw) ||
+            r.warehouse.toLowerCase().includes(kw);
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .map((r) => ({
         orderDate: r.receivingDate,
         productName: r.productName,
         spec: r.spec || (r.packUnit > 1 ? `${r.packUnit}${r.unit}` : ''),
@@ -928,6 +866,49 @@ export const ReceivingStatusEditView: React.FC = () => {
         totalJudge: r.totalJudge,
         remark: r.partnerName || r.remark,
       }));
+
+    // 2) 당일 미입고 예정분 (expectedDeliveryDate === targetDate)
+    const dayPending = pendingRows
+      .filter((p) => {
+        if (p.expectedDeliveryDate !== targetDate) return false;
+        if (supplierFilter !== 'ALL' && p.partnerName !== supplierFilter) return false;
+        if (kw) {
+          const hit =
+            p.productName.toLowerCase().includes(kw) ||
+            p.productCode.toLowerCase().includes(kw) ||
+            p.orderNo.toLowerCase().includes(kw) ||
+            p.partnerName.toLowerCase().includes(kw) ||
+            p.warehouse.toLowerCase().includes(kw);
+          if (!hit) return false;
+        }
+        return true;
+      })
+      .map((r) => ({
+        orderDate: r.orderDate || targetDate,
+        productName: r.productName,
+        spec: r.packUnit > 1 ? `${r.packUnit}${r.unit}` : '',
+        unit: r.unit || 'box',
+        totalQty: r.remainQty,
+        shortageQty: 0,
+        expiryDate: '',
+        carTemp: '',
+        markStatus: '',
+        lookStatus: '',
+        carClean: '',
+        totalJudge: '',
+        remark: r.partnerName,
+      }));
+
+    // 당일 확정 + 예정 통합 후 거래처명 → 품목명 순 정렬
+    const ledgerItems = [...dayReceived, ...dayPending].sort(
+      (a, b) =>
+        (a.remark || '').localeCompare(b.remark || '') ||
+        a.productName.localeCompare(b.productName)
+    );
+
+    if (ledgerItems.length === 0) {
+      alert(`${targetDate}에 입고 예정이거나 확정 입고된 품목이 없습니다. 날짜를 확인해 주세요.`);
+      return;
     }
 
     const win = window.open('', '_blank', 'width=1280,height=860');
@@ -1206,9 +1187,9 @@ export const ReceivingStatusEditView: React.FC = () => {
             <button
               type="button"
               onClick={handlePrintReceivingLedger}
-              disabled={viewMode === 'expected' ? filteredPendingRows.length === 0 : filteredRows.length === 0}
+              disabled={rows.length === 0 && pendingRows.length === 0}
               className="h-9 px-3.5 rounded-lg border border-slate-800 bg-slate-900 hover:bg-slate-800 text-white font-bold text-[13px] flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-40"
-              title="원·부자재 입고관리대장(GFS-S-600-01) 공식 양식으로 인쇄/PDF 저장합니다"
+              title="해당 날짜의 확정 입고분 + 입고 예정분을 합쳐 원·부자재 입고관리대장(GFS-S-600-01)으로 출력합니다"
             >
               <Printer size={14} />
               <span>입고관리대장</span>
