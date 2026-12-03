@@ -110,9 +110,10 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
         where: { orderDate: { startsWith: thisYear }, status: { not: '취소' } },
         select: { orderDate: true, totalAmount: true, totalQty: true },
       }),
-      prisma.purchaseOrder.findMany({
-        where: { orderDate: { startsWith: thisYear } },
-        select: { orderDate: true, totalAmount: true },
+      // 실제 매입액은 발주서(ERP PO + 외부 pc/wh 이중합산 방지)가 아닌 확정 입고(Receiving, 취소 제외) 기준으로 집계
+      prisma.receiving.findMany({
+        where: { receivingDate: { startsWith: thisYear }, status: { not: '취소' } },
+        select: { receivingDate: true, totalAmount: true },
       }),
       prisma.workOrder.findMany({
         where: { workDate: { startsWith: thisYear } },
@@ -201,7 +202,7 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
     const todayOrders = yearSalesRows.filter((o) => o.orderDate === today);
     const yesterdayOrders = yearSalesRows.filter((o) => o.orderDate === yesterday);
     const weekSales = yearSalesRows.filter((o) => o.orderDate >= weekAgo && o.orderDate <= today);
-    const weekPurchase = yearPurchaseRows.filter((o) => o.orderDate >= weekAgo && o.orderDate <= today);
+    const weekPurchase = yearPurchaseRows.filter((o) => o.receivingDate >= weekAgo && o.receivingDate <= today);
     const weekWork = yearWorkRows.filter((w) => w.workDate >= weekAgo && w.workDate <= today);
     const todayWorkOrders = yearWorkRows.filter((w) => w.workDate === today);
 
@@ -209,8 +210,8 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
       .filter((o) => inMonth(o.orderDate))
       .map((o) => ({ date: o.orderDate, amount: o.totalAmount }));
     const purchaseRows = yearPurchaseRows
-      .filter((o) => inMonth(o.orderDate))
-      .map((o) => ({ date: o.orderDate, amount: o.totalAmount }));
+      .filter((o) => inMonth(o.receivingDate))
+      .map((o) => ({ date: o.receivingDate, amount: o.totalAmount }));
     const prodAmount = (w: { prodQty: number; orderQty: number }) =>
       (w.prodQty || w.orderQty || 0) * 2000;
     const prodRows = yearWorkRows
@@ -228,7 +229,7 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
     const purchase: ChartSeries = {
       monthly: buildRolling30(purchaseRows, today),
       yearly: buildYearly(
-        yearPurchaseRows.map((o) => ({ date: o.orderDate, amount: o.totalAmount })),
+        yearPurchaseRows.map((o) => ({ date: o.receivingDate, amount: o.totalAmount })),
         thisYear
       ),
     };
@@ -256,7 +257,7 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
         today
       ),
       purchase: buildSpark(
-        weekPurchase.map((o) => ({ date: o.orderDate, amount: o.totalAmount })),
+        weekPurchase.map((o) => ({ date: o.receivingDate, amount: o.totalAmount })),
         today
       ),
       production: buildSpark(
