@@ -227,6 +227,7 @@ interface StagedOrderEntry {
   recommendedQty: number;
   pendingBoxes: number;
   pendingOrderNos: string[];
+  deliveryDate?: string; // 사용자 지정 입고희망날짜 (YYYY-MM-DD)
 }
 
 function makeStagedKey(orderDate: string, rowId: number): string {
@@ -330,6 +331,7 @@ export const MatOrderDayView: React.FC = () => {
 
   // 발주 담기(장바구니) 상태: 여러 요일·검색·거래처에서 선택한 항목을 누적 후 한 번에 확정 저장
   const [stagedOrders, setStagedOrders] = useState<Record<string, StagedOrderEntry>>({});
+  const [customDeliveryDates, setCustomDeliveryDates] = useState<Record<string, string>>({});
   const [showBasketModal, setShowBasketModal] = useState<boolean>(false);
 
   // 해당 주차의 실제 생성된 ERP 발주서(PO) 전표 목록 (요일별 확정완료 판정 + 드로어 공용)
@@ -1558,23 +1560,59 @@ export const MatOrderDayView: React.FC = () => {
       targetDate: string,
       targetDayIdx: number,
       qty: number
-    ): StagedOrderEntry => ({
-      key: makeStagedKey(targetDate, r.id),
-      orderDate: targetDate,
-      dayChar: DAY_CHARS[targetDayIdx] || '',
-      rowId: r.id,
-      productId: r.productId,
-      name: r.name,
-      supplier: r.supplier,
-      warehouse: r.warehouse || '',
-      packUnit: pack,
-      bagPrice: r.bagPrice || 0,
-      boxPrice: boxPrice || calcBoxPrice(r.bagPrice, pack),
-      qty,
-      recommendedQty,
-      pendingBoxes: r.pendingBoxes || 0,
-      pendingOrderNos: r.pendingOrderNos || [],
-    }),
+    ): StagedOrderEntry => {
+      const key = makeStagedKey(targetDate, r.id);
+      const customDeliv = customDeliveryDates[key];
+      const { expectedInYmd } = getExpectedArrivalSchedule({
+        baseOrderYmd: targetDate || kstToday(),
+        supplier: r.supplier || '',
+        orderDay: r.orderDay,
+        orderCycle: r.orderCycle,
+        leadDays: r.leadDays,
+      });
+      return {
+        key,
+        orderDate: targetDate,
+        dayChar: DAY_CHARS[targetDayIdx] || '',
+        rowId: r.id,
+        productId: r.productId,
+        name: r.name,
+        supplier: r.supplier,
+        warehouse: r.warehouse || '',
+        packUnit: pack,
+        bagPrice: r.bagPrice || 0,
+        boxPrice: boxPrice || calcBoxPrice(r.bagPrice, pack),
+        qty,
+        recommendedQty,
+        pendingBoxes: r.pendingBoxes || 0,
+        pendingOrderNos: r.pendingOrderNos || [],
+        deliveryDate: customDeliv || expectedInYmd || '',
+      };
+    },
+    [customDeliveryDates]
+  );
+
+  // 품목별 입고희망날짜 변경 (발주 테이블 & 바구니 모달 동시 동기화)
+  const handleCustomDeliveryDateChange = useCallback(
+    (orderDate: string, rowId: number, newDate: string) => {
+      const key = makeStagedKey(orderDate, rowId);
+      setCustomDeliveryDates((prev) => {
+        if (!newDate) {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        return { ...prev, [key]: newDate };
+      });
+      setStagedOrders((prev) => {
+        const entry = prev[key];
+        if (!entry) return prev;
+        return {
+          ...prev,
+          [key]: { ...entry, deliveryDate: newDate },
+        };
+      });
+    },
     []
   );
 
@@ -1873,6 +1911,7 @@ export const MatOrderDayView: React.FC = () => {
       bagPrice: number;
       boxPrice: number;
       supplierHeader: string;
+      deliveryDate?: string;
     }[]
   ): Promise<{
     ok: boolean;
@@ -1897,6 +1936,16 @@ export const MatOrderDayView: React.FC = () => {
       };
     }
 
+    const delivByProdId = new Map<number, string>();
+    const delivByName = new Map<string, string>();
+    for (const it of items) {
+      const dd = String(it.deliveryDate || '').trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(dd)) {
+        if (it.productId) delivByProdId.set(it.productId, dd);
+        if (it.name) delivByName.set(it.name, dd);
+      }
+    }
+
     const failedMat = (matJson.data?.failed || []) as any[];
     const orderItems = (matJson.data?.matched || [])
       .filter((m: any) => m.productCode && Number(m.orderQty) > 0)
@@ -1910,6 +1959,11 @@ export const MatOrderDayView: React.FC = () => {
         totalAmount: m.totalAmount || undefined,
         partnerId: m.partnerId || undefined,
         partnerName: m.partnerName || undefined,
+        deliveryDate:
+          (m.productId ? delivByProdId.get(Number(m.productId)) : undefined) ||
+          delivByName.get(m.name) ||
+          delivByName.get(m.productName) ||
+          undefined,
       }));
 
     if (orderItems.length === 0) {
@@ -2016,6 +2070,7 @@ export const MatOrderDayView: React.FC = () => {
               bagPrice: it.bagPrice || 0,
               boxPrice: it.boxPrice || calcBoxPrice(it.bagPrice, it.packUnit || 1),
               supplierHeader: it.supplier,
+              deliveryDate: it.deliveryDate || customDeliveryDates[it.key] || '',
             }))
           );
 
@@ -2163,6 +2218,7 @@ export const MatOrderDayView: React.FC = () => {
         saveRows.map(({ r, m }) => {
           const pack = m.pack || r.packUnit || 1;
           const boxPrice = m.boxPrice || calcBoxPrice(r.bagPrice, pack);
+          const customDeliv = customDeliveryDates[makeStagedKey(currentDayDate, r.id)] || '';
           return {
             productId: r.productId,
             name: r.name,
@@ -2171,6 +2227,7 @@ export const MatOrderDayView: React.FC = () => {
             bagPrice: r.bagPrice,
             boxPrice,
             supplierHeader: r.supplier,
+            deliveryDate: customDeliv || undefined,
           };
         })
       );
@@ -4615,27 +4672,57 @@ export const MatOrderDayView: React.FC = () => {
                                 orderCycle: r.orderCycle,
                                 leadDays: r.leadDays,
                               });
-                              const [, mm, dd] = expectedInYmd.split('-');
-                              const dow = getWeekdayCharYmd(expectedInYmd);
-                              const shortIn = mm && dd ? `${Number(mm)}/${Number(dd)}(${dow})` : expectedInYmd;
+                              const rowDelivKey = makeStagedKey(currentDayDate, r.id);
+                              const customDeliv = customDeliveryDates[rowDelivKey] || '';
+                              const activeDelivYmd = customDeliv || expectedInYmd;
+                              const isCustomDeliv = Boolean(customDeliv && customDeliv !== expectedInYmd);
+                              const [, mm, dd] = activeDelivYmd.split('-');
+                              const dow = getWeekdayCharYmd(activeDelivYmd);
+                              const shortIn = mm && dd ? `${Number(mm)}/${Number(dd)}(${dow})` : activeDelivYmd;
                               const nextOrderDow = getWeekdayCharYmd(effectiveOrderYmd);
                               return (
-                                <span
-                                  className={`block mt-0.5 px-1 py-[1px] rounded text-[10.5px] font-bold border whitespace-nowrap ${
-                                    isNextOrderDay
-                                      ? 'text-amber-800 bg-amber-50 border-amber-200/90'
-                                      : 'text-blue-700 bg-blue-50 border-blue-200/80'
-                                  }`}
-                                  title={
-                                    isNextOrderDay
-                                      ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
-                                      : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
-                                  }
-                                >
-                                  {isNextOrderDay
-                                    ? `${nextOrderDow}발주 · ${shortIn} 입고예정`
-                                    : `${r.orderCycle || `D+${leadDays}`} · ${shortIn} 입고예정`}
-                                </span>
+                                <>
+                                  <span
+                                    className={`block mt-0.5 px-1 py-[1px] rounded text-[10.5px] font-bold border whitespace-nowrap ${
+                                      isCustomDeliv
+                                        ? 'text-violet-800 bg-violet-50 border-violet-300'
+                                        : isNextOrderDay
+                                          ? 'text-amber-800 bg-amber-50 border-amber-200/90'
+                                          : 'text-blue-700 bg-blue-50 border-blue-200/80'
+                                    }`}
+                                    title={
+                                      isCustomDeliv
+                                        ? `사용자 지정 입고희망일: ${activeDelivYmd}(${dow}) (기본 리드타임: ${expectedInYmd})`
+                                        : isNextOrderDay
+                                          ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
+                                          : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
+                                    }
+                                  >
+                                    {isCustomDeliv
+                                      ? `희망 · ${shortIn} 입고`
+                                      : isNextOrderDay
+                                        ? `${nextOrderDow}발주 · ${shortIn} 입고예정`
+                                        : `${r.orderCycle || `D+${leadDays}`} · ${shortIn} 입고예정`}
+                                  </span>
+                                  <input
+                                    type="date"
+                                    value={activeDelivYmd}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      handleCustomDeliveryDateChange(
+                                        currentDayDate,
+                                        r.id,
+                                        val && val !== expectedInYmd ? val : ''
+                                      );
+                                    }}
+                                    title="입고희망날짜 직접 지정 (발주서 납기일 및 입고관리대장에 반영됩니다)"
+                                    className={`mt-0.5 w-[108px] px-1 py-[1px] rounded text-[10px] font-mono font-bold border text-center cursor-pointer focus:outline-none focus:ring-1 focus:ring-violet-400 ${
+                                      isCustomDeliv
+                                        ? 'bg-violet-50 text-violet-900 border-violet-300'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
+                                    }`}
+                                  />
+                                </>
                               );
                             })()}
                             <span className="inline-block mt-0.5 px-1.5 py-[1px] rounded text-[11px] 2xl:text-[11.5px] font-semibold text-slate-500 bg-slate-50 border border-slate-200/80">
@@ -5952,6 +6039,22 @@ export const MatOrderDayView: React.FC = () => {
                                       단가 미등록
                                     </span>
                                   )}
+                                  <label className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-violet-50 text-violet-800 font-bold text-[10.5px] border border-violet-200">
+                                    <span>입고희망</span>
+                                    <input
+                                      type="date"
+                                      disabled={isSaving}
+                                      value={item.deliveryDate || customDeliveryDates[item.key] || ''}
+                                      onChange={(e) =>
+                                        handleCustomDeliveryDateChange(
+                                          item.orderDate,
+                                          item.rowId,
+                                          e.target.value
+                                        )
+                                      }
+                                      className="bg-transparent font-mono text-[10.5px] font-bold text-violet-900 focus:outline-none cursor-pointer"
+                                    />
+                                  </label>
                                 </div>
                               </td>
                               <td className="py-2 px-2 text-center font-mono text-slate-500 font-bold">

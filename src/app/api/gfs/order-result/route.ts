@@ -22,6 +22,7 @@ interface OrderResultItem {
   totalAmount?: number;
   partnerId?: string;
   partnerName?: string;
+  deliveryDate?: string; // 사용자 지정 입고희망날짜 (YYYY-MM-DD)
 }
 
 // POST /api/gfs/order-result
@@ -96,13 +97,16 @@ export async function POST(req: NextRequest) {
       (Number(it.productId) ? productById.get(Number(it.productId)) : undefined) ||
       productByCode.get(String(it.productCode || '').trim());
 
-    // 그룹핑: 품목 거래처(요청 partnerId → 품목 마스터 partnerId → 요청 공통 partnerId) 별 1건씩 발주서 생성
-    const groups = new Map<string, OrderResultItem[]>();
+    // 그룹핑: 거래처 + 사용자 지정 입고희망날짜(있을 경우) 별 1건씩 발주서 생성
+    const groups = new Map<string, { pid: string; customDeliveryDate: string; items: OrderResultItem[] }>();
     for (const it of targetItems) {
       const prod = resolveProduct(it);
       const pid = it.partnerId || prod?.partnerId || partnerId || '__DEFAULT__';
-      if (!groups.has(pid)) groups.set(pid, []);
-      groups.get(pid)!.push(it);
+      const rawDeliv = String(it.deliveryDate || '').trim();
+      const customDeliv = /^\d{4}-\d{2}-\d{2}$/.test(rawDeliv) ? rawDeliv : '';
+      const groupKey = customDeliv ? `${pid}::${customDeliv}` : pid;
+      if (!groups.has(groupKey)) groups.set(groupKey, { pid, customDeliveryDate: customDeliv, items: [] });
+      groups.get(groupKey)!.items.push(it);
     }
 
     // 기본 거래처 확보 (미지정 품목용 안전장치)
@@ -121,12 +125,12 @@ export async function POST(req: NextRequest) {
     const createdOrders: { orderNo: string; itemCount: number }[] = [];
 
     // ── 일괄 조회: 거래처 + 품목 (요청당 2회) ──
-    const groupIds = [...groups.keys()].filter((k) => k !== '__DEFAULT__');
+    const groupIds = [...new Set([...groups.values()].map((g) => g.pid).filter((k) => k !== '__DEFAULT__'))];
     const groupNames = new Map<string, string>();
-    for (const [pid, gi] of groups) {
-      if (pid === '__DEFAULT__') continue;
-      const nm = String(gi[0]?.partnerName || (gi[0] as any)?.supplier || '').trim();
-      if (nm) groupNames.set(pid, nm);
+    for (const g of groups.values()) {
+      if (g.pid === '__DEFAULT__') continue;
+      const nm = String(g.items[0]?.partnerName || (g.items[0] as any)?.supplier || '').trim();
+      if (nm) groupNames.set(g.pid, nm);
     }
     const partnerOr: any[] = [];
     if (groupIds.length > 0) partnerOr.push({ id: { in: groupIds } });
@@ -177,7 +181,7 @@ export async function POST(req: NextRequest) {
       earliestDeliveryDate: string;
     }[] = [];
 
-    for (const [pid, groupItems] of groups) {
+    for (const { pid, customDeliveryDate, items: groupItems } of groups.values()) {
       const usePartnerId = pid === '__DEFAULT__' ? resolvedDefaultPartner.id : pid;
       const partner =
         partnerById.get(usePartnerId) ??
@@ -213,6 +217,7 @@ export async function POST(req: NextRequest) {
         const deliv = calcExpectedDeliveryInfo({
           orderDate: today,
           orderCycle: product.orderCycle,
+          explicitDeliveryDate: customDeliveryDate || it.deliveryDate,
           partnerLeadTime: partner.leadTime,
         });
         if (deliv.expectedDate) expectedDates.push(deliv.expectedDate);
