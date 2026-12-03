@@ -22,6 +22,7 @@ export interface OrderSheetBuildResult {
   auditCount: number;
   rowCount: number;
   liveBomDate: string;
+  liveBomBasisNote?: string;
   liveBomCount: number;
   dormantDays: number;
   dormantCount: number;
@@ -377,6 +378,7 @@ export async function buildOrderSheet(params?: {
     auditCount: rows.length,
     rowCount: rows.length,
     liveBomDate: liveBomUsage?.asOfDate || '',
+    liveBomBasisNote: liveBomUsage?.basisNote || '',
     liveBomCount: liveBomUsage?.rowCount || 0,
     dormantDays,
     dormantCount,

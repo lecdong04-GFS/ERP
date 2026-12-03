@@ -386,6 +386,7 @@ export const MatOrderDayView: React.FC = () => {
   // ── 기발주 상세 내역 팝업 상태 (녹색 '기발주 Xb' 배지 클릭) ──
   const [pendingDetailTarget, setPendingDetailTarget] = useState<SheetRow | null>(null);
   const [deletingPendingDetailId, setDeletingPendingDetailId] = useState<number | null>(null);
+  const [liveBomMeta, setLiveBomMeta] = useState<{ date: string; basisNote: string }>({ date: '', basisNote: '' });
 
   // 전표 드롭다운 바깥 클릭 시 닫기
   useEffect(() => {
@@ -538,6 +539,10 @@ export const MatOrderDayView: React.FC = () => {
       if (!res.ok) throw new Error(`발주시트 조회 실패 (HTTP ${res.status})`);
       const json = await res.json();
       if (json.success && Array.isArray(json.data?.rows)) {
+        setLiveBomMeta({
+          date: String(json.data.liveBomDate || ''),
+          basisNote: String(json.data.liveBomBasisNote || ''),
+        });
         const loaded: SheetRow[] = json.data.rows.map((r: any) => {
           const pack = r.packUnit || r.packUnitAudit || 0;
           const total = (r.incoming || 0) + (r.currentStock || 0);
@@ -3267,12 +3272,14 @@ export const MatOrderDayView: React.FC = () => {
                 return (
                   <div
                     className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12.5px] font-bold ${chipTone}`}
-                    title={`${tip.badge}: ${tip.text}`}
+                    title={`${tip.badge}: ${tip.text}${liveBomMeta.basisNote ? `\n• 적용 생산량: ${liveBomMeta.basisNote}` : ''}`}
                   >
                     <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-75" />
                     <span>{DAY_CHARS[dayIdx]} 평균</span>
                     <span className="font-mono font-black">{WEEKDAY_DEMAND_FACTORS[dayIdx].pctStr}</span>
-                    <span className="text-[11.5px] opacity-80">· {tip.badge}</span>
+                    <span className="text-[11.5px] opacity-85">
+                      · {liveBomMeta.basisNote || tip.badge}
+                    </span>
                   </div>
                 );
               })()}

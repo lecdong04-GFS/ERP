@@ -2,7 +2,7 @@ import prisma from '@/lib/prisma';
 import { kstToday } from '@/lib/kst';
 import { CANONICAL_DAILY_REPORTS } from '@/components/production/data/dailyProductionReportData';
 import { normName } from '@/lib/gfs/canonical';
-import { isExcludedFromOrder } from '@/lib/gfs/orderCalc';
+import { addDaysYmd, isExcludedFromOrder } from '@/lib/gfs/orderCalc';
 import { isTerminalProductStatus } from '@/lib/gfs/productStatus';
 import {
   normalizeForBom,
@@ -17,6 +17,7 @@ export { normalizeForBom };
 
 export interface LiveBomUsageMap {
   asOfDate: string;
+  basisNote?: string;
   byProductId: Map<number, number>;
   byProductCode: Map<string, number>;
   byNormName: Map<string, number>;
@@ -120,8 +121,46 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
     return { uniqueOrders, demandByKey };
   };
 
+  // GFS 현장 발주 규칙:
+  // - 금요일 발주 시: 금/토/일/월 평균을 맞추기 위해 이번 주 월요일(-4일) 생산량(수주) 기준으로 일사용량 산출
+  // - 목요일 발주 시: 1주일 평균(100%)인 이번 주 수요일(-1일) 생산량(수주) 기준으로 일사용량 산출
+  const refYmd = /^\d{4}-\d{2}-\d{2}$/.test(targetDate || '') ? targetDate! : exclusionDate;
+  const refDowMon0 = /^\d{4}-\d{2}-\d{2}$/.test(refYmd)
+    ? (new Date(`${refYmd}T00:00:00+09:00`).getDay() + 6) % 7
+    : -1;
+
   let date = targetDate || (await resolveLatestOrderDate()) || exclusionDate;
-  let { uniqueOrders, demandByKey } = await loadDemandForDate(date);
+  let basisNote = '';
+  let uniqueOrders: any[] = [];
+  let demandByKey = new Map<string, MenuDemand>();
+
+  if (refDowMon0 === 4) {
+    const monDate = addDaysYmd(refYmd, -4);
+    if (monDate) {
+      const monRes = await loadDemandForDate(monDate);
+      if (monRes.demandByKey.size > 0) {
+        date = monDate;
+        uniqueOrders = monRes.uniqueOrders;
+        demandByKey = monRes.demandByKey;
+        basisNote = `금요일 발주 → ${monDate.slice(5)}(월) 생산량 기준 적용`;
+      }
+    }
+  } else if (refDowMon0 === 3) {
+    const wedDate = addDaysYmd(refYmd, -1);
+    if (wedDate) {
+      const wedRes = await loadDemandForDate(wedDate);
+      if (wedRes.demandByKey.size > 0) {
+        date = wedDate;
+        uniqueOrders = wedRes.uniqueOrders;
+        demandByKey = wedRes.demandByKey;
+        basisNote = `목요일 발주 → ${wedDate.slice(5)}(수) 평균 생산량 기준 적용`;
+      }
+    }
+  }
+
+  if (demandByKey.size === 0) {
+    ({ uniqueOrders, demandByKey } = await loadDemandForDate(date));
+  }
 
   // 당일/미래일 수주가 아직 미등록된 경우 기준일 이하 최근 수주(예: 전일 확정 수주)로 자동 폴백
   if (demandByKey.size === 0) {
@@ -345,6 +384,7 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
 
   return {
     asOfDate: date,
+    basisNote: basisNote || undefined,
     byProductId,
     byProductCode,
     byNormName,
