@@ -547,6 +547,40 @@ export const OrderStatusEditView: React.FC = () => {
     }
   };
 
+  // 5-1) 입고예정일(납기일) 즉시 변경 핸들러
+  const handleQuickDeliveryDateChange = async (orderId: number, orderNo: string, newDate: string) => {
+    if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
+    const prevSnapshot = flatItems;
+    setFlatItems((prev) =>
+      prev.map((x) =>
+        x.orderId === orderId
+          ? { ...x, expectedDeliveryDate: newDate, expectedDate: newDate }
+          : x
+      )
+    );
+    setStatusMsg(`${orderNo} 입고예정일(${newDate}) 저장 중...`);
+    try {
+      const res = await fetch('/api/purchase/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_order',
+          orderId,
+          deliveryDate: newDate,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      setStatusMsg(`✅ ${orderNo} 입고예정일이 ${newDate}(${getWeekdayCharYmd(newDate) || '-'})로 즉시 변경되었습니다.`);
+    } catch (e: any) {
+      setFlatItems(prevSnapshot);
+      alert('입고예정일 변경 실패: ' + (e?.message || '오류'));
+      setStatusMsg(`입고예정일 변경 실패: ${e?.message || '오류'}`);
+    }
+  };
+
   // 6) 선택 삭제 핸들러 (품목 뷰 / 팝업 품목 단위 / 발주서 마스터 뷰)
   const handleDeleteChecked = async (overrideItemIds?: number[]) => {
     const useItemMode = Array.isArray(overrideItemIds) || viewTab === 'items';
@@ -1127,22 +1161,28 @@ export const OrderStatusEditView: React.FC = () => {
                     )}
                   </td>
 
-                  {/* 입고예정일 (D+1/D+2) */}
-                  <td className={`${cellPadCls} text-center ${singleLine ? 'whitespace-nowrap' : ''}`}>
-                    {item.expectedDeliveryDate ? (
-                      <div className={singleLine ? 'inline-flex items-center justify-center gap-1.5' : 'flex flex-col items-center gap-0.5'}>
-                        <span className="font-mono text-[12px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
-                          {item.expectedDeliveryDate.slice(5)}({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})
-                        </span>
+                  {/* 입고예정일 (클릭하여 즉시 수정) */}
+                  <td
+                    className={`${cellPadCls} text-center ${singleLine ? 'whitespace-nowrap' : ''}`}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className={singleLine ? 'inline-flex items-center justify-center gap-1' : 'flex flex-col items-center gap-0.5'}>
+                      <input
+                        type="date"
+                        value={item.expectedDeliveryDate || ''}
+                        onChange={(e) => handleQuickDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
+                        className="font-mono text-[11.5px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-400 px-1 py-0.5 rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        title={`${item.orderNo} 입고예정일 즉시 변경 (클릭하여 날짜 선택)`}
+                      />
+                      <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+                        {item.expectedDeliveryDate && (
+                          <span>({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})</span>
+                        )}
                         {(item.orderCycle || item.leadDays != null) && (
-                          <span className="text-[10px] font-bold text-slate-500">
-                            {item.orderCycle || `D+${item.leadDays}`}
-                          </span>
+                          <span>{item.orderCycle || `D+${item.leadDays}`}</span>
                         )}
                       </div>
-                    ) : (
-                      <span className="text-slate-400">-</span>
-                    )}
+                    </div>
                   </td>
 
                   {/* 발주번호 (클릭 시 해당 발주서 큰 팝업 열기) */}

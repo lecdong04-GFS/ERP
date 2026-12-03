@@ -187,30 +187,28 @@ export async function GET(req: NextRequest) {
               if (isDummyBomDetail(bd.unit, bd.unitQty)) return;
               if (!(Number(bd.unitQty) > 0)) return;
               if (bd.childProductId === dbBom!.parentProductId) return;
-              if (!bd.level || bd.level >= 2) {
-                const cp = bd.childProduct as any;
-                if (!cp || cp.category === '완성품' || cp.category === '반제품') return;
-                const childCode = cp.productCode;
-                const childName = cp.name || '';
-                // 발주 제외 요청 품목 및 비활성/단종예정 도래 품목 스킵 (date 기준 동적 비교)
-                const childDisc = cp.discontinuedDate;
-                if (
-                  isExcludedFromOrder(childName, date) ||
-                  !cp.isUsed ||
-                  isTerminalProductStatus(cp.status) ||
-                  (childDisc && date >= childDisc)
-                ) {
-                  return;
-                }
-                const divisor = Number(cp.bomDivisor) > 0 ? Number(cp.bomDivisor) : 1000;
-                const mult = Number(cp.bomMultiplier) > 0 ? Number(cp.bomMultiplier) : 1;
-                const buffer = Number((bd as any).orderBuffer) > 0 ? Number((bd as any).orderBuffer) : 1;
-                const u = String(bd.unit || '').trim().toLowerCase();
-                const rawUnitQty = u === 'kg' && divisor >= 100 ? bd.unitQty * 1000 : bd.unitQty;
-                const factor = (((rawUnitQty * buffer) / ((bd.yieldRate || 100) / 100)) / (divisor > 1 ? divisor : 1)) * mult;
-                const req = Math.round(orderQty * factor * 100) / 100;
-                bomReqMap.set(childCode, (bomReqMap.get(childCode) || 0) + req);
+              const cp = bd.childProduct as any;
+              if (!cp || cp.category === '완성품' || cp.category === '반제품') return;
+              const childCode = cp.productCode;
+              const childName = cp.name || '';
+              // 발주 제외 요청 품목 및 비활성/단종예정 도래 품목 스킵 (date 기준 동적 비교)
+              const childDisc = cp.discontinuedDate;
+              if (
+                isExcludedFromOrder(childName, date) ||
+                !cp.isUsed ||
+                isTerminalProductStatus(cp.status) ||
+                (childDisc && date >= childDisc)
+              ) {
+                return;
               }
+              const divisor = Number(cp.bomDivisor) > 0 ? Number(cp.bomDivisor) : 1000;
+              const mult = Number(cp.bomMultiplier) > 0 ? Number(cp.bomMultiplier) : 1;
+              const buffer = Number((bd as any).orderBuffer) > 0 ? Number((bd as any).orderBuffer) : 1;
+              const u = String(bd.unit || '').trim().toLowerCase();
+              const rawUnitQty = u === 'kg' && divisor >= 100 ? bd.unitQty * 1000 : bd.unitQty;
+              const factor = (((rawUnitQty * buffer) / ((bd.yieldRate || 100) / 100)) / (divisor > 1 ? divisor : 1)) * mult;
+              const req = Math.round(orderQty * factor * 100) / 100;
+              bomReqMap.set(childCode, (bomReqMap.get(childCode) || 0) + req);
             });
           } else {
             const legacyRecipe =

@@ -2641,6 +2641,35 @@ export const MatOrderDayView: React.FC = () => {
     );
   };
 
+  // 입고대기 탭에서 입고예정일(납기일) 즉시 변경
+  const handleInboundDeliveryDateChange = async (orderId: number, orderNo: string, newDate: string) => {
+    if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
+    const prevSnapshot = inboundItems;
+    setInboundItems((prev) =>
+      prev.map((it) =>
+        it.orderId === orderId ? { ...it, expectedDeliveryDate: newDate } : it
+      )
+    );
+    try {
+      const res = await fetch('/api/purchase/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_order',
+          orderId,
+          deliveryDate: newDate,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+    } catch (e: any) {
+      setInboundItems(prevSnapshot);
+      alert(`입고예정일 변경 실패 (${orderNo}): ` + (e?.message || '오류'));
+    }
+  };
+
   const handleInboundCheck = (detailId: number, checked: boolean) => {
     setInboundItems((prev) =>
       prev.map((it) => (it.detailId === detailId ? { ...it, checked } : it))
@@ -5192,30 +5221,31 @@ export const MatOrderDayView: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* 입고예정일 (D+N) */}
-                          <td className="py-2 px-1 text-center">
-                            {item.expectedDeliveryDate ? (
-                              <div className="flex flex-col items-center gap-0.5">
-                                <span
-                                  className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-black border ${
-                                    item.expectedDeliveryDate === inboundReceivingDate
-                                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                      : item.expectedDeliveryDate < inboundReceivingDate
-                                        ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                        : 'bg-slate-100 text-slate-700 border-slate-200'
-                                  }`}
-                                >
-                                  {item.expectedDeliveryDate.slice(5)}({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})
-                                </span>
+                          {/* 입고예정일 (클릭하여 즉시 수정) */}
+                          <td className="py-2 px-1 text-center" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex flex-col items-center gap-0.5">
+                              <input
+                                type="date"
+                                value={item.expectedDeliveryDate || ''}
+                                onChange={(e) => handleInboundDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
+                                className={`px-1 py-0.5 rounded font-mono text-[11px] font-black border cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                                  item.expectedDeliveryDate === inboundReceivingDate
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : item.expectedDeliveryDate && item.expectedDeliveryDate < inboundReceivingDate
+                                      ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                                title={`${item.orderNo} 입고예정일 즉시 변경`}
+                              />
+                              <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+                                {item.expectedDeliveryDate && (
+                                  <span>({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})</span>
+                                )}
                                 {(item.orderCycle || item.leadDays != null) && (
-                                  <span className="text-[10px] font-bold text-slate-500">
-                                    {item.orderCycle || `D+${item.leadDays}`}
-                                  </span>
+                                  <span>{item.orderCycle || `D+${item.leadDays}`}</span>
                                 )}
                               </div>
-                            ) : (
-                              <span className="text-xs text-slate-400">-</span>
-                            )}
+                            </div>
                           </td>
 
                           {/* 거래처명 */}

@@ -148,7 +148,8 @@ export const ReceivingStatusEditView: React.FC = () => {
   // 뷰 모드 ('history': 입고 확정 이력 | 'expected': 금일 입고예정)
   const [viewMode, setViewMode] = useState<'history' | 'expected'>('history');
   const [pendingRows, setPendingRows] = useState<PendingInboundRow[]>([]);
-  const [pendingDateFilter, setPendingDateFilter] = useState<'today' | 'all'>('today');
+  const [pendingDateFilter, setPendingDateFilter] = useState<'date' | 'all'>('date');
+  const [expectedTargetDate, setExpectedTargetDate] = useState<string>(kstToday());
 
   // 검색 및 필터 상태
   const [startDate, setStartDate] = useState<string>(kstDaysAgo(7));
@@ -365,6 +366,35 @@ export const ReceivingStatusEditView: React.FC = () => {
     loadReceivingData();
   }, [loadReceivingData]);
 
+  // 입고예정 탭에서 입고예정일(납기일) 즉시 변경
+  const handlePendingDeliveryDateChange = async (purchaseOrderId: number, orderNo: string, newDate: string) => {
+    if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
+    const prevSnapshot = pendingRows;
+    setPendingRows((prev) =>
+      prev.map((p) =>
+        p.purchaseOrderId === purchaseOrderId ? { ...p, expectedDeliveryDate: newDate } : p
+      )
+    );
+    try {
+      const res = await fetch('/api/purchase/order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_order',
+          orderId: purchaseOrderId,
+          deliveryDate: newDate,
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+    } catch (e: any) {
+      setPendingRows(prevSnapshot);
+      alert(`입고예정일 변경 실패 (${orderNo}): ` + (e?.message || '오류'));
+    }
+  };
+
   // ── 2. 거래처 목록 추출 ──
   const distinctSuppliers = useMemo(() => {
     const map = new Map<string, string>();
@@ -378,16 +408,21 @@ export const ReceivingStatusEditView: React.FC = () => {
   }, [rows, pendingRows]);
 
   const todayStr = kstToday();
+  const tomorrowStr = kstDaysAgo(-1);
 
   const todayExpectedCount = useMemo(() => {
     return pendingRows.filter((p) => p.expectedDeliveryDate === todayStr).length;
   }, [pendingRows, todayStr]);
 
+  const tomorrowExpectedCount = useMemo(() => {
+    return pendingRows.filter((p) => p.expectedDeliveryDate === tomorrowStr).length;
+  }, [pendingRows, tomorrowStr]);
+
   const filteredPendingRows = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return pendingRows
       .filter((p) => {
-        if (pendingDateFilter === 'today' && p.expectedDeliveryDate !== todayStr) return false;
+        if (pendingDateFilter === 'date' && p.expectedDeliveryDate !== expectedTargetDate) return false;
         if (supplierFilter !== 'ALL' && p.partnerName !== supplierFilter) return false;
         if (kw) {
           const hit =
@@ -400,8 +435,13 @@ export const ReceivingStatusEditView: React.FC = () => {
         }
         return true;
       })
-      .sort((a, b) => (a.expectedDeliveryDate || '').localeCompare(b.expectedDeliveryDate || '') || a.partnerName.localeCompare(b.partnerName));
-  }, [pendingRows, pendingDateFilter, todayStr, supplierFilter, keyword]);
+      .sort(
+        (a, b) =>
+          (a.expectedDeliveryDate || '').localeCompare(b.expectedDeliveryDate || '') ||
+          a.partnerName.localeCompare(b.partnerName) ||
+          a.productName.localeCompare(b.productName)
+      );
+  }, [pendingRows, pendingDateFilter, expectedTargetDate, supplierFilter, keyword]);
 
   // ── 3. 필터링된 행 목록 ──
   const filteredRows = useMemo(() => {
@@ -788,12 +828,106 @@ export const ReceivingStatusEditView: React.FC = () => {
   };
 
   // ── 12-2. 원·부자재 입고관리대장 (GFS-S-600-01) 출력 ──
+  // ★ 해당 날짜(targetDate)에 실제 입고될 품목(D-1/D-2 리드타임 기반 입고예정일 일치) 또는 당일 확정 입고분만 출력
   const handlePrintReceivingLedger = () => {
     const isExpected = viewMode === 'expected';
-    const targetList = isExpected ? filteredPendingRows : filteredRows;
-    if (targetList.length === 0) {
-      alert(isExpected ? '출력할 입고 예정 품목이 없습니다.' : '출력할 입고 현황 데이터가 없습니다.');
-      return;
+    const targetDate = isExpected ? expectedTargetDate || todayStr : endDate || todayStr;
+    const kw = keyword.trim().toLowerCase();
+
+    let ledgerItems: Array<{
+      orderDate: string;
+      productName: string;
+      spec: string;
+      unit: string;
+      totalQty: number;
+      shortageQty: number;
+      expiryDate: string;
+      carTemp: string;
+      markStatus: string;
+      lookStatus: string;
+      carClean: string;
+      totalJudge: string;
+      remark: string;
+    }> = [];
+
+    if (isExpected) {
+      // 입고예정 모드: 반드시 targetDate(그날 입고예정일)에 해당하는 품목만 엄격 필터링 (D-1/D-2 반영)
+      const dayPending = pendingRows
+        .filter((p) => {
+          if (p.expectedDeliveryDate !== targetDate) return false;
+          if (supplierFilter !== 'ALL' && p.partnerName !== supplierFilter) return false;
+          if (kw) {
+            const hit =
+              p.productName.toLowerCase().includes(kw) ||
+              p.productCode.toLowerCase().includes(kw) ||
+              p.orderNo.toLowerCase().includes(kw) ||
+              p.partnerName.toLowerCase().includes(kw) ||
+              p.warehouse.toLowerCase().includes(kw);
+            if (!hit) return false;
+          }
+          return true;
+        })
+        .sort(
+          (a, b) =>
+            a.partnerName.localeCompare(b.partnerName) ||
+            a.productName.localeCompare(b.productName)
+        );
+
+      if (dayPending.length === 0) {
+        alert(`${targetDate}에 입고 예정인 품목이 없습니다. 입고예정일을 확인해 주세요.`);
+        return;
+      }
+
+      ledgerItems = dayPending.map((r) => ({
+        orderDate: r.orderDate || targetDate,
+        productName: r.productName,
+        spec: r.packUnit > 1 ? `${r.packUnit}${r.unit}` : '',
+        unit: r.unit || 'box',
+        totalQty: r.remainQty,
+        shortageQty: 0,
+        expiryDate: '',
+        carTemp: '',
+        markStatus: '',
+        lookStatus: '',
+        carClean: '',
+        totalJudge: '',
+        remark: r.partnerName,
+      }));
+    } else {
+      // 입고현황 모드: 기간 조회(7일 등) 상태여도 targetDate(종료일) 당일 입고분만 엄격 필터링
+      const dayReceived = filteredRows
+        .filter((r) => r.status !== '취소' && r.receivingDate === targetDate)
+        .sort(
+          (a, b) =>
+            a.partnerName.localeCompare(b.partnerName) ||
+            a.productName.localeCompare(b.productName)
+        );
+
+      if (dayReceived.length === 0) {
+        const expectedOnDay = pendingRows.filter((p) => p.expectedDeliveryDate === targetDate).length;
+        alert(
+          expectedOnDay > 0
+            ? `${targetDate} 확정 입고 내역이 없습니다.\n상단 [입고 예정] 탭에서 ${targetDate} 예정 품목(${expectedOnDay}건)으로 입고관리대장을 출력해 주세요.`
+            : `${targetDate} 입고 확정 데이터가 없습니다. 조회 종료일을 확인해 주세요.`
+        );
+        return;
+      }
+
+      ledgerItems = dayReceived.map((r) => ({
+        orderDate: r.receivingDate,
+        productName: r.productName,
+        spec: r.spec || (r.packUnit > 1 ? `${r.packUnit}${r.unit}` : ''),
+        unit: r.unit || 'box',
+        totalQty: r.recvQty,
+        shortageQty: r.diffQty < 0 ? Math.abs(r.diffQty) : 0,
+        expiryDate: r.expiryDate,
+        carTemp: r.carTemp,
+        markStatus: r.markStatus,
+        lookStatus: r.lookStatus,
+        carClean: r.carClean,
+        totalJudge: r.totalJudge,
+        remark: r.partnerName || r.remark,
+      }));
     }
 
     const win = window.open('', '_blank', 'width=1280,height=860');
@@ -802,42 +936,8 @@ export const ReceivingStatusEditView: React.FC = () => {
       return;
     }
 
-    const ledgerItems = isExpected
-      ? filteredPendingRows.map((r) => ({
-          orderDate: r.orderDate || todayStr,
-          productName: r.productName,
-          spec: r.packUnit > 1 ? `${r.packUnit}${r.unit}` : '',
-          unit: r.unit || 'box',
-          totalQty: r.remainQty,
-          shortageQty: 0,
-          expiryDate: '',
-          carTemp: '',
-          markStatus: '',
-          lookStatus: '',
-          carClean: '',
-          totalJudge: '',
-          remark: r.partnerName,
-        }))
-      : filteredRows
-          .filter((r) => r.status !== '취소')
-          .map((r) => ({
-            orderDate: r.receivingDate,
-            productName: r.productName,
-            spec: r.spec || (r.packUnit > 1 ? `${r.packUnit}${r.unit}` : ''),
-            unit: r.unit || 'box',
-            totalQty: r.recvQty,
-            shortageQty: r.diffQty < 0 ? Math.abs(r.diffQty) : 0,
-            expiryDate: r.expiryDate,
-            carTemp: r.carTemp,
-            markStatus: r.markStatus,
-            lookStatus: r.lookStatus,
-            carClean: r.carClean,
-            totalJudge: r.totalJudge,
-            remark: r.partnerName || r.remark,
-          }));
-
     const html = buildReceivingLedgerPrintHtml({
-      writtenDate: isExpected ? todayStr : endDate || todayStr,
+      writtenDate: targetDate,
       items: ledgerItems,
       rowsPerPage: 13,
     });
@@ -863,7 +963,7 @@ export const ReceivingStatusEditView: React.FC = () => {
     }
 
     const titleText = isExpected
-      ? `입고 예정 및 현장 검수표 (${pendingDateFilter === 'today' ? `${todayStr} 금일` : '전체 미입고'})`
+      ? `입고 예정 및 현장 검수표 (${pendingDateFilter === 'date' ? `${expectedTargetDate} 입고예정` : '전체 미입고'})`
       : `입고 현황 명세표 (${startDate} ~ ${endDate})`;
 
     const totalAmt = isExpected
@@ -1468,12 +1568,31 @@ export const ReceivingStatusEditView: React.FC = () => {
                 <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
                   <button
                     type="button"
-                    onClick={() => setPendingDateFilter('today')}
+                    onClick={() => {
+                      setExpectedTargetDate(todayStr);
+                      setPendingDateFilter('date');
+                    }}
                     className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
-                      pendingDateFilter === 'today' ? 'bg-emerald-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                      pendingDateFilter === 'date' && expectedTargetDate === todayStr
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    금일 예정 ({todayExpectedCount})
+                    금일 ({todayExpectedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpectedTargetDate(tomorrowStr);
+                      setPendingDateFilter('date');
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
+                      pendingDateFilter === 'date' && expectedTargetDate === tomorrowStr
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    내일 ({tomorrowExpectedCount})
                   </button>
                   <button
                     type="button"
@@ -1485,6 +1604,21 @@ export const ReceivingStatusEditView: React.FC = () => {
                     미입고 전체 ({pendingRows.length})
                   </button>
                 </div>
+
+                <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700">
+                  <span>입고예정일</span>
+                  <input
+                    type="date"
+                    value={expectedTargetDate}
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        setExpectedTargetDate(e.target.value);
+                        setPendingDateFilter('date');
+                      }
+                    }}
+                    className="bg-transparent font-mono text-xs font-bold text-slate-900 focus:outline-none cursor-pointer"
+                  />
+                </label>
 
                 <button
                   type="button"
@@ -1510,11 +1644,11 @@ export const ReceivingStatusEditView: React.FC = () => {
                   <div className="flex flex-col items-center justify-center h-64 text-slate-400 gap-2.5">
                     <Truck className="w-12 h-12 opacity-30" />
                     <span className="font-bold text-base text-slate-600">
-                      {pendingDateFilter === 'today'
-                        ? `금일(${todayStr}) 입고 예정인 미입고 발주 품목이 없습니다.`
+                      {pendingDateFilter === 'date'
+                        ? `${expectedTargetDate} 입고 예정인 미입고 발주 품목이 없습니다.`
                         : '현재 미입고 상태의 발주 품목이 없습니다.'}
                     </span>
-                    {pendingDateFilter === 'today' && pendingRows.length > 0 && (
+                    {pendingDateFilter === 'date' && pendingRows.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setPendingDateFilter('all')}
@@ -1562,11 +1696,19 @@ export const ReceivingStatusEditView: React.FC = () => {
                                 {isToday ? '금일입고' : isOverdue ? '입고지연' : '입고예정'}
                               </span>
                             </td>
-                            <td className="py-2 px-3 text-center font-mono font-bold text-slate-900">
-                              {p.expectedDeliveryDate || '-'}
-                              {p.orderCycle && (
-                                <span className="ml-1 text-[10px] text-slate-500">({p.orderCycle})</span>
-                              )}
+                            <td className="py-2 px-2 text-center font-mono font-bold text-slate-900">
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <input
+                                  type="date"
+                                  value={p.expectedDeliveryDate || ''}
+                                  onChange={(e) => handlePendingDeliveryDateChange(p.purchaseOrderId, p.orderNo, e.target.value)}
+                                  className="font-mono text-[11.5px] font-bold text-slate-900 bg-white hover:bg-emerald-50 border border-slate-300 hover:border-emerald-400 px-1 py-0.5 rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                                  title={`${p.orderNo} 입고예정일 즉시 변경`}
+                                />
+                                {p.orderCycle && (
+                                  <span className="text-[10px] text-slate-500">({p.orderCycle})</span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-2 px-3 text-center">
                               <div className="font-mono text-xs font-bold text-slate-800">{p.orderNo}</div>

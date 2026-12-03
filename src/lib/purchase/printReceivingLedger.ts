@@ -212,9 +212,9 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
                     <th>승인</th>
                   </tr>
                   <tr>
-                    <td style="height:36px;"></td>
-                    <td style="height:36px;"></td>
-                    <td style="height:36px;"></td>
+                    <td style="height:44px;"></td>
+                    <td style="height:44px;"></td>
+                    <td style="height:44px;"></td>
                   </tr>
                 </table>
               </td>
@@ -234,19 +234,19 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
           <table class="main-table">
             <thead>
               <tr>
-                <th style="width:60px;">발주일</th>
-                <th style="width:185px;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
-                <th style="width:88px;">규격</th>
-                <th style="width:34px;">단위</th>
-                <th style="width:48px;">총입하량</th>
-                <th style="width:48px;">미입하량</th>
-                <th style="width:68px;">유통기한</th>
-                <th style="width:52px;">차량온도</th>
-                <th style="width:52px;">표시사항</th>
-                <th style="width:52px;">외관상태</th>
-                <th style="width:52px;">차량청결</th>
-                <th style="width:54px;">종합판정</th>
-                <th style="width:94px;">비고</th>
+                <th style="width:6%;">발주일</th>
+                <th style="width:24%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
+                <th style="width:11%;">규격</th>
+                <th style="width:4%;">단위</th>
+                <th style="width:6%;">총입하량</th>
+                <th style="width:6%;">미입하량</th>
+                <th style="width:8%;">유통기한</th>
+                <th style="width:5.5%;">차량온도</th>
+                <th style="width:5%;">표시사항</th>
+                <th style="width:5%;">외관상태</th>
+                <th style="width:5%;">차량청결</th>
+                <th style="width:5.5%;">종합판정</th>
+                <th style="width:9%;">비고</th>
               </tr>
             </thead>
             <tbody>
@@ -289,75 +289,95 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
   <meta charset="utf-8" />
   <title>원.부자재입고관리대장 (GFS-S-600-01)_${escapeHtml(options.writtenDate)}</title>
   <style>
-    @page { size: A4 landscape; margin: 7mm 8mm; }
+    @page { size: A4 landscape; margin: 4mm 5mm; }
     * {
       box-sizing: border-box;
       font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    body { margin: 0; padding: 8px; color: #111827; font-size: 10.5px; background: #fff; }
+    html, body { margin: 0; padding: 0; color: #111827; font-size: 11px; background: #fff; }
+    body { padding: 8px; }
     .no-print {
       display: flex; justify-content: space-between; align-items: center;
       background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px;
-      margin-bottom: 10px; font-size: 12.5px;
+      margin: 0 auto 10px; max-width: 287mm; font-size: 12.5px;
     }
-    .page-section { page-break-after: always; }
-    .page-section:last-of-type { page-break-after: auto; }
+    .page-section {
+      width: 287mm;
+      height: 199mm;
+      margin: 0 auto 12px;
+      display: flex;
+      flex-direction: column;
+      page-break-after: always;
+      break-after: page;
+    }
+    .page-section:last-of-type {
+      page-break-after: auto;
+      break-after: auto;
+      margin-bottom: 0;
+    }
 
-    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 6px; }
+    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; flex: 0 0 auto; }
     .header-table td { padding: 0; vertical-align: middle; border: none; }
-    .doc-meta-cell { width: 220px; }
+    .doc-meta-cell { width: 230px; }
     .doc-meta-inner { width: 100%; border-collapse: collapse; }
     .doc-meta-inner th, .doc-meta-inner td {
-      border: 1px solid #111827; padding: 3px 6px; font-size: 10px; text-align: center;
+      border: 1px solid #111827; padding: 4px 6px; font-size: 10.5px; text-align: center;
     }
-    .doc-meta-inner th { background: #f8fafc; font-weight: 700; width: 72px; }
+    .doc-meta-inner th { background: #f8fafc; font-weight: 700; width: 76px; }
     .title-cell {
-      text-align: center !important; font-size: 20px; font-weight: 900;
-      letter-spacing: 1px; border: 1px solid #111827 !important;
+      text-align: center !important; font-size: 22px; font-weight: 900;
+      letter-spacing: 2px; border: 1px solid #111827 !important;
     }
-    .sign-wrap-cell { width: 210px; }
+    .sign-wrap-cell { width: 225px; }
     .sign-inner { width: 100%; border-collapse: collapse; }
     .sign-inner th, .sign-inner td {
-      border: 1px solid #111827; text-align: center; font-size: 10px; padding: 2px 4px;
+      border: 1px solid #111827; text-align: center; font-size: 10.5px; padding: 3px 4px;
     }
-    .sign-inner th { background: #f8fafc; font-weight: 700; width: 62px; }
+    .sign-inner th { background: #f8fafc; font-weight: 700; width: 66px; }
 
     .meta-bar {
       display: flex; justify-content: space-between; align-items: center;
-      font-size: 10.5px; font-weight: 700; margin: 4px 0;
+      font-size: 11px; font-weight: 700; margin: 3px 0 4px; flex: 0 0 auto;
     }
-    .meta-right { display: flex; gap: 18px; }
+    .meta-right { display: flex; gap: 20px; }
 
-    .main-table, .dev-table { width: 100%; border-collapse: collapse; }
+    .main-table, .dev-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .main-table { flex: 1 1 auto; }
     .main-table th, .main-table td, .dev-table th, .dev-table td {
-      border: 1px solid #111827; padding: 3px 4px; font-size: 10px; vertical-align: middle;
+      border: 1px solid #111827; padding: 3px 5px; font-size: 10.5px; vertical-align: middle;
     }
     .main-table th, .dev-table th {
       background: #f1f5f9; font-weight: 800; text-align: center; white-space: nowrap;
+      height: 26px;
     }
-    .data-row td { height: 22px; }
-    .dev-table { margin-top: 6px; }
-    .dev-row td { height: 20px; }
+    .data-row td { height: 29px; }
+    .dev-table { margin-top: 6px; flex: 0 0 auto; }
+    .dev-row td { height: 23px; }
 
     .c { text-align: center; white-space: nowrap; }
     .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
-    .name-cell { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 185px; }
-    .spec-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 88px; }
-    .remark-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 94px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+    .name-cell { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .spec-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .remark-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .judge-selected { font-weight: 900; color: #047857; text-decoration: underline; }
     .judge-fail { font-weight: 900; color: #dc2626; text-decoration: underline; }
     .judge-dim { color: #94a3b8; }
 
-    .footnote { margin-top: 6px; font-size: 9px; line-height: 1.45; color: #1e293b; }
-    .page-num { text-align: center; font-size: 10px; font-weight: 700; margin-top: 2px; }
+    .footnote { margin-top: 5px; font-size: 9.5px; line-height: 1.42; color: #1e293b; flex: 0 0 auto; }
+    .page-num { text-align: center; font-size: 10.5px; font-weight: 700; margin-top: 2px; }
 
     @media print {
       .no-print { display: none !important; }
-      body { padding: 0; }
+      html, body { width: 100%; height: 100%; margin: 0; padding: 0; }
+      .page-section {
+        width: 100%;
+        height: 199mm;
+        margin: 0;
+      }
     }
   </style>
 </head>
