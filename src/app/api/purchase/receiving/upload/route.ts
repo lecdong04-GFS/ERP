@@ -488,6 +488,38 @@ export async function POST(req: NextRequest) {
                   });
                 }
               }
+
+              // ★ 외부 발주번호(pc*/wh* 등)로 입고 업로드 시에도 기존 ERP 미입고 발주서(PO-*)에서 동일 품목(FIFO) 자동 차감
+              if (!orderNo.startsWith('PO-') && item.recvQty > 0) {
+                const erpCandidates = (pendingDetailsByProductId.get(product.id) || []).filter(
+                  (c) =>
+                    String(c.po.orderNo || '').startsWith('PO-') &&
+                    (c.po.orderDate || '') <= groupDate &&
+                    (c.detail.remainQty || 0) > 0
+                );
+                if (erpCandidates.length > 0) {
+                  const samePartner = erpCandidates.filter((c) => c.po.partnerId === partnerId);
+                  const orderedCandidates = samePartner.length > 0 ? samePartner : erpCandidates;
+                  let remainingToDeduct = item.recvQty;
+                  for (const { po: erpPo, detail: erpDetail } of orderedCandidates) {
+                    if (remainingToDeduct <= 0) break;
+                    const avail = Number(erpDetail.remainQty) || 0;
+                    if (avail <= 0) continue;
+                    const deduct = Math.min(remainingToDeduct, avail);
+                    const newRecv = (Number(erpDetail.receivedQty) || 0) + deduct;
+                    const newRemain = Math.max(0, (Number(erpDetail.orderQty) || 0) - newRecv);
+                    erpDetail.receivedQty = newRecv;
+                    erpDetail.remainQty = newRemain;
+                    dirtyPoDetailMap.set(erpDetail.id, {
+                      unit: erpDetail.unit || savedUnit,
+                      receivedQty: newRecv,
+                      remainQty: newRemain,
+                    });
+                    syncedPoMap.set(erpPo.orderNo, erpPo);
+                    remainingToDeduct -= deduct;
+                  }
+                }
+              }
             } else if (options.syncPo && item.recvQty > 0) {
               // 발주번호가 없는 엑셀 업로드 시 동일 품목의 미입고 발주(FIFO) 자동 차감 연동
               const candidates = pendingDetailsByProductId.get(product.id);
