@@ -6538,57 +6538,57 @@ export const MatOrderDayView: React.FC = () => {
             onClick={() => setPendingDetailTarget(null)}
           >
             <div
-              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
               onClick={(e) => e.stopPropagation()}
             >
               {/* 헤더 */}
-              <div className="px-5 py-3.5 bg-emerald-50/90 border-b border-emerald-200 flex items-start justify-between gap-3">
+              <div className="px-6 py-4 bg-emerald-50/90 border-b border-emerald-200 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black bg-emerald-600 text-white">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black bg-emerald-600 text-white">
                       ✅ 기발주 상세내역
                     </span>
-                    <span className="text-xs font-bold text-emerald-800">{liveRow.supplier || '-'}</span>
+                    <span className="text-sm font-bold text-emerald-800">{liveRow.supplier || '-'}</span>
                     {liveRow.warehouse && (
-                      <span className="text-[11px] font-semibold text-slate-600 bg-white/80 border border-emerald-200 px-1.5 py-0.5 rounded">
+                      <span className="text-xs font-semibold text-slate-700 bg-white/90 border border-emerald-200 px-2 py-0.5 rounded">
                         {liveRow.warehouse}
                       </span>
                     )}
                   </div>
-                  <h3 className="text-base font-black text-slate-900 mt-1 truncate" title={liveRow.name}>
+                  <h3 className="text-xl font-black text-slate-900 mt-1.5 truncate" title={liveRow.name}>
                     {liveRow.name}
                   </h3>
-                  <div className="text-xs font-bold text-emerald-900 mt-0.5">
-                    미입고 합계: <span className="font-mono text-sm">{totalRemainBoxes}박스</span>
-                    <span className="text-emerald-700 font-semibold ml-1">
+                  <div className="text-sm font-bold text-emerald-900 mt-1">
+                    미입고 합계: <span className="font-mono text-lg font-black">{totalRemainBoxes}박스</span>
+                    <span className="text-emerald-700 font-semibold ml-1.5">
                       ({totalRemainBags.toLocaleString()}봉 · 입수 {pack})
                     </span>
-                    <span className="text-slate-500 font-medium ml-2">총 {details.length}건</span>
+                    <span className="text-slate-600 font-semibold ml-2.5">총 {details.length}건</span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setPendingDetailTarget(null)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100/80 transition cursor-pointer"
+                  className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100/80 transition cursor-pointer"
                   aria-label="닫기"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-6 h-6" />
                 </button>
               </div>
 
               {/* 본문 리스트 */}
-              <div className="p-4 max-h-[60vh] overflow-y-auto">
+              <div className="p-5 max-h-[65vh] overflow-y-auto">
                 {details.length === 0 ? (
-                  <div className="py-8 text-center text-sm text-slate-500">
+                  <div className="py-10 text-center text-base text-slate-500">
                     표시할 미입고 기발주 상세 내역이 없습니다.
                     {(liveRow.pendingOrderNos || []).length > 0 && (
-                      <div className="mt-1.5 text-xs font-mono text-slate-400">
+                      <div className="mt-2 text-sm font-mono text-slate-400">
                         참고 전표: {(liveRow.pendingOrderNos || []).join(', ')}
                       </div>
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="space-y-3">
                     {details.map((d) => {
                       const orderDow = getWeekdayCharYmd(d.orderDate);
                       const delivDow = getWeekdayCharYmd(d.deliveryDate);
@@ -6599,7 +6599,7 @@ export const MatOrderDayView: React.FC = () => {
                       return (
                         <div
                           key={`${d.detailId}-${d.orderNo}`}
-                          className={`rounded-xl border p-3 transition ${
+                          className={`rounded-xl border p-4 transition ${
                             isDelayed
                               ? 'bg-rose-50/50 border-rose-200'
                               : isTodayArrival
@@ -6607,14 +6607,14 @@ export const MatOrderDayView: React.FC = () => {
                               : 'bg-slate-50/70 border-slate-200'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-mono text-xs font-black text-slate-800 bg-white border border-slate-200 px-2 py-0.5 rounded">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono text-sm font-black text-slate-800 bg-white border border-slate-200 px-2.5 py-0.5 rounded-md">
                                   {d.orderNo || '-'}
                                 </span>
                                 <span
-                                  className={`text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                                  className={`text-xs font-bold px-2 py-0.5 rounded-md ${
                                     d.status === '부분입고'
                                       ? 'bg-amber-100 text-amber-800 border border-amber-200'
                                       : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
@@ -6623,54 +6623,54 @@ export const MatOrderDayView: React.FC = () => {
                                   {d.status || '발주'}
                                 </span>
                                 {isDelayed && (
-                                  <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                                  <span className="text-xs font-black px-2 py-0.5 rounded-md bg-rose-600 text-white">
                                     입고지연
                                   </span>
                                 )}
                                 {isTodayArrival && (
-                                  <span className="text-[11px] font-black px-1.5 py-0.5 rounded bg-amber-500 text-white">
+                                  <span className="text-xs font-black px-2 py-0.5 rounded-md bg-amber-500 text-white">
                                     오늘입고
                                   </span>
                                 )}
                               </div>
 
-                              <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-                                <div className="bg-white rounded-lg border border-slate-200/80 px-2.5 py-1.5">
-                                  <div className="text-[10.5px] font-semibold text-slate-400">발주일 (주문한 날)</div>
-                                  <div className="font-mono font-black text-slate-800 mt-0.5">
+                              <div className="mt-3 grid grid-cols-2 gap-3">
+                                <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2.5">
+                                  <div className="text-xs font-bold text-slate-500">발주일 (주문한 날)</div>
+                                  <div className="font-mono text-base font-black text-slate-900 mt-1">
                                     {d.orderDate || '-'}
-                                    {orderDow ? <span className="font-sans text-slate-500 ml-1">({orderDow})</span> : null}
+                                    {orderDow ? <span className="font-sans text-slate-600 ml-1">({orderDow})</span> : null}
                                   </div>
                                 </div>
-                                <div className="bg-white rounded-lg border border-slate-200/80 px-2.5 py-1.5">
-                                  <div className="text-[10.5px] font-semibold text-slate-400">입고예정일 (들어오는 날)</div>
+                                <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2.5">
+                                  <div className="text-xs font-bold text-slate-500">입고예정일 (들어오는 날)</div>
                                   <div
-                                    className={`font-mono font-black mt-0.5 ${
+                                    className={`font-mono text-base font-black mt-1 ${
                                       isDelayed ? 'text-rose-700' : isTodayArrival ? 'text-amber-700' : 'text-blue-700'
                                     }`}
                                   >
                                     {d.deliveryDate || '-'}
-                                    {delivDow ? <span className="font-sans opacity-80 ml-1">({delivDow})</span> : null}
+                                    {delivDow ? <span className="font-sans opacity-85 ml-1">({delivDow})</span> : null}
                                   </div>
                                 </div>
                               </div>
 
                               {d.remark && (
-                                <div className="mt-1.5 text-[11px] text-slate-500 truncate" title={d.remark}>
+                                <div className="mt-2.5 text-sm text-slate-600 font-medium truncate" title={d.remark}>
                                   비고: {d.remark}
                                 </div>
                               )}
                             </div>
 
-                            <div className="flex flex-col items-end justify-between shrink-0 gap-2">
+                            <div className="flex flex-col items-end justify-between shrink-0 gap-3">
                               <div className="text-right">
-                                <div className="text-[10.5px] font-semibold text-slate-400">미입고 잔량</div>
-                                <div className="font-mono text-base font-black text-emerald-700">
+                                <div className="text-xs font-bold text-slate-500">미입고 잔량</div>
+                                <div className="font-mono text-2xl font-black text-emerald-700 leading-tight mt-0.5">
                                   {d.remainQty}
-                                  <span className="text-xs font-sans font-bold ml-0.5">{unitLabel}</span>
+                                  <span className="text-sm font-sans font-bold ml-1">{unitLabel}</span>
                                 </div>
                                 {d.receivedQty > 0 && (
-                                  <div className="text-[10.5px] text-slate-500 font-medium">
+                                  <div className="text-xs text-slate-600 font-semibold mt-0.5">
                                     발주 {d.orderQty} · 기입고 {d.receivedQty}
                                   </div>
                                 )}
@@ -6681,10 +6681,10 @@ export const MatOrderDayView: React.FC = () => {
                                   type="button"
                                   disabled={isDeleting}
                                   onClick={() => handleCancelDetail(d.detailId, d.orderNo, d.orderQty, unitLabel)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 hover:border-rose-300 disabled:opacity-50 cursor-pointer transition"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 hover:border-rose-300 disabled:opacity-50 cursor-pointer transition"
                                   title="이 품목의 미입고 발주 건을 취소합니다"
                                 >
-                                  <Trash2 className="w-3 h-3" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                   {isDeleting ? '취소중...' : '발주취소'}
                                 </button>
                               )}
@@ -6698,14 +6698,14 @@ export const MatOrderDayView: React.FC = () => {
               </div>
 
               {/* 푸터 */}
-              <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
-                <span className="text-[11px] text-slate-500">
+              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+                <span className="text-xs font-medium text-slate-600">
                   ※ 미입고 기발주 수량은 현재고와 합산되어 자동 발주량 계산에서 차감됩니다.
                 </span>
                 <button
                   type="button"
                   onClick={() => setPendingDetailTarget(null)}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-900 text-white cursor-pointer transition"
+                  className="px-5 py-2 rounded-lg text-sm font-bold bg-slate-800 hover:bg-slate-900 text-white cursor-pointer transition shrink-0"
                 >
                   닫기
                 </button>
