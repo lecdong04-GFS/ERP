@@ -150,6 +150,20 @@ export function calcStrategyOrderDays(params: {
   };
 }
 
+export interface PendingPoDetail {
+  detailId: number;
+  purchaseOrderId: number;
+  orderNo: string;
+  orderDate: string;
+  deliveryDate: string;
+  orderQty: number;
+  receivedQty: number;
+  remainQty: number;
+  unit: string;
+  status: string;
+  remark?: string;
+}
+
 // GFS 발주시트 공용 계산 (일반/요일별 화면 공용, 클라이언트 안전)
 export interface SheetRowInput {
   id: number;
@@ -172,6 +186,7 @@ export interface SheetRowInput {
   orderDay?: string;
   pendingBoxes?: number;
   pendingOrderNos?: string[];
+  pendingDetails?: PendingPoDetail[];
   latestOrderDate?: string;
   baseIncoming?: number;
   isBomDriven?: boolean;

@@ -96,12 +96,26 @@ export async function buildOrderSheet(params?: {
   }
 
   // 3. DB에서 현재 미입고 상태인 '기발주(Pending PO)' 내역 실시간 일괄 조회
+  type PendingPoDetailItem = {
+    detailId: number;
+    purchaseOrderId: number;
+    orderNo: string;
+    orderDate: string;
+    deliveryDate: string;
+    orderQty: number;
+    receivedQty: number;
+    remainQty: number;
+    unit: string;
+    status: string;
+    remark?: string;
+  };
   type PendingPoInfo = {
     remainBoxes: number;
     remainDirectBags: number;
     orderBoxes: number;
     orderNos: string[];
     latestOrderDate: string;
+    details: PendingPoDetailItem[];
   };
   const pendingById = new Map<number, PendingPoInfo>();
   const pendingByCode = new Map<string, PendingPoInfo>();
@@ -113,7 +127,8 @@ export async function buildOrderSheet(params?: {
     orderQty: number,
     unit: string,
     orderNo: string,
-    orderDate: string
+    orderDate: string,
+    detailItem: PendingPoDetailItem
   ) => {
     const cur = m.get(key) || {
       remainBoxes: 0,
@@ -121,6 +136,7 @@ export async function buildOrderSheet(params?: {
       orderBoxes: 0,
       orderNos: [],
       latestOrderDate: '',
+      details: [],
     };
     if (isBagUnitLabel(unit)) {
       cur.remainDirectBags += qty;
@@ -130,6 +146,7 @@ export async function buildOrderSheet(params?: {
     cur.orderBoxes += orderQty;
     if (orderNo && !cur.orderNos.includes(orderNo)) cur.orderNos.push(orderNo);
     if (!cur.latestOrderDate || orderDate > cur.latestOrderDate) cur.latestOrderDate = orderDate;
+    cur.details.push(detailItem);
     m.set(key, cur);
   };
 
@@ -159,14 +176,17 @@ export async function buildOrderSheet(params?: {
         },
       },
       select: {
+        id: true,
+        purchaseOrderId: true,
         productId: true,
         productCode: true,
         productName: true,
         unit: true,
         orderQty: true,
+        receivedQty: true,
         remainQty: true,
         purchaseOrder: {
-          select: { orderNo: true, orderDate: true, deliveryDate: true, status: true },
+          select: { orderNo: true, orderDate: true, deliveryDate: true, status: true, remark: true },
         },
       },
     });
@@ -185,11 +205,24 @@ export async function buildOrderSheet(params?: {
       if (latestSnapDate && deliveryDate && deliveryDate <= latestSnapDate) continue;
       const qty = d.remainQty > 0 ? d.remainQty : d.orderQty;
       const unit = d.unit || 'box';
-      if (d.productId) addPending(pendingById, d.productId, qty, d.orderQty, unit, orderNo, orderDate);
-      else if (d.productCode) addPending(pendingByCode, d.productCode, qty, d.orderQty, unit, orderNo, orderDate);
+      const detailItem: PendingPoDetailItem = {
+        detailId: d.id,
+        purchaseOrderId: d.purchaseOrderId,
+        orderNo,
+        orderDate,
+        deliveryDate,
+        orderQty: Number(d.orderQty) || 0,
+        receivedQty: Number(d.receivedQty) || 0,
+        remainQty: Number(qty) || 0,
+        unit,
+        status: d.purchaseOrder?.status || '발주',
+        remark: d.purchaseOrder?.remark || '',
+      };
+      if (d.productId) addPending(pendingById, d.productId, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
+      else if (d.productCode) addPending(pendingByCode, d.productCode, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
       else {
         const norm = normName(d.productName);
-        if (norm) addPending(pendingByNorm, norm, qty, d.orderQty, unit, orderNo, orderDate);
+        if (norm) addPending(pendingByNorm, norm, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
       }
     }
   } catch (poErr: any) {
@@ -292,6 +325,9 @@ export async function buildOrderSheet(params?: {
       baseIncoming,
       pendingBoxes,
       pendingOrderNos: poInfo?.orderNos || [],
+      pendingDetails: (poInfo?.details || [])
+        .slice()
+        .sort((a, b) => (a.deliveryDate || '9999').localeCompare(b.deliveryDate || '9999') || (a.orderDate || '').localeCompare(b.orderDate || '')),
       latestOrderDate: poInfo?.latestOrderDate || '',
       currentStock: current,
       bagPrice: unitPrice,
