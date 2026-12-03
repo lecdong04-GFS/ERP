@@ -82,6 +82,7 @@ import {
   getExpectedArrivalSchedule,
   getScheduledExclusion,
   calcStrategyOrderDays,
+  getGfsWeekdayOrderingTip,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -3255,17 +3256,26 @@ export const MatOrderDayView: React.FC = () => {
 
             {/* 우측: 수요 가중치 인사이트 칩 + 3-tier 전략 스위치 */}
             <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
-              {WEEKDAY_DEMAND_FACTORS[dayIdx] && (
-                <div
-                  className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border bg-slate-50 border-slate-200 text-slate-700 text-[12.5px] font-bold"
-                  title={`GS25 35일간 실데이터(188만 개) 전수 통계 기반: ${DAY_CHARS[dayIdx]}요일 수요 가중치 ${WEEKDAY_DEMAND_FACTORS[dayIdx].pctStr} (${WEEKDAY_DEMAND_FACTORS[dayIdx].label}) 자동 적용`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-slate-500" />
-                  <span>{DAY_CHARS[dayIdx]} 수요</span>
-                  <span className="font-mono font-black text-slate-900">{WEEKDAY_DEMAND_FACTORS[dayIdx].pctStr}</span>
-                  <span className="text-[11.5px] text-slate-500">({WEEKDAY_DEMAND_FACTORS[dayIdx].label})</span>
-                </div>
-              )}
+              {WEEKDAY_DEMAND_FACTORS[dayIdx] && (() => {
+                const tip = getGfsWeekdayOrderingTip(dayIdx);
+                const chipTone =
+                  tip.tone === 'amber'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : tip.tone === 'indigo'
+                    ? 'bg-indigo-50 border-indigo-200 text-indigo-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-700';
+                return (
+                  <div
+                    className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[12.5px] font-bold ${chipTone}`}
+                    title={`${tip.badge}: ${tip.text}`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    <span>{DAY_CHARS[dayIdx]} 평균</span>
+                    <span className="font-mono font-black">{WEEKDAY_DEMAND_FACTORS[dayIdx].pctStr}</span>
+                    <span className="text-[11.5px] opacity-80">· {tip.badge}</span>
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 whitespace-nowrap">

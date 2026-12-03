@@ -217,21 +217,90 @@ export interface SheetRowInput {
 export const DAY_CHARS = ['월', '화', '수', '목', '금', '토', '일'] as const;
 
 /**
- * 35일간 GS25 실데이터(188만 개) 전수 통계 기반 요일별 수요 가중치 계수
- * (평균 52,933개 기준 상대 비율)
+ * GFS 현장 생산량 평균 기준 요일별 수요 가중치 계수 (수요일 100% 기준)
+ * - 월 105~110% / 화 90~95% / 수 100% / 목 92~95% / 금 85~88% / 토 86~89% / 일 110~120%
  */
 export const WEEKDAY_DEMAND_FACTORS: Record<
   number,
   { day: string; factor: number; pctStr: string; label: string; tone: 'peak' | 'normal' | 'low' }
 > = {
-  0: { day: '월', factor: 1.08, pctStr: '+8%', label: '주초 직장인/학생 수요 집중 (+8%)', tone: 'peak' },
-  1: { day: '화', factor: 1.09, pctStr: '+9%', label: '주간 최고 피크 요일 (+9%)', tone: 'peak' },
-  2: { day: '수', factor: 1.05, pctStr: '+5%', label: '주중 안정적 수요 (+5%)', tone: 'normal' },
-  3: { day: '목', factor: 0.96, pctStr: '-4%', label: '주 후반 완만한 감소 (-4%)', tone: 'normal' },
-  4: { day: '금', factor: 0.88, pctStr: '-12%', label: '주말 폐기방지 감량 발주 (-12%)', tone: 'low' },
-  5: { day: '토', factor: 0.90, pctStr: '-10%', label: '주말 저녁/2편 중심 수요 (-10%)', tone: 'low' },
-  6: { day: '일', factor: 1.04, pctStr: '+4%', label: '주초 출근길 대비 반등 (+4%)', tone: 'normal' },
+  0: { day: '월', factor: 1.08, pctStr: '105~110%', label: '주초 고물량 (105~110%)', tone: 'peak' },
+  1: { day: '화', factor: 0.93, pctStr: '90~95%', label: '주초 조정 물량 (90~95%)', tone: 'normal' },
+  2: { day: '수', factor: 1.00, pctStr: '100%', label: '주간 평균 기준 물량 (100%)', tone: 'normal' },
+  3: { day: '목', factor: 0.94, pctStr: '92~95%', label: '목요일 · 수요일 평균 기준 발주 (92~95%)', tone: 'normal' },
+  4: { day: '금', factor: 0.87, pctStr: '85~88%', label: '금요일 · 월요일 물량 기준 0.3~0.4일 버퍼 (85~88%)', tone: 'low' },
+  5: { day: '토', factor: 0.88, pctStr: '86~89%', label: '토요일 저물량 (86~89%)', tone: 'low' },
+  6: { day: '일', factor: 1.15, pctStr: '110~120%', label: '일요일 최대 피크 (110~120%)', tone: 'peak' },
 };
+
+/**
+ * GFS 현장 발주 기준표 (5대 패턴 × 발주요일별 목표 재고유지일)
+ * - 기본 1편치(0.5일) 여유 포함, 목요일 토요입고 분산, 금요일 0.3~0.4일 버퍼 조정 반영
+ */
+export function getGfsFieldCoverageDays(params: {
+  orderDowMon0: number;
+  pattern: string;
+  leadDays: number;
+}): number {
+  const { orderDowMon0: dow, pattern, leadDays } = params;
+  if (dow < 0 || dow > 4) return 0; // 발주는 월(0)~금(4)만 수행
+
+  const isDaily = pattern === '매일' || pattern === '주5일';
+
+  // 1) D-1 매일 입고: 월~수 3.5일, 목 4.0일(토요분산), 금 4.5일
+  if (leadDays === 1 && isDaily) {
+    const map: Record<number, number> = { 0: 3.5, 1: 3.5, 2: 3.5, 3: 4.0, 4: 4.5 };
+    return map[dow] || 0;
+  }
+  // 2) D-2 매일 입고: 월·화 4.5일, 수 5.1일(5~5.2), 목 5.5일, 금 5.3일(5.2~5.4)
+  if (leadDays === 2 && isDaily) {
+    const map: Record<number, number> = { 0: 4.5, 1: 4.5, 2: 5.1, 3: 5.5, 4: 5.3 };
+    return map[dow] || 0;
+  }
+  // 3) D-2 월/수/금 발주 → 수/금/월 입고: 월 5.5일, 수 6.5일, 금 6.3일(6.2~6.4)
+  if (leadDays === 2 && pattern === '월수금') {
+    const map: Record<number, number> = { 0: 5.5, 2: 6.5, 4: 6.3 };
+    return map[dow] || 0;
+  }
+  // 4) D-2 화/목/금 발주 → 목/토/화 입고: 화 5.5일, 목 6.5일, 금 7.3일(7.2~7.4, 토요입고분 포함)
+  if (leadDays === 2 && pattern === '화목토') {
+    const map: Record<number, number> = { 1: 5.5, 3: 6.5, 4: 7.3 };
+    return map[dow] || 0;
+  }
+  // 5) D-1 월/수/금 발주 → 화/목/토 입고: 월 4.5일, 수 4.8일(4.5~5.0), 금 5.4일(5.3~5.5)
+  if (leadDays === 1 && pattern === '화목토') {
+    const map: Record<number, number> = { 0: 4.5, 2: 4.8, 4: 5.4 };
+    return map[dow] || 0;
+  }
+  return 0;
+}
+
+/** 발주 요일별 GFS 현장 발주 가이드 문구 */
+export function getGfsWeekdayOrderingTip(orderDowMon0: number): {
+  badge: string;
+  text: string;
+  tone: 'amber' | 'indigo' | 'emerald';
+} {
+  if (orderDowMon0 === 3) {
+    return {
+      badge: '목요일 기준표 적용',
+      text: '수요일(100%) 평균 물량 기준 · 토요일 입고 몰림 방지 분산 적용 (D-1 매일 4.0일 · D-2 매일 5.5일 · D-2 화목토 6.5일)',
+      tone: 'amber',
+    };
+  }
+  if (orderDowMon0 === 4) {
+    return {
+      badge: '금요일 기준표 적용',
+      text: '월요일(105~110%) 물량 기준 · 여유버퍼 0.3~0.4일 조정 · 토요입고분 포함 (D-1 매일 4.5일 · D-2 매일 5.3일 · 월수금 6.3일 · 화목토 7.3일)',
+      tone: 'indigo',
+    };
+  }
+  return {
+    badge: 'GFS 현장 기준표 적용',
+    text: '1편치(0.5일) 여유 버퍼 반영 · D-1 매일 3.5일 · D-2 매일 4.5~5.1일 · 주3회(월수금/화목토) 5.5~6.5일 자동 보장',
+    tone: 'emerald',
+  };
+}
 
 export interface CalcResult {
   pack: number;
@@ -322,6 +391,13 @@ export function advanceOrderToArrivalDow(
   const skipSat = !arrivalDays[5];
   if (orderDowMon0 === 6 && skipSun) return { arrDow: null, calendarShift: 0 };
   if (orderDowMon0 === 5 && skipSat) return { arrDow: null, calendarShift: 0 };
+
+  // GFS 현장 기준: D-2 화목토(목/토/화 입고) 패턴의 금요일(4) 발주는 차주 화요일(1) 입고 (+4일)
+  const isTueThuSat =
+    !arrivalDays[0] && arrivalDays[1] && !arrivalDays[2] && arrivalDays[3] && !arrivalDays[4] && arrivalDays[5];
+  if (isTueThuSat && Math.round(leadDays || 1) === 2 && orderDowMon0 === 4) {
+    return { arrDow: 1, calendarShift: 4 };
+  }
 
   let d = orderDowMon0;
   let calendarShift = 0;
@@ -426,6 +502,15 @@ export function calcCalendarCoverageDays365(params: {
       : parseLeadTimeDays(params.orderCycle);
 
   if (isFlexibleAdvanceOrder(supplier, orderDay, resolvedLead)) return 0;
+
+  // 1순위: GFS 현장 발주 기준표 (5대 패턴 × 발주요일별 정확한 재고유지일)
+  const pattern = classifyPattern(supplier, orderDay);
+  const fieldDays = getGfsFieldCoverageDays({
+    orderDowMon0: dow,
+    pattern,
+    leadDays: resolvedLead,
+  });
+  if (fieldDays > 0) return fieldDays;
 
   const arrivalDays = parseDeliveryDays(supplier, orderDay);
   const allowedOrderDays = getOrderAllowedDays(supplier, orderDay, params.orderCycle, resolvedLead);
