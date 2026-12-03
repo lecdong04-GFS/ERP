@@ -392,11 +392,21 @@ export function advanceOrderToArrivalDow(
   if (orderDowMon0 === 6 && skipSun) return { arrDow: null, calendarShift: 0 };
   if (orderDowMon0 === 5 && skipSat) return { arrDow: null, calendarShift: 0 };
 
-  // GFS 현장 기준: D-2 화목토(목/토/화 입고) 패턴의 금요일(4) 발주는 차주 화요일(1) 입고 (+4일)
+  // GFS 현장 기준 1: D-2 화목토(목/토/화 입고) 패턴의 금요일(4) 발주는 차주 화요일(1) 입고 (+4일)
   const isTueThuSat =
     !arrivalDays[0] && arrivalDays[1] && !arrivalDays[2] && arrivalDays[3] && !arrivalDays[4] && arrivalDays[5];
   if (isTueThuSat && Math.round(leadDays || 1) === 2 && orderDowMon0 === 4) {
     return { arrDow: 1, calendarShift: 4 };
+  }
+
+  // GFS 현장 기준 2: D-2 월수금(수/금/월 입고) 패턴은 월→수(+2), 수→금(+2), 금→차주 월(+3) (목요일은 발주일 아님)
+  const isMonWedFri =
+    arrivalDays[0] && !arrivalDays[1] && arrivalDays[2] && !arrivalDays[3] && arrivalDays[4] && !arrivalDays[5];
+  if (isMonWedFri && Math.round(leadDays || 1) === 2) {
+    if (orderDowMon0 === 0) return { arrDow: 2, calendarShift: 2 };
+    if (orderDowMon0 === 2) return { arrDow: 4, calendarShift: 2 };
+    if (orderDowMon0 === 4) return { arrDow: 0, calendarShift: 3 };
+    return { arrDow: null, calendarShift: 0 };
   }
 
   let d = orderDowMon0;
