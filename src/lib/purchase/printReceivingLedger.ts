@@ -184,37 +184,38 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
           <!-- 상단 문서 헤더 -->
           <table class="header-table">
             <tr>
-              <td class="doc-meta-cell" rowspan="2">
+              <td class="doc-meta-cell">
                 <table class="doc-meta-inner">
                   <tr>
-                    <th>문서 번호</th>
-                    <td>GFS-S-600-01</td>
+                    <th>문서번호</th>
+                    <td class="mono-bold">GFS-S-600-01</td>
                   </tr>
                   <tr>
-                    <th>제정 일자</th>
-                    <td>2017년11월17일</td>
+                    <th>제정일자</th>
+                    <td>2017.11.17</td>
                   </tr>
                   <tr>
-                    <th>개정 일자</th>
-                    <td>2018년05월25일</td>
+                    <th>개정일자</th>
+                    <td>2018.05.25</td>
                   </tr>
                 </table>
               </td>
-              <td class="title-cell" rowspan="2">
-                원.부자재입고관리대장
+              <td class="title-cell">
+                <div class="title-main">원·부자재 입고관리대장</div>
+                <div class="title-sub">RECEIVING INSPECTION LEDGER · HACCP QUALITY RECORD</div>
               </td>
-              <td class="sign-wrap-cell" rowspan="2">
+              <td class="sign-wrap-cell">
                 <table class="sign-inner">
                   <tr>
-                    <th rowspan="2" style="width:22px;">결<br/>재</th>
-                    <th>작성</th>
-                    <th>검토</th>
-                    <th>승인</th>
+                    <th rowspan="2" class="sign-vertical">결<br/>재</th>
+                    <th>작 성</th>
+                    <th>검 토</th>
+                    <th>승 인</th>
                   </tr>
                   <tr>
-                    <td style="height:44px;"></td>
-                    <td style="height:44px;"></td>
-                    <td style="height:44px;"></td>
+                    <td class="sign-box"></td>
+                    <td class="sign-box"></td>
+                    <td class="sign-box"></td>
                   </tr>
                 </table>
               </td>
@@ -223,10 +224,14 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
 
           <!-- 메타 정보 줄 -->
           <div class="meta-bar">
-            <div>▣ 작성일자 : ${escapeHtml(writtenDateKo)}</div>
+            <div class="meta-left">
+              <span class="meta-chip">작성일자</span>
+              <span class="meta-date">${escapeHtml(writtenDateKo)}</span>
+            </div>
             <div class="meta-right">
-              <span>▣ 범례: 양호 [O], 불량 [X]</span>
-              <span>▣ 점검주기: 입고시</span>
+              <span>▣ 범례: <b>양호 [O]</b> · <b>불량 [X]</b></span>
+              <span>▣ 점검주기: <b>입고시</b></span>
+              <span class="meta-page">Page <b>${pageNo}</b> / ${totalPages}</span>
             </div>
           </div>
 
@@ -236,17 +241,17 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
               <tr>
                 <th style="width:6%;">발주일</th>
                 <th style="width:24%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
-                <th style="width:11%;">규격</th>
+                <th style="width:10.5%;">규 격</th>
                 <th style="width:4%;">단위</th>
                 <th style="width:6%;">총입하량</th>
                 <th style="width:6%;">미입하량</th>
-                <th style="width:8%;">유통기한</th>
+                <th style="width:8.5%;">유통기한</th>
                 <th style="width:5.5%;">차량온도</th>
                 <th style="width:5%;">표시사항</th>
                 <th style="width:5%;">외관상태</th>
                 <th style="width:5%;">차량청결</th>
                 <th style="width:5.5%;">종합판정</th>
-                <th style="width:9%;">비고</th>
+                <th style="width:9%;">비 고</th>
               </tr>
             </thead>
             <tbody>
@@ -258,9 +263,9 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
           <table class="dev-table">
             <thead>
               <tr>
-                <th style="width:20%;">원재료명</th>
-                <th style="width:24%;">이탈사항</th>
-                <th style="width:36%;">조치내역 및 결과</th>
+                <th style="width:20%;">원재료명 (이탈 품목)</th>
+                <th style="width:24%;">이 탈 사 항</th>
+                <th style="width:36%;">조 치 내 역 &nbsp; 및 &nbsp; 결 과</th>
                 <th style="width:10%;">완료일자</th>
                 <th style="width:10%;">확인자</th>
               </tr>
@@ -270,13 +275,14 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
             </tbody>
           </table>
 
-          <!-- 하단 점검 기준 각주 -->
+          <!-- 하단 점검 기준 각주 (2열 균형 배치) -->
           <div class="footnote">
-            <div>1)농산물: 이물, 부패냉해, 표면건조, 고르기, 온동상태, 중량미달, 선도불량, 표시사항, 외관상태, 이미이취, 규격준수, 표면상태</div>
-            <div>2)냉장제품: 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 포장/제품상태, 차량온도체크(0 ~ 10˚C)</div>
-            <div>3)냉동제품: 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 포장/제품상태, 차량온도체크(-18˚C이하)</div>
-            <div>4)상온제품: 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 포장/제품상태</div>
-            <div class="page-num">${pageNo} / ${totalPages}</div>
+            <div class="footnote-grid">
+              <div><b>1) 농산물</b> : 이물, 부패냉해, 표면건조, 고르기, 온도상태, 중량미달, 선도불량, 표시사항, 외관상태, 이미이취, 규격준수, 표면상태</div>
+              <div><b>2) 냉장제품</b> : 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 차량온도(0~10℃)</div>
+              <div><b>3) 냉동제품</b> : 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 차량온도(-18℃이하)</div>
+              <div><b>4) 상온제품</b> : 온도상태, 중량부족, 이물혼입, 포장불량, 표시사항, 성상상태, 유통기한, 규격준수, 이미이취, 포장/제품상태</div>
+            </div>
           </div>
         </section>
       `;
@@ -289,24 +295,50 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
   <meta charset="utf-8" />
   <title>원.부자재입고관리대장 (GFS-S-600-01)_${escapeHtml(options.writtenDate)}</title>
   <style>
-    @page { size: A4 landscape; margin: 4mm 5mm; }
+    @page {
+      size: A4 landscape;
+      margin: 8mm 10mm;
+    }
     * {
       box-sizing: border-box;
-      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
       -webkit-print-color-adjust: exact !important;
       print-color-adjust: exact !important;
     }
-    html, body { margin: 0; padding: 0; color: #111827; font-size: 11px; background: #fff; }
-    body { padding: 8px; }
-    .no-print {
-      display: flex; justify-content: space-between; align-items: center;
-      background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 8px;
-      margin: 0 auto 10px; max-width: 287mm; font-size: 12.5px;
+    html, body {
+      margin: 0;
+      padding: 0;
+      color: #0f172a;
+      font-size: 10.5px;
+      background: #e2e8f0;
     }
+    body {
+      padding: 14px 12px 28px;
+    }
+    .no-print {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f172a;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 10px;
+      margin: 0 auto 14px;
+      width: 297mm;
+      max-width: 100%;
+      font-size: 12.5px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.18);
+    }
+
+    /* A4 가로(297mm × 210mm) 실물 미리보기 시트 (상하 8mm, 좌우 10mm 균등 여백) */
     .page-section {
-      width: 287mm;
-      height: 199mm;
-      margin: 0 auto 12px;
+      width: 297mm;
+      height: 210mm;
+      padding: 8mm 10mm;
+      margin: 0 auto 18px;
+      background: #fff;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.14);
+      border-radius: 2px;
       display: flex;
       flex-direction: column;
       page-break-after: always;
@@ -318,65 +350,257 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
       margin-bottom: 0;
     }
 
-    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; flex: 0 0 auto; }
-    .header-table td { padding: 0; vertical-align: middle; border: none; }
-    .doc-meta-cell { width: 230px; }
-    .doc-meta-inner { width: 100%; border-collapse: collapse; }
-    .doc-meta-inner th, .doc-meta-inner td {
-      border: 1px solid #111827; padding: 4px 6px; font-size: 10.5px; text-align: center;
+    /* 상단 헤더 (높이 19mm 고정, 3영역 완전 정렬) */
+    .header-table {
+      width: 100%;
+      height: 19mm;
+      border-collapse: collapse;
+      border: 1.5px solid #0f172a;
+      flex: 0 0 auto;
     }
-    .doc-meta-inner th { background: #f8fafc; font-weight: 700; width: 76px; }
+    .header-table > tbody > tr > td {
+      padding: 0;
+      vertical-align: stretch;
+      border: none;
+    }
+    .doc-meta-cell {
+      width: 58mm;
+      border-right: 1px solid #0f172a !important;
+    }
+    .doc-meta-inner {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+    }
+    .doc-meta-inner tr + tr th,
+    .doc-meta-inner tr + tr td {
+      border-top: 0.75px solid #475569;
+    }
+    .doc-meta-inner th,
+    .doc-meta-inner td {
+      padding: 0 4px;
+      font-size: 9.5px;
+      text-align: center;
+      height: 6.2mm;
+    }
+    .doc-meta-inner th {
+      background: #e8eef5;
+      font-weight: 800;
+      color: #1e293b;
+      width: 20mm;
+      border-right: 0.75px solid #475569;
+    }
+    .mono-bold {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 800;
+      letter-spacing: 0.3px;
+    }
+
     .title-cell {
-      text-align: center !important; font-size: 22px; font-weight: 900;
-      letter-spacing: 2px; border: 1px solid #111827 !important;
+      text-align: center !important;
+      vertical-align: middle !important;
+      background: #ffffff;
     }
-    .sign-wrap-cell { width: 225px; }
-    .sign-inner { width: 100%; border-collapse: collapse; }
-    .sign-inner th, .sign-inner td {
-      border: 1px solid #111827; text-align: center; font-size: 10.5px; padding: 3px 4px;
+    .title-main {
+      font-size: 21px;
+      font-weight: 900;
+      letter-spacing: 3px;
+      color: #0f172a;
+      line-height: 1.15;
     }
-    .sign-inner th { background: #f8fafc; font-weight: 700; width: 66px; }
+    .title-sub {
+      margin-top: 2px;
+      font-size: 7.5px;
+      font-weight: 700;
+      letter-spacing: 1.6px;
+      color: #64748b;
+    }
 
+    .sign-wrap-cell {
+      width: 60mm;
+      border-left: 1px solid #0f172a !important;
+    }
+    .sign-inner {
+      width: 100%;
+      height: 100%;
+      border-collapse: collapse;
+    }
+    .sign-inner th,
+    .sign-inner td {
+      text-align: center;
+      font-size: 9.5px;
+      padding: 0;
+    }
+    .sign-inner th {
+      background: #e8eef5;
+      font-weight: 800;
+      color: #1e293b;
+      height: 5.8mm;
+      border-bottom: 0.75px solid #475569;
+      border-left: 0.75px solid #475569;
+    }
+    .sign-inner th.sign-vertical {
+      width: 7mm;
+      border-left: none;
+      border-bottom: none;
+      line-height: 1.35;
+    }
+    .sign-inner td.sign-box {
+      height: 13.2mm;
+      border-left: 0.75px solid #475569;
+      width: 17.6mm;
+    }
+
+    /* 메타 정보 바 (높이 7mm) */
     .meta-bar {
-      display: flex; justify-content: space-between; align-items: center;
-      font-size: 11px; font-weight: 700; margin: 3px 0 4px; flex: 0 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      height: 7mm;
+      padding: 0 1px;
+      font-size: 10.5px;
+      color: #1e293b;
+      flex: 0 0 auto;
     }
-    .meta-right { display: flex; gap: 20px; }
+    .meta-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .meta-chip {
+      display: inline-block;
+      background: #0f172a;
+      color: #fff;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1.5px 6px;
+      border-radius: 3px;
+      letter-spacing: 0.5px;
+    }
+    .meta-date {
+      font-weight: 900;
+      font-size: 11px;
+      color: #0f172a;
+    }
+    .meta-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-size: 10px;
+    }
+    .meta-page {
+      display: inline-block;
+      background: #f1f5f9;
+      border: 0.75px solid #94a3b8;
+      border-radius: 3px;
+      padding: 1px 7px;
+      font-size: 9.5px;
+      color: #0f172a;
+    }
 
-    .main-table, .dev-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-    .main-table { flex: 1 1 auto; }
-    .main-table th, .main-table td, .dev-table th, .dev-table td {
-      border: 1px solid #111827; padding: 3px 5px; font-size: 10.5px; vertical-align: middle;
+    /* 본문 13열 테이블 (정확히 118.5mm: 헤더 8mm + 13행 × 8.5mm) */
+    .main-table,
+    .dev-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      border: 1.5px solid #0f172a;
     }
-    .main-table th, .dev-table th {
-      background: #f1f5f9; font-weight: 800; text-align: center; white-space: nowrap;
-      height: 26px;
+    .main-table {
+      flex: 1 1 auto;
     }
-    .data-row td { height: 29px; }
-    .dev-table { margin-top: 6px; flex: 0 0 auto; }
-    .dev-row td { height: 23px; }
+    .main-table th,
+    .main-table td,
+    .dev-table th,
+    .dev-table td {
+      border: 0.75px solid #475569;
+      padding: 0 5px;
+      font-size: 10px;
+      vertical-align: middle;
+    }
+    .main-table thead th {
+      background: #e8eef5;
+      color: #0f172a;
+      font-weight: 800;
+      text-align: center;
+      white-space: nowrap;
+      height: 8mm;
+      border-bottom: 1.25px solid #0f172a;
+    }
+    .data-row td {
+      height: 8.5mm;
+    }
+    .main-table tbody tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+
+    /* 하단 이탈사항 표 (정확히 33mm: 헤더 7mm + 4행 × 6.5mm) */
+    .dev-table {
+      margin-top: 2.5mm;
+      flex: 0 0 auto;
+    }
+    .dev-table thead th {
+      background: #e8eef5;
+      color: #0f172a;
+      font-weight: 800;
+      text-align: center;
+      white-space: nowrap;
+      height: 7mm;
+      border-bottom: 1.25px solid #0f172a;
+    }
+    .dev-row td {
+      height: 6.5mm;
+    }
 
     .c { text-align: center; white-space: nowrap; }
-    .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
-    .name-cell { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .spec-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .remark-cell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
+    .name-cell { font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .spec-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .remark-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .judge-selected { font-weight: 900; color: #047857; text-decoration: underline; }
     .judge-fail { font-weight: 900; color: #dc2626; text-decoration: underline; }
     .judge-dim { color: #94a3b8; }
 
-    .footnote { margin-top: 5px; font-size: 9.5px; line-height: 1.42; color: #1e293b; flex: 0 0 auto; }
-    .page-num { text-align: center; font-size: 10.5px; font-weight: 700; margin-top: 2px; }
+    /* 하단 점검 기준 각주 (2×2 균형 카드, 높이 ~11.5mm) */
+    .footnote {
+      margin-top: 2.2mm;
+      padding: 4px 8px;
+      background: #f8fafc;
+      border: 0.75px solid #cbd5e1;
+      border-radius: 3px;
+      font-size: 8.4px;
+      line-height: 1.45;
+      color: #334155;
+      flex: 0 0 auto;
+    }
+    .footnote-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 12px;
+      row-gap: 1.5px;
+    }
+    .footnote b {
+      color: #0f172a;
+    }
 
     @media print {
       .no-print { display: none !important; }
-      html, body { width: 100%; height: 100%; margin: 0; padding: 0; }
+      html, body {
+        width: 100%;
+        height: auto;
+        margin: 0;
+        padding: 0;
+        background: #fff !important;
+      }
       .page-section {
         width: 100%;
-        height: 199mm;
+        height: 192mm;
+        padding: 0;
         margin: 0;
+        box-shadow: none;
+        border-radius: 0;
       }
     }
   </style>
