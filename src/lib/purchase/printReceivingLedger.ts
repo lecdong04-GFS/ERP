@@ -90,8 +90,8 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
                 <td></td>
                 <td></td>
                 <td class="c"></td>
-                <td class="r"></td>
-                <td class="r"></td>
+                <td class="c qty-cell"></td>
+                <td class="c qty-cell"></td>
                 <td class="c"></td>
                 <td class="c"></td>
                 <td class="c"></td>
@@ -114,8 +114,8 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
               <td class="name-cell">${escapeHtml(r.productName)}</td>
               <td class="spec-cell">${escapeHtml(r.spec || '')}</td>
               <td class="c">${escapeHtml(r.unit || 'box')}</td>
-              <td class="r">${Number(r.totalQty || 0).toLocaleString()}</td>
-              <td class="r">${escapeHtml(shortageText)}</td>
+              <td class="c qty-cell">${Number(r.totalQty || 0).toLocaleString()}</td>
+              <td class="c qty-cell">${escapeHtml(shortageText)}</td>
               <td class="c mono">${escapeHtml(r.expiryDate || '')}</td>
               <td class="c mono">${escapeHtml(r.carTemp || '')}</td>
               <td class="c">${formatOx(r.markStatus)}</td>
@@ -554,6 +554,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
 
     .c { text-align: center; white-space: nowrap; }
     .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }
+    .qty-cell { font-variant-numeric: tabular-nums; font-weight: 700; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
     .name-cell { font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .spec-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
