@@ -728,7 +728,7 @@ export function classifyPattern(header: string, orderDay?: string): '매일' | '
  * 발주 제외 키워드 목록 (사용자 지정 발주 제외 품목)
  */
 export const EXCLUDED_ORDER_KEYWORDS = [
-  '미니너비아니',
+  '미니너비아니70',
   '미니사각어묵',
   'GS혜자너비아니',
   '찌개용어슷후랑크',

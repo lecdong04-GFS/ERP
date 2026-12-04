@@ -387,7 +387,13 @@ export async function buildOrderSheet(params?: {
       name.includes('스팸(340g*20캔)') || (name.includes('스팸') && supplier.includes('튀김실'));
     const hasPendingPo = rawBoxes > 0 || directBags > 0;
     const activity = dormantAnalysis ? dormantAnalysis.getInfo(p.id, name) : null;
-    const isDormant = Boolean(activity?.isDormant && !isBomDriven && !hasPendingPo);
+    // 최근 dormantDays 이내 신규 등록된 신메뉴/신규 자재는 비수주 휴면으로 숨기지 않고 발주 화면에 즉시 노출
+    const createdMs = p.createdAt ? new Date(p.createdAt).getTime() : 0;
+    const isRecentlyCreated =
+      dormantDays > 0 &&
+      createdMs > 0 &&
+      Date.now() - createdMs <= dormantDays * 24 * 60 * 60 * 1000;
+    const isDormant = Boolean(activity?.isDormant && !isBomDriven && !hasPendingPo && !isRecentlyCreated);
     const dormantTier: 'active' | 'dormant' | 'unlinked_dormant' = isDormant
       ? activity?.dormantTier || 'dormant'
       : 'active';
