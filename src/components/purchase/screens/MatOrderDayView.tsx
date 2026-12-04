@@ -72,6 +72,16 @@ import {
   type ItemOrderInsightTarget,
 } from '@/components/purchase/modals/ItemOrderInsightDrawer';
 import {
+  SplitDeliveryPanel,
+  type SplitPanelRowRef,
+} from '@/components/purchase/modals/SplitDeliveryPanel';
+import {
+  DEFAULT_SPLIT_DELIVERY_CONFIG,
+  planSplitDeliveries,
+  type SplitDeliveryConfig,
+  type SplitDeliveryInputItem,
+} from '@/lib/gfs/splitDelivery';
+import {
   DAY_CHARS,
   WEEKDAY_DEMAND_FACTORS,
   addDaysYmd,
@@ -231,8 +241,8 @@ interface StagedOrderEntry {
   deliveryDate?: string; // 사용자 지정 입고희망날짜 (YYYY-MM-DD)
 }
 
-function makeStagedKey(orderDate: string, rowId: number): string {
-  return `${orderDate}::${rowId}`;
+function makeStagedKey(orderDate: string, rowId: number, splitDeliveryDate?: string): string {
+  return splitDeliveryDate ? `${orderDate}::${rowId}::${splitDeliveryDate}` : `${orderDate}::${rowId}`;
 }
 
 interface DeletedProductItem {
@@ -334,6 +344,42 @@ export const MatOrderDayView: React.FC = () => {
   const [stagedOrders, setStagedOrders] = useState<Record<string, StagedOrderEntry>>({});
   const [customDeliveryDates, setCustomDeliveryDates] = useState<Record<string, string>>({});
   const [showBasketModal, setShowBasketModal] = useState<boolean>(false);
+
+  // 분할·평준화 입고 설정 (PostgreSQL 영속 저장)
+  const [splitConfig, setSplitConfig] = useState<SplitDeliveryConfig>(DEFAULT_SPLIT_DELIVERY_CONFIG);
+  const [isSavingSplitConfig, setIsSavingSplitConfig] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/gfs/split-delivery-config', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (active && json?.success && json?.data) {
+          setSplitConfig(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveSplitConfig = useCallback(async (next: SplitDeliveryConfig) => {
+    setIsSavingSplitConfig(true);
+    try {
+      const res = await fetch('/api/gfs/split-delivery-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && json?.data) {
+        setSplitConfig(json.data);
+      }
+    } finally {
+      setIsSavingSplitConfig(false);
+    }
+  }, []);
 
   // 해당 주차의 실제 생성된 ERP 발주서(PO) 전표 목록 (요일별 확정완료 판정 + 드로어 공용)
   const [weekConfirmedPoList, setWeekConfirmedPoList] = useState<any[]>([]);
@@ -1552,6 +1598,150 @@ export const MatOrderDayView: React.FC = () => {
     [dayRows]
   );
 
+  // ── 분할·평준화 입고 실시간 계획 산출 (5대 객관적 근거 적용) ──
+  const { splitPlanResult, splitRowRefs } = useMemo(() => {
+    const baseYmd = currentDayDate || kstToday();
+    const inputs: SplitDeliveryInputItem[] = [];
+    const refs: SplitPanelRowRef[] = [];
+    for (const { r, m } of dayRows) {
+      if (m.isPastScheduledDeletion || !(Number(m.dayQty) > 0)) continue;
+      const { expectedInYmd } = getExpectedArrivalSchedule({
+        baseOrderYmd: baseYmd,
+        supplier: r.supplier || '',
+        orderDay: r.orderDay,
+        orderCycle: r.orderCycle,
+        leadDays: r.leadDays,
+      });
+      const customDeliv = customDeliveryDates[makeStagedKey(baseYmd, r.id)] || '';
+      const baseDeliveryDate = customDeliv || expectedInYmd || baseYmd;
+      inputs.push({
+        rowId: r.id,
+        productId: r.productId,
+        name: r.name,
+        supplier: r.supplier || '',
+        warehouse: r.warehouse || '',
+        orderDay: r.orderDay,
+        orderCycle: r.orderCycle,
+        leadDays: r.leadDays,
+        packUnit: m.pack || r.packUnit || 1,
+        dailyUsage: m.dailyUsage || 0,
+        totalStock: m.totalStock || 0,
+        stockDays: m.stockDays || 0,
+        totalOrderBoxes: Number(m.dayQty) || 0,
+        orderDate: baseYmd,
+        baseDeliveryDate,
+        historicalP80Boxes: r.historicalP80Boxes,
+        historicalMaxBoxes: r.historicalMaxBoxes,
+        historicalRcvCount: r.historicalRcvCount,
+        minOrderQty: r.minOrderQty,
+      });
+      refs.push({
+        rowId: r.id,
+        productId: r.productId,
+        name: r.name,
+        supplier: r.supplier || '',
+        dayQty: Number(m.dayQty) || 0,
+        historicalP80Boxes: r.historicalP80Boxes,
+        historicalRcvCount: r.historicalRcvCount,
+      });
+    }
+    return {
+      splitPlanResult: planSplitDeliveries(inputs, splitConfig),
+      splitRowRefs: refs,
+    };
+  }, [dayRows, currentDayDate, customDeliveryDates, splitConfig]);
+
+  const handleStageSingleSplit = useCallback(
+    (rowId: number) => {
+      const target = dayRows.find(({ r }) => r.id === rowId);
+      const plan = splitPlanResult.itemPlans[rowId];
+      if (!target || !plan || plan.legs.length === 0) return;
+      const { r, m } = target;
+      const baseYmd = currentDayDate || kstToday();
+
+      setStagedOrders((prev) => {
+        const next: Record<string, StagedOrderEntry> = {};
+        // 동일 날짜·품목의 기존 단일/분할 담기 항목 정리 후 새 분할 레그 삽입
+        const prefix = `${baseYmd}::${r.id}`;
+        for (const [k, v] of Object.entries(prev)) {
+          if (k === prefix || k.startsWith(`${prefix}::`)) continue;
+          next[k] = v;
+        }
+        for (const leg of plan.legs) {
+          if (leg.qty <= 0) continue;
+          const legKey = makeStagedKey(baseYmd, r.id, leg.deliveryDate);
+          next[legKey] = {
+            key: legKey,
+            orderDate: baseYmd,
+            dayChar: DAY_CHARS[dayIdx] || '',
+            rowId: r.id,
+            productId: r.productId,
+            name: r.name,
+            supplier: r.supplier,
+            warehouse: r.warehouse || '',
+            packUnit: m.pack || r.packUnit || 1,
+            bagPrice: r.bagPrice || 0,
+            boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+            qty: leg.qty,
+            recommendedQty: leg.qty,
+            pendingBoxes: r.pendingBoxes || 0,
+            pendingOrderNos: r.pendingOrderNos || [],
+            deliveryDate: leg.deliveryDate,
+          };
+        }
+        return next;
+      });
+    },
+    [dayRows, splitPlanResult, currentDayDate, dayIdx]
+  );
+
+  const handleStageAllSplits = useCallback(() => {
+    const baseYmd = currentDayDate || kstToday();
+    let count = 0;
+    let legsCount = 0;
+    setStagedOrders((prev) => {
+      const next: Record<string, StagedOrderEntry> = { ...prev };
+      for (const { r, m } of dayRows) {
+        const plan = splitPlanResult.itemPlans[r.id];
+        if (!plan || !plan.isSplit || plan.legs.length < 2) continue;
+        const prefix = `${baseYmd}::${r.id}`;
+        for (const k of Object.keys(next)) {
+          if (k === prefix || k.startsWith(`${prefix}::`)) delete next[k];
+        }
+        for (const leg of plan.legs) {
+          if (leg.qty <= 0) continue;
+          const legKey = makeStagedKey(baseYmd, r.id, leg.deliveryDate);
+          next[legKey] = {
+            key: legKey,
+            orderDate: baseYmd,
+            dayChar: DAY_CHARS[dayIdx] || '',
+            rowId: r.id,
+            productId: r.productId,
+            name: r.name,
+            supplier: r.supplier,
+            warehouse: r.warehouse || '',
+            packUnit: m.pack || r.packUnit || 1,
+            bagPrice: r.bagPrice || 0,
+            boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+            qty: leg.qty,
+            recommendedQty: leg.qty,
+            pendingBoxes: r.pendingBoxes || 0,
+            pendingOrderNos: r.pendingOrderNos || [],
+            deliveryDate: leg.deliveryDate,
+          };
+          legsCount += 1;
+        }
+        count += 1;
+      }
+      return next;
+    });
+    if (count > 0) {
+      alert(
+        `✅ 분할입고 ${count}개 품목(총 ${legsCount}개 납기 구간)을 발주 바구니에 담았습니다.\n우측 상단 [발주 확정 저장]을 누르면 입고일별 개별 발주서(PO)로 생성됩니다.`
+      );
+    }
+  }, [dayRows, splitPlanResult, currentDayDate, dayIdx]);
+
   const isAllVisibleStaged = useMemo(
     () =>
       visibleStageableRows.length > 0 &&
@@ -1931,51 +2121,53 @@ export const MatOrderDayView: React.FC = () => {
     failedMat: any[];
     error?: string;
   }> => {
-    const matRes = await fetch('/api/gfs/materialize', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderDate: targetDate, items }),
-    });
-    const matJson = await matRes.json().catch(() => ({ success: false, error: `HTTP ${matRes.status}` }));
-    if (!matRes.ok || !matJson.success) {
-      return {
-        ok: false,
-        orderDate: targetDate,
-        createdOrders: [],
-        failedMat: [],
-        error: `ERP 품목 매칭 실패: ${matJson.error || `HTTP ${matRes.status}`}`,
-      };
-    }
-
-    const delivByProdId = new Map<number, string>();
-    const delivByName = new Map<string, string>();
+    // 동일 품목이 서로 다른 납기일(분할입고)로 여러 번 들어와도 납기일이 덮어씌워지지 않도록 납기일별 버킷으로 처리
+    const itemsByDeliv = new Map<string, typeof items>();
     for (const it of items) {
       const dd = String(it.deliveryDate || '').trim();
-      if (/^\d{4}-\d{2}-\d{2}$/.test(dd)) {
-        if (it.productId) delivByProdId.set(it.productId, dd);
-        if (it.name) delivByName.set(it.name, dd);
-      }
+      const bucketKey = /^\d{4}-\d{2}-\d{2}$/.test(dd) ? dd : '__DEFAULT__';
+      const arr = itemsByDeliv.get(bucketKey) || [];
+      arr.push(it);
+      itemsByDeliv.set(bucketKey, arr);
     }
 
-    const failedMat = (matJson.data?.failed || []) as any[];
-    const orderItems = (matJson.data?.matched || [])
-      .filter((m: any) => m.productCode && Number(m.orderQty) > 0)
-      .map((m: any) => ({
-        productId: m.productId,
-        productCode: m.productCode,
-        productName: m.productName || m.name,
-        orderQty: m.orderQty,
-        unit: 'box',
-        unitPrice: m.boxPrice || 0,
-        totalAmount: m.totalAmount || undefined,
-        partnerId: m.partnerId || undefined,
-        partnerName: m.partnerName || undefined,
-        deliveryDate:
-          (m.productId ? delivByProdId.get(Number(m.productId)) : undefined) ||
-          delivByName.get(m.name) ||
-          delivByName.get(m.productName) ||
-          undefined,
-      }));
+    const orderItems: any[] = [];
+    const failedMat: any[] = [];
+
+    for (const [bucketKey, bucketItems] of itemsByDeliv.entries()) {
+      const matRes = await fetch('/api/gfs/materialize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderDate: targetDate, items: bucketItems }),
+      });
+      const matJson = await matRes.json().catch(() => ({ success: false, error: `HTTP ${matRes.status}` }));
+      if (!matRes.ok || !matJson.success) {
+        return {
+          ok: false,
+          orderDate: targetDate,
+          createdOrders: [],
+          failedMat: [],
+          error: `ERP 품목 매칭 실패: ${matJson.error || `HTTP ${matRes.status}`}`,
+        };
+      }
+      const bucketDeliv = bucketKey === '__DEFAULT__' ? undefined : bucketKey;
+      failedMat.push(...((matJson.data?.failed || []) as any[]));
+      const matched = (matJson.data?.matched || [])
+        .filter((m: any) => m.productCode && Number(m.orderQty) > 0)
+        .map((m: any) => ({
+          productId: m.productId,
+          productCode: m.productCode,
+          productName: m.productName || m.name,
+          orderQty: m.orderQty,
+          unit: 'box',
+          unitPrice: m.boxPrice || 0,
+          totalAmount: m.totalAmount || undefined,
+          partnerId: m.partnerId || undefined,
+          partnerName: m.partnerName || undefined,
+          deliveryDate: bucketDeliv,
+        }));
+      orderItems.push(...matched);
+    }
 
     if (orderItems.length === 0) {
       const reasons = failedMat
@@ -4223,6 +4415,18 @@ export const MatOrderDayView: React.FC = () => {
                 </button>
               )}
             </div>
+            <div className="px-2.5 pt-2 bg-slate-50/40">
+              <SplitDeliveryPanel
+                config={splitConfig}
+                planResult={splitPlanResult}
+                rowRefs={splitRowRefs}
+                isSavingConfig={isSavingSplitConfig}
+                onChangeConfig={setSplitConfig}
+                onSaveConfig={handleSaveSplitConfig}
+                onStageAllSplits={handleStageAllSplits}
+                onStageSingleSplit={handleStageSingleSplit}
+              />
+            </div>
             <div className={showLargeTableModal ? 'flex-1 overflow-auto' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
             {isLoading ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-16 gap-3 text-slate-400">
@@ -4744,6 +4948,33 @@ export const MatOrderDayView: React.FC = () => {
                                         : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
                                     }`}
                                   />
+                                  {(() => {
+                                    const sp = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
+                                    if (!sp || !sp.isSplit || sp.legs.length < 2) return null;
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleStageSingleSplit(r.id)}
+                                        title={`${sp.reason}\n클릭하면 ${sp.legs
+                                          .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
+                                          .join(' / ')} 로 발주 바구니에 분할 담기됩니다.`}
+                                        className="mt-1 w-full px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold text-left leading-tight cursor-pointer transition"
+                                      >
+                                        <div className="flex items-center justify-between gap-1">
+                                          <span className="font-black">분할 {sp.legs.length}회</span>
+                                          <span className="text-[9.5px] text-emerald-700 font-black">+담기</span>
+                                        </div>
+                                        <div className="font-mono text-[9.5px] text-indigo-900 truncate">
+                                          {sp.legs
+                                            .map((l) => {
+                                              const [, lm, ld] = l.deliveryDate.split('-');
+                                              return `${Number(lm)}/${Number(ld)} ${l.qty}b`;
+                                            })
+                                            .join(' · ')}
+                                        </div>
+                                      </button>
+                                    );
+                                  })()}
                                 </>
                               );
                             })()}

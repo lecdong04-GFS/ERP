@@ -212,6 +212,10 @@ export interface SheetRowInput {
   partnerTel?: string;
   partnerEmail?: string;
   partnerContact?: string;
+  historicalP80Boxes?: number;
+  historicalMaxBoxes?: number;
+  historicalRcvCount?: number;
+  minOrderQty?: number;
 }
 
 export const DAY_CHARS = ['월', '화', '수', '목', '금', '토', '일'] as const;

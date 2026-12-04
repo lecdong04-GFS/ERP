@@ -264,6 +264,52 @@ export async function buildOrderSheet(params?: {
     errors.push(`DB 기발주 미입고 내역 연동 실패: ${poErr?.message || poErr}`);
   }
 
+  // 3-B. 최근 35일 실제 입고 이력 기반 품목별 1회 입고량(P80/최대) 집계 (분할입고 자동 상한 근거)
+  const histRcvByProductId = new Map<number, number[]>();
+  try {
+    const histCutoffMs = new Date(`${checkDate}T00:00:00Z`).getTime() - 35 * 24 * 60 * 60 * 1000;
+    const histCutoffDate = Number.isFinite(histCutoffMs)
+      ? new Date(histCutoffMs).toISOString().slice(0, 10)
+      : '';
+    const recentRcvs = await prisma.receivingDetail.findMany({
+      where: {
+        receivedQty: { gt: 0 },
+        receiving: {
+          status: { not: '취소' },
+          ...(histCutoffDate ? { receivingDate: { gte: histCutoffDate, lte: checkDate } } : {}),
+        },
+      },
+      select: {
+        productId: true,
+        receivedQty: true,
+        unit: true,
+        boxQty: true,
+        receiving: { select: { receivingDate: true } },
+      },
+    });
+    // 동일 일자 + 동일 품목은 합산하여 1일 입고 박스 수로 집계
+    const dailyProdBoxes = new Map<string, { productId: number; boxes: number }>();
+    for (const r of recentRcvs) {
+      if (!r.productId || !(Number(r.receivedQty) > 0)) continue;
+      const dt = normalizeDateYmd(r.receiving?.receivingDate || '') || 'unknown';
+      const qtyNum = Number(r.receivedQty) || 0;
+      const bq = Number(r.boxQty) || 0;
+      const boxes = isBagUnitLabel(r.unit || '') && bq > 1 ? Math.ceil(qtyNum / bq) : Math.ceil(qtyNum);
+      if (boxes <= 0) continue;
+      const key = `${r.productId}::${dt}`;
+      const cur = dailyProdBoxes.get(key) || { productId: r.productId, boxes: 0 };
+      cur.boxes += boxes;
+      dailyProdBoxes.set(key, cur);
+    }
+    for (const entry of dailyProdBoxes.values()) {
+      const arr = histRcvByProductId.get(entry.productId) || [];
+      arr.push(entry.boxes);
+      histRcvByProductId.set(entry.productId, arr);
+    }
+  } catch (histErr: any) {
+    errors.push(`최근 입고실적 P80 집계 실패: ${histErr?.message || histErr}`);
+  }
+
   const suppliersSet = new Set<string>();
   const rows: any[] = [];
 
@@ -350,6 +396,14 @@ export async function buildOrderSheet(params?: {
     const effectiveBoxesBase = isReplacedSpam ? 0 : Math.floor(current / pack);
     const stockDays = effectiveDailyUsage > 0 ? Math.round((current / effectiveDailyUsage) * 10) / 10 : null;
 
+    const histArr = (histRcvByProductId.get(p.id) || []).slice().sort((a, b) => a - b);
+    const historicalRcvCount = histArr.length;
+    const historicalP80Boxes =
+      historicalRcvCount > 0
+        ? histArr[Math.min(historicalRcvCount - 1, Math.floor(historicalRcvCount * 0.8))]
+        : 0;
+    const historicalMaxBoxes = historicalRcvCount > 0 ? histArr[historicalRcvCount - 1] : 0;
+
     rows.push({
       id: p.id,
       productId: p.id,
@@ -411,6 +465,10 @@ export async function buildOrderSheet(params?: {
       discontinuedDate: discDate,
       isReplaced: isReplacedSpam,
       replacementNote: isReplacedSpam ? '고미트햄(한성) 대체 완료 (스팸 발주 영구 중단)' : undefined,
+      historicalP80Boxes,
+      historicalMaxBoxes,
+      historicalRcvCount,
+      minOrderQty: Number(p.minOrderQty) || 0,
     });
   }
 
