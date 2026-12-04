@@ -489,19 +489,37 @@ export async function POST(req: NextRequest) {
                 }
               }
 
-              // ★ 외부 발주번호(pc*/wh* 등)로 입고 업로드 시에도 기존 ERP 미입고 발주서(PO-*)에서 동일 품목(FIFO) 자동 차감
+              // ★ 외부 발주번호(pc*/wh* 등)로 입고 업로드 시에도 기존 ERP 미입고 발주서(PO-*)에서 동일 품목 자동 차감
+              //   단, 입고예정일(deliveryDate)이 이번 입고일(groupDate)보다 미래인 발주서는 절대 선차감하지 않음!
               if (!orderNo.startsWith('PO-') && item.recvQty > 0) {
-                const erpCandidates = (pendingDetailsByProductId.get(product.id) || []).filter(
-                  (c) =>
-                    String(c.po.orderNo || '').startsWith('PO-') &&
-                    (c.po.orderDate || '') <= groupDate &&
-                    (c.detail.remainQty || 0) > 0
-                );
+                const erpCandidates = (pendingDetailsByProductId.get(product.id) || [])
+                  .filter((c) => {
+                    if (!String(c.po.orderNo || '').startsWith('PO-')) return false;
+                    if ((c.detail.remainQty || 0) <= 0) return false;
+                    const poOrderDate = normalizeDate(c.po.orderDate) || '';
+                    if (poOrderDate && poOrderDate > groupDate) return false;
+                    const poDelivDate = normalizeDate(c.po.deliveryDate) || '';
+                    if (poDelivDate && poDelivDate > groupDate) return false;
+                    return true;
+                  })
+                  .sort((a, b) => {
+                    // 1순위: 입고예정일이 이번 입고일(groupDate)과 정확히 일치
+                    const aExact = (normalizeDate(a.po.deliveryDate) || '') === groupDate ? 0 : 1;
+                    const bExact = (normalizeDate(b.po.deliveryDate) || '') === groupDate ? 0 : 1;
+                    if (aExact !== bExact) return aExact - bExact;
+                    // 2순위: 동일 거래처
+                    const aSameP = a.po.partnerId === partnerId ? 0 : 1;
+                    const bSameP = b.po.partnerId === partnerId ? 0 : 1;
+                    if (aSameP !== bSameP) return aSameP - bSameP;
+                    // 3순위: 오래된 발주서 우선 (FIFO)
+                    return (
+                      String(a.po.orderDate || '').localeCompare(String(b.po.orderDate || '')) ||
+                      (Number(a.po.id) || 0) - (Number(b.po.id) || 0)
+                    );
+                  });
                 if (erpCandidates.length > 0) {
-                  const samePartner = erpCandidates.filter((c) => c.po.partnerId === partnerId);
-                  const orderedCandidates = samePartner.length > 0 ? samePartner : erpCandidates;
                   let remainingToDeduct = item.recvQty;
-                  for (const { po: erpPo, detail: erpDetail } of orderedCandidates) {
+                  for (const { po: erpPo, detail: erpDetail } of erpCandidates) {
                     if (remainingToDeduct <= 0) break;
                     const avail = Number(erpDetail.remainQty) || 0;
                     if (avail <= 0) continue;
@@ -521,18 +539,31 @@ export async function POST(req: NextRequest) {
                 }
               }
             } else if (options.syncPo && item.recvQty > 0) {
-              // 발주번호가 없는 엑셀 업로드 시 동일 품목의 미입고 발주(FIFO) 자동 차감 연동
-              const candidates = pendingDetailsByProductId.get(product.id);
-              if (candidates && candidates.length > 0) {
-                const samePartner = candidates.filter(
-                  (c) => c.po.partnerId === partnerId && (c.po.orderDate || '') <= groupDate && (c.detail.remainQty || 0) > 0
-                );
-                const anyPartner = candidates.filter(
-                  (c) => (c.po.orderDate || '') <= groupDate && (c.detail.remainQty || 0) > 0
-                );
-                const orderedCandidates = samePartner.length > 0 ? samePartner : anyPartner;
+              // 발주번호가 없는 엑셀 업로드 시 동일 품목의 미입고 발주 자동 차감 연동 (미래 입고예정 발주서 선차감 방지)
+              const candidates = (pendingDetailsByProductId.get(product.id) || [])
+                .filter((c) => {
+                  if ((c.detail.remainQty || 0) <= 0) return false;
+                  const poOrderDate = normalizeDate(c.po.orderDate) || '';
+                  if (poOrderDate && poOrderDate > groupDate) return false;
+                  const poDelivDate = normalizeDate(c.po.deliveryDate) || '';
+                  if (poDelivDate && poDelivDate > groupDate) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  const aExact = (normalizeDate(a.po.deliveryDate) || '') === groupDate ? 0 : 1;
+                  const bExact = (normalizeDate(b.po.deliveryDate) || '') === groupDate ? 0 : 1;
+                  if (aExact !== bExact) return aExact - bExact;
+                  const aSameP = a.po.partnerId === partnerId ? 0 : 1;
+                  const bSameP = b.po.partnerId === partnerId ? 0 : 1;
+                  if (aSameP !== bSameP) return aSameP - bSameP;
+                  return (
+                    String(a.po.orderDate || '').localeCompare(String(b.po.orderDate || '')) ||
+                    (Number(a.po.id) || 0) - (Number(b.po.id) || 0)
+                  );
+                });
+              if (candidates.length > 0) {
                 let remainingToDeduct = item.recvQty;
-                for (const { po, detail } of orderedCandidates) {
+                for (const { po, detail } of candidates) {
                   if (remainingToDeduct <= 0) break;
                   const avail = Number(detail.remainQty) || 0;
                   if (avail <= 0) continue;

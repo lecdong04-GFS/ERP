@@ -153,18 +153,52 @@ export async function buildOrderSheet(params?: {
 
   const latestSnapDate = normalizeDateYmd(dormantAnalysis?.latestSnapDate || '');
   let elapsedProdDays = 0;
+  // 최신 재고조사일(latestSnapDate) 이후 ~ 발주기준일(checkDate) 사이에 입고 등록된 내역 중,
+  // 나중에 과거일자 재고조사표가 업로드되면서 Inventory.currentQty가 덮어씌워져 유실된 당일 입고분을 보정하기 위한 맵
+  const postSnapReceivingsByProductId = new Map<number, Array<{ qty: number; unit: string; boxQty: number; createdAtMs: number }>>();
   if (latestSnapDate && checkDate && latestSnapDate < checkDate) {
     try {
-      const postSnapOrders = await prisma.salesOrder.findMany({
-        where: { orderDate: { gt: latestSnapDate, lte: checkDate }, status: { not: '취소' } },
-        select: { orderDate: true },
-      });
+      const [postSnapOrders, postSnapRecDetails] = await Promise.all([
+        prisma.salesOrder.findMany({
+          where: { orderDate: { gt: latestSnapDate, lte: checkDate }, status: { not: '취소' } },
+          select: { orderDate: true },
+        }),
+        prisma.receivingDetail.findMany({
+          where: {
+            receiving: {
+              receivingDate: { gt: latestSnapDate, lte: checkDate },
+              status: { not: '취소' },
+            },
+          },
+          select: {
+            productId: true,
+            receivedQty: true,
+            unit: true,
+            boxQty: true,
+            receiving: { select: { createdAt: true } },
+          },
+        }),
+      ]);
       const distinctOrderDays = new Set(
         postSnapOrders.map((o) => normalizeDateYmd(o.orderDate)).filter(Boolean)
       );
       elapsedProdDays = Math.min(2, distinctOrderDays.size);
+
+      for (const rd of postSnapRecDetails) {
+        if (!rd.productId || !(Number(rd.receivedQty) > 0)) continue;
+        const createdAtMs = rd.receiving?.createdAt ? new Date(rd.receiving.createdAt).getTime() : 0;
+        if (!createdAtMs) continue;
+        const arr = postSnapReceivingsByProductId.get(rd.productId) || [];
+        arr.push({
+          qty: Number(rd.receivedQty) || 0,
+          unit: rd.unit || 'box',
+          boxQty: Number(rd.boxQty) || 0,
+          createdAtMs,
+        });
+        postSnapReceivingsByProductId.set(rd.productId, arr);
+      }
     } catch (snapLagErr: any) {
-      errors.push(`경과 생산일수 조회 실패: ${snapLagErr?.message || snapLagErr}`);
+      errors.push(`경과 생산일수/당일입고 조회 실패: ${snapLagErr?.message || snapLagErr}`);
     }
   }
 
@@ -271,7 +305,23 @@ export async function buildOrderSheet(params?: {
     const directBags = poInfo?.remainDirectBags || 0;
     const pendingBoxes = rawBoxes + (directBags > 0 ? toBoxQty(directBags, pack) : 0);
     const pendingBags = rawBoxes * pack + directBags;
-    const totalIncoming = baseIncoming + pendingBags;
+
+    // 당일 입고 업로드 후 과거일자 재고조사표가 재업로드되어 현재고에서 덮어씌워진 당일 입고분 자동 보정 (이중합산 방지: 30초 이상 이후 갱신된 경우만)
+    let postSnapWipedReceivingBags = 0;
+    const postRecs = postSnapReceivingsByProductId.get(p.id);
+    if (postRecs && postRecs.length > 0 && invs.length > 0) {
+      const invUpdatedMs = invs.reduce(
+        (mx, i) => Math.max(mx, i.updatedAt ? new Date(i.updatedAt).getTime() : 0),
+        0
+      );
+      for (const rec of postRecs) {
+        if (invUpdatedMs - rec.createdAtMs > 30_000) {
+          const recPack = normalizePackUnit(pack || rec.boxQty);
+          postSnapWipedReceivingBags += isBagUnitLabel(rec.unit) ? rec.qty : rec.qty * recPack;
+        }
+      }
+    }
+    const totalIncoming = baseIncoming + postSnapWipedReceivingBags + pendingBags;
 
     const masterBagPrice =
       pickLatestValidPurchasePrice(p.prices as any) ||
