@@ -373,6 +373,23 @@ export const MatOrderDayView: React.FC = () => {
   const [splitConfig, setSplitConfig] = useState<SplitDeliveryConfig>(DEFAULT_SPLIT_DELIVERY_CONFIG);
   const [isSavingSplitConfig, setIsSavingSplitConfig] = useState<boolean>(false);
 
+  // 깔끔한 UI 접기/펼치기 상태 (더보기 메뉴 · 상세필터 · 분할입고 드로어)
+  const [showMoreActions, setShowMoreActions] = useState<boolean>(false);
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false);
+  const [showSplitDrawer, setShowSplitDrawer] = useState<boolean>(false);
+  const moreActionsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showMoreActions) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreActionsRef.current && !moreActionsRef.current.contains(e.target as Node)) {
+        setShowMoreActions(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showMoreActions]);
+
   useEffect(() => {
     let active = true;
     fetch('/api/gfs/split-delivery-config', { cache: 'no-store' })
@@ -3125,20 +3142,12 @@ export const MatOrderDayView: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full w-full bg-slate-100/80 text-slate-800 p-2 sm:p-3 overflow-hidden gap-2 select-none font-sans">
-      {/* ── 1. 상단 커맨드 헤더 (차분한 화이트/슬레이트 톤) ── */}
-      <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 px-4 py-2.5 shadow-2xs shrink-0 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[11px] font-bold tracking-wide whitespace-nowrap">
-              자재 관제
-            </span>
-            <h1 className="text-base sm:text-[17px] font-black text-slate-900 tracking-tight flex items-center gap-1.5 whitespace-nowrap">
-              자재발주(요일별)
-              <span className="hidden md:inline-flex items-center gap-1 ml-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                수주 × BOM 실시간
-              </span>
-            </h1>
-          </div>
+      {/* ── 1. 상단 커맨드 헤더 (미니멀 화이트/슬레이트 톤) ── */}
+      <div className="bg-white text-slate-900 rounded-2xl border border-slate-200 px-3.5 py-2 shadow-2xs shrink-0 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h1 className="text-[16px] font-black text-slate-900 tracking-tight whitespace-nowrap">
+            자재발주
+          </h1>
 
           {/* 2개 메인 모드 탭 (발주 vs 입고검수) */}
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-[13px]">
@@ -3196,7 +3205,7 @@ export const MatOrderDayView: React.FC = () => {
           )}
         </div>
 
-        {/* 우측 상단 액션 버튼 모음 */}
+        {/* 우측 상단 액션: 핵심 CTA 2개 + 보조 도구 드롭다운으로 깔끔하게 정리 */}
         <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           {mainMode === 'order' ? (
             <>
@@ -3204,11 +3213,9 @@ export const MatOrderDayView: React.FC = () => {
                 type="button"
                 onClick={handleSaveDay}
                 disabled={isSaving || (stagedTotals.count === 0 && dayTotals.boxes <= 0)}
-                className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[14px] font-black shadow-2xs transition cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13.5px] font-black shadow-2xs transition cursor-pointer whitespace-nowrap ${
                   stagedTotals.count > 0 || dayTotals.boxes > 0
                     ? 'bg-blue-700 hover:bg-blue-800 text-white active:scale-98'
-                    : confirmedPoList.length > 0
-                    ? 'bg-slate-100 text-slate-500 border border-slate-200 cursor-not-allowed'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
                 title={
@@ -3217,12 +3224,12 @@ export const MatOrderDayView: React.FC = () => {
                     : dayTotals.boxes > 0
                     ? '담긴 품목이 없으면 확인 후 현재 요일 추천 품목을 일괄 발주 생성합니다.'
                     : confirmedPoList.length > 0
-                    ? `${DAY_CHARS[dayIdx]}요일 추천 발주가 모두 확정 완료되었습니다. 추가 발주가 필요하면 '+ ' 버튼으로 수동 입력하세요.`
+                    ? `${DAY_CHARS[dayIdx]}요일 추천 발주가 모두 확정 완료되었습니다.`
                     : '발주할 수량이 없습니다.'
                 }
               >
                 {stagedTotals.count === 0 && dayTotals.boxes <= 0 && confirmedPoList.length > 0 ? (
-                  <CheckCircle2 className="w-4 h-4 stroke-[2.5] text-emerald-300" />
+                  <CheckCircle2 className="w-4 h-4 stroke-[2.5] text-emerald-500" />
                 ) : (
                   <Save className="w-4 h-4 stroke-[2.5]" />
                 )}
@@ -3238,10 +3245,11 @@ export const MatOrderDayView: React.FC = () => {
                     : `${DAY_CHARS[dayIdx]}요일 발주 0건`}
                 </span>
               </button>
+
               <button
                 type="button"
                 onClick={() => setShowBasketModal(true)}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
                   stagedTotals.count > 0
                     ? 'bg-slate-900 hover:bg-slate-800 border-slate-900 text-white shadow-2xs'
                     : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
@@ -3251,83 +3259,140 @@ export const MatOrderDayView: React.FC = () => {
                 <ShoppingCart className="w-4 h-4" />
                 <span>바구니</span>
                 <span
-                  className={`px-1.5 py-[1px] rounded-full text-[12px] font-mono font-bold ${
+                  className={`px-1.5 py-[1px] rounded-full text-[11.5px] font-mono font-bold ${
                     stagedTotals.count > 0 ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                   }`}
                 >
                   {stagedTotals.count}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDormantSelectedIds(new Set());
-                  setShowDormantModal(true);
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[13px] font-bold transition cursor-pointer whitespace-nowrap"
-                title={`최근 ${dormantDays}일간 수주 BOM 소요도 없고 재고조사표 수량 감소도 없는 휴면 품목을 확인하고 발주제외로 정리합니다.`}
-              >
-                <Clock className="w-4 h-4 text-slate-500" />
-                <span>비수주 휴면</span>
-                {dormantRows.length > 0 && (
-                  <span className="px-1.5 py-[1px] rounded-full bg-slate-200 text-slate-800 text-[12px] font-mono font-bold">
-                    {dormantRows.length}
-                  </span>
+
+              <div className="relative" ref={moreActionsRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreActions((v) => !v)}
+                  className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
+                    showMoreActions
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
+                  }`}
+                  title="전송·인쇄·엑셀·휴면/복구함·새로고침 등 보조 도구"
+                >
+                  <span>도구</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
+                </button>
+                {showMoreActions && (
+                  <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50 text-[13px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowBatchDispatchModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-bold cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5 text-slate-500" />
+                      <span>발주 전송 모음</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handlePrintOrderReview();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-emerald-50 text-emerald-700 font-bold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>검토표 PDF 인쇄</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handleExportExcel();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5 text-slate-500" />
+                      <span>엑셀 다운로드</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowLargeTableModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-slate-500" />
+                      <span>표 크게 보기</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setDormantSelectedIds(new Set());
+                        setShowDormantModal(true);
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Clock className="w-3.5 h-3.5 text-slate-500" />
+                        비수주 휴면 관리
+                      </span>
+                      {dormantRows.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[11px] font-mono font-bold">
+                          {dormantRows.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        setShowDeletedModal(true);
+                        void loadDeletedProducts();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center justify-between hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
+                        삭제 복구함
+                      </span>
+                      {deletedCount > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[11px] font-mono font-bold">
+                          {deletedCount}
+                        </span>
+                      )}
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        handleResetDay();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-600 font-semibold cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                      <span>수기 수정 초기화</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={() => {
+                        setShowMoreActions(false);
+                        void loadOrderSheet();
+                      }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-700 font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${isLoading ? 'animate-spin' : ''}`} />
+                      <span>새로고침</span>
+                    </button>
+                  </div>
                 )}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDeletedModal(true);
-                  void loadDeletedProducts();
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[13px] font-bold transition cursor-pointer whitespace-nowrap"
-                title="발주/재고조회에서 삭제·제외된 품목 목록을 확인하고 복구합니다."
-              >
-                <RotateCcw className="w-4 h-4 text-slate-500" />
-                <span>복구함</span>
-                {deletedCount > 0 && (
-                  <span className="px-1.5 py-[1px] rounded-full bg-slate-200 text-slate-800 text-[12px] font-mono font-bold">
-                    {deletedCount}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintOrderReview}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-black shadow-xs transition cursor-pointer whitespace-nowrap"
-                title="담당자 검토용 예상 발주서(판단 이유 포함)를 A4 PDF로 인쇄합니다."
-              >
-                <Printer className="w-4 h-4" />
-                <span>검토표 PDF 인쇄</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportExcel}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[13px] font-bold transition cursor-pointer whitespace-nowrap"
-                title="엑셀 다운로드"
-              >
-                <Download className="w-4 h-4 text-slate-600" />
-                <span>엑셀</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleResetDay}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[13px] font-bold transition cursor-pointer whitespace-nowrap"
-                title="수기 수정/바구니 초기화"
-              >
-                <RotateCcw className="w-4 h-4 text-slate-500" />
-                <span>초기화</span>
-              </button>
-              <button
-                type="button"
-                onClick={loadOrderSheet}
-                disabled={isLoading}
-                className="p-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                title="새로고침"
-              >
-                <RefreshCw className={`w-4 h-4 text-slate-600 ${isLoading ? 'animate-spin' : ''}`} />
-              </button>
+              </div>
             </>
           ) : (
             <>
@@ -3712,426 +3777,403 @@ export const MatOrderDayView: React.FC = () => {
         )}
       </div>
 
-      {/* ── 3단: 핵심 KPI 카드 & 창고 칩 & 스마트 필터 바 ── */}
+      {/* ── 3단: 미니멀 검색 · 핵심 KPI · 접이식 상세필터/분할입고 바 ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 px-3 py-2 shadow-2xs shrink-0 flex flex-col gap-2 text-xs">
         {mainMode === 'order' ? (
           <>
-            {/* 상단: KPI 지표 & 창고 빠른 필터 칩 */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {currentDayStaged.count > 0 ? (
-                  <>
-                    <div
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-600 text-white border border-blue-700 shadow-2xs whitespace-nowrap"
-                      title={`체크 선택된 ${currentDayStaged.count}개 품목의 발주총액`}
-                    >
-                      <span className="text-[11.5px] font-bold text-blue-100">발주총액(선택)</span>
-                      <span className="font-mono font-black text-[14px] text-white">
-                        ₩{Math.round(currentDayStaged.amt).toLocaleString()}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-50 border border-blue-300 whitespace-nowrap"
-                      title={`체크 선택된 ${currentDayStaged.count}건 / 총 ${dayRows.length}건`}
-                    >
-                      <span className="text-[11.5px] font-bold text-blue-700">발주수량(선택)</span>
-                      <span className="font-mono font-black text-[14px] text-blue-950">
-                        {currentDayStaged.boxes.toLocaleString()} box
-                      </span>
-                      <span className="text-[11px] font-bold text-blue-700">
-                        ({currentDayStaged.count}/{dayRows.length}건)
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-indigo-50/70 border border-indigo-200/80 whitespace-nowrap"
-                      title="해당 일자에 넣을 총 발주 금액(기발주 확정 + 미발주 예정 합계)입니다."
-                    >
-                      <span className="text-[11.5px] font-bold text-indigo-700">발주총액</span>
-                      <span className="font-mono font-black text-[14px] text-indigo-950">
-                        ₩{Math.round(totalConfirmedPoAmount + dayTotals.amt).toLocaleString()}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-blue-50/70 border border-blue-200/80 whitespace-nowrap">
-                      <span className="text-[11.5px] font-bold text-blue-700">발주수량</span>
-                      <span className="font-mono font-black text-[14px] text-blue-950">
-                        {dayTotals.boxes.toLocaleString()} box
-                      </span>
-                      <span className="text-[11px] font-bold text-blue-600">({dayRows.length}건)</span>
-                    </div>
-                  </>
-                )}
-                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 whitespace-nowrap">
-                  <span className="text-[12.5px] font-bold text-slate-600">평균 유지일</span>
-                  <span className="font-mono font-black text-[14.5px] text-slate-900">
-                    {dayTotals.avgRunway.toFixed(1)}일
-                  </span>
-                </div>
+            {(() => {
+              const activeAdvFilterCount =
+                (warehouseFilter !== '전체' ? 1 : 0) +
+                (supplierFilter !== '전체' ? 1 : 0) +
+                (patternFilter !== '전체' ? 1 : 0) +
+                (cutoffSlotFilter !== 'all' ? 1 : 0) +
+                (showDormant ? 1 : 0) +
+                (sortMode !== 'urgency' ? 1 : 0);
 
-                {/* 클릭 가능한 긴급/안전미달 필터 칩 */}
-                <button
-                  type="button"
-                  onClick={() => setUrgencyFilter((prev) => (prev === 'critical' ? 'all' : 'critical'))}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-black transition cursor-pointer whitespace-nowrap ${
-                    urgencyFilter === 'critical'
-                      ? 'bg-rose-600 text-white border-rose-700 shadow-2xs'
-                      : 'bg-rose-50/80 hover:bg-rose-100 text-rose-700 border-rose-200'
-                  }`}
-                  title="클릭 시 결품초임박 품목만 모아봅니다"
-                >
-                  <span>🚨 임박</span>
-                  <span className="font-mono">{dayTotals.criticalCount}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUrgencyFilter((prev) => (prev === 'warning' ? 'all' : 'warning'))}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-black transition cursor-pointer whitespace-nowrap ${
-                    urgencyFilter === 'warning'
-                      ? 'bg-amber-600 text-white border-amber-700 shadow-2xs'
-                      : 'bg-amber-50/80 hover:bg-amber-100 text-amber-800 border-amber-200'
-                  }`}
-                  title="클릭 시 안전재고 미달 품목만 모아봅니다"
-                >
-                  <span>⚠️ 미달</span>
-                  <span className="font-mono">{dayTotals.warningCount}</span>
-                </button>
-                {urgencyFilter !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setUrgencyFilter('all')}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[12.5px] font-bold cursor-pointer"
-                  >
-                    전체해제
-                  </button>
-                )}
-
-                {offScheduleUrgentItems.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowOnlyUrgentUnallocated((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl border text-[12.5px] font-bold cursor-pointer transition whitespace-nowrap ${
-                      showOnlyUrgentUnallocated
-                        ? 'bg-rose-600 text-white border-rose-700'
-                        : 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
-                    }`}
-                    title="오늘 납품 요일이 아닌 품목(예: 화목토/주말) 중 재고 1.5일 미만 부족 품목을 확인합니다."
-                  >
-                    {showOnlyUrgentUnallocated
-                      ? `타요일 긴급 해제 (${offScheduleUrgentItems.length})`
-                      : `⚡ 타요일 긴급부족 ${offScheduleUrgentItems.length}`}
-                  </button>
-                )}
-                {dayTotals.zeroPriceCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setUrgencyFilter((prev) => (prev === 'zeroPrice' ? 'all' : 'zeroPrice'))}
-                    className={`px-3 py-1.5 rounded-xl border text-[12.5px] font-bold transition cursor-pointer whitespace-nowrap ${
-                      urgencyFilter === 'zeroPrice'
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                    }`}
-                    title="클릭 시 오늘 발주 수량 중 단가가 0원(미등록)인 품목만 모아봅니다."
-                  >
-                    단가미등록 {dayTotals.zeroPriceCount}건
-                  </button>
-                )}
-              </div>
-
-              {/* 우측: 보관창고 빠른 칩 */}
-              <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                {['전체', ...warehouseOptions].map((wh) => (
-                  <button
-                    key={wh}
-                    type="button"
-                    onClick={() => setWarehouseFilter(wh)}
-                    className={`px-3 py-1 rounded-lg text-[12.5px] font-bold transition cursor-pointer whitespace-nowrap ${
-                      warehouseFilter === wh
-                        ? 'bg-slate-900 text-white shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white'
-                    }`}
-                  >
-                    {wh === '전체' ? '전체창고' : wh}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* 하단: 검색 · 거래처 · 패턴 · 표시범위 · 비수주휴면 · 정렬 · 발행전표 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-              <div className="flex-1 min-w-[200px] max-w-[300px]">
-                <div className="relative flex items-center w-full">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
-                  <input
-                    type="text"
-                    placeholder="품명 / 거래처 검색..."
-                    value={keyword}
-                    onChange={(e) => setKeyword(e.target.value)}
-                    className="w-full pl-9 pr-8 py-2 bg-slate-50 border border-slate-300 rounded-xl text-[13px] font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 focus:bg-white transition-colors"
-                  />
-                  {keyword && (
-                    <button
-                      type="button"
-                      onClick={() => setKeyword('')}
-                      title="검색어 지우기"
-                      aria-label="검색어 지우기"
-                      className="absolute right-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                {/* 거래처 필터 */}
-                <select
-                  value={supplierFilter}
-                  onChange={(e) => setSupplierFilter(e.target.value)}
-                  className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-[13px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer whitespace-nowrap"
-                >
-                  <option value="전체">전체 거래처</option>
-                  {suppliers.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-
-                {/* 발주요일 필터 */}
-                <select
-                  value={patternFilter}
-                  onChange={(e) => setPatternFilter(e.target.value)}
-                  className="bg-white border border-slate-300 rounded-xl px-3 py-2 text-[13px] font-bold text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer whitespace-nowrap"
-                  title="거래처 발주요일별 필터"
-                >
-                  {['전체', '월수금', '화목토', '수금', '화금', '주5일', '매일', '기타'].map((pat) => (
-                    <option key={pat} value={pat}>
-                      {pat === '전체' ? '발주요일: 전체' : `발주: ${pat}`}
-                    </option>
-                  ))}
-                </select>
-
-                {/* 발주 대상만 보기 토글 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowOnlyUrgentUnallocated(false);
-                    setShowOnlyOrderable((prev) => !prev);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
-                    showOnlyOrderable && !showOnlyUrgentUnallocated
-                      ? 'bg-slate-900 text-white border-slate-900 shadow-2xs'
-                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
-                  }`}
-                  title="발주량이 잡힌 품목만 보기 or 전체 품목 탐색하기"
-                >
-                  <Package className="w-4 h-4" />
-                  <span>{showOnlyOrderable && !showOnlyUrgentUnallocated ? '오늘 발주만' : '전체품목'}</span>
-                  <span
-                    className={`text-[12px] font-mono px-1.5 rounded-full font-bold whitespace-nowrap ${
-                      showOnlyOrderable && !showOnlyUrgentUnallocated ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {dayRows.length}
-                  </span>
-                </button>
-
-                {/* 최근 N일 비수주·무변동(휴면) 자동 제외 컨트롤 */}
-                <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-1 gap-1 whitespace-nowrap">
-                  <select
-                    value={dormantDays}
-                    onChange={(e) => setDormantDays(Number(e.target.value))}
-                    aria-label="비수주 휴면 판정 기준 일수"
-                    title="최근 N일 동안 수주 BOM 소요도 없고 재고 감소도 없으면 발주 대상에서 자동 제외합니다."
-                    className="bg-transparent px-2 py-1 text-[12.5px] font-bold text-slate-700 focus:outline-none cursor-pointer"
-                  >
-                    <option value={10}>비수주 10일</option>
-                    <option value={14}>비수주 14일</option>
-                    <option value={21}>비수주 21일</option>
-                    <option value={30}>비수주 30일</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => setShowDormant((prev) => !prev)}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[12.5px] font-bold transition cursor-pointer ${
-                      showDormant
-                        ? 'bg-slate-900 text-white shadow-2xs'
-                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
-                    }`}
-                    title={
-                      showDormant
-                        ? `최근 ${dormantDays}일 비수주·무변동 품목(${dormantRows.length}건)을 함께 표시 중입니다. 클릭 시 다시 숨깁니다.`
-                        : `최근 ${dormantDays}일 비수주·무변동 품목 ${dormantRows.length}건을 발주 목록에서 자동 제외(일사용량 0 차단) 중입니다. 클릭 시 확인합니다.`
-                    }
-                  >
-                    <span>{showDormant ? '휴면 포함' : '휴면 제외중'}</span>
-                    <span
-                      className={`font-mono text-[11.5px] px-1.5 rounded-full ${
-                        showDormant ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      {dormantRows.length}
-                    </span>
-                  </button>
-                </div>
-
-                {/* 정렬 모드 전환 (긴급순 → 마감시각순 → 창고·품목순) */}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSortMode((prev) =>
-                      prev === 'urgency' ? 'cutoff' : prev === 'cutoff' ? 'default' : 'urgency'
-                    )
-                  }
-                  className={`px-3 py-2 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
-                    sortMode === 'cutoff'
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-                  }`}
-                  title="클릭하여 정렬 기준을 전환합니다: 긴급순 → 마감시각순 → 창고·품목순"
-                >
-                  {sortMode === 'urgency'
-                    ? '🚨 긴급순'
-                    : sortMode === 'cutoff'
-                    ? '⏰ 마감시각순'
-                    : '창고·품목순'}
-                </button>
-
-                {/* 오늘 발주 전송 모음 (채널별 일괄 복사·전송 체크) */}
-                <button
-                  type="button"
-                  onClick={() => setShowBatchDispatchModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold transition cursor-pointer border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                  title="오늘 발주할 거래처들을 발주방법(카톡·발주고(GS)·발주고(네트웍스)·이메일 등)별로 모아 한 번에 복사·전송합니다."
-                >
-                  <Send className="w-4 h-4 text-slate-600" />
-                  <span>발주 전송 모음</span>
-                </button>
-
-                {/* 발주 테이블 크게 보기 (전체화면 팝업) */}
-                <button
-                  type="button"
-                  onClick={() => setShowLargeTableModal(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-bold transition cursor-pointer border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                  title="상단 메뉴를 접고 발주 물량 입력 표만 전체화면 팝업으로 크게 봅니다."
-                >
-                  <Maximize2 className="w-4 h-4 text-slate-600" />
-                  <span>크게 보기</span>
-                </button>
-
-              {/* 발행 전표 목록 드로어 버튼 */}
-              {confirmedPoList.length > 0 && (
-                <div className="relative" ref={poDrawerRef}>
-                  <button
-                    type="button"
-                    onClick={() => setShowPoDrawer((prev) => !prev)}
-                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-bold transition shadow-2xs cursor-pointer border whitespace-nowrap ${
-                      showPoDrawer
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
-                    }`}
-                    title="클릭하여 거래처별 발행된 발주서 전표 목록을 확인합니다."
-                  >
-                    <FileText
-                      className={`w-4 h-4 ${showPoDrawer ? 'text-white' : 'text-slate-600'}`}
-                    />
-                    <span className="font-bold text-[13px]">{confirmedPoList.length}건 발행</span>
-                    <span
-                      className={`font-mono text-[12px] px-1.5 py-0.2 rounded font-bold border whitespace-nowrap ${
-                        showPoDrawer
-                          ? 'bg-white/20 text-white border-white/30'
-                          : 'bg-slate-100 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      {poRangeSummary}
-                    </span>
-                    <ChevronDown
-                      className={`w-4 h-4 transition-transform ${
-                        showPoDrawer ? 'rotate-180 text-white' : 'text-slate-500'
-                      }`}
-                    />
-                  </button>
-
-                  {/* 거래처별 발주서 상세 팝오버 카드 */}
-                  {showPoDrawer && (
-                    <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 p-3.5 z-50 animate-in fade-in slide-in-from-top-1">
-                      <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-                        <div>
-                          <div className="text-[13px] font-black text-slate-800 flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                            {currentDayDate} ({DAY_CHARS[dayIdx]}) 발행 발주서
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-medium mt-0.5">
-                            총 <strong className="text-emerald-700">{confirmedPoList.length}건</strong> 전표 · 합계{' '}
-                            <strong className="text-slate-900 font-mono">
-                              ₩{Math.round(totalConfirmedPoAmount).toLocaleString()}
-                            </strong>원
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowPoDrawer(false)}
-                          className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
+              return (
+                <>
+                  {/* 메인 1줄 커맨드 바: 검색 + 핵심 숫자 + 원클릭 알림 + 분할/상세필터 토글 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+                      {/* 검색창 */}
+                      <div className="relative flex items-center w-full sm:w-[230px] shrink-0">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+                        <input
+                          type="text"
+                          placeholder="품명 · 거래처 검색..."
+                          value={keyword}
+                          onChange={(e) => setKeyword(e.target.value)}
+                          className="w-full pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-[12.5px] font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25 focus:border-blue-500 focus:bg-white transition-colors"
+                        />
+                        {keyword && (
+                          <button
+                            type="button"
+                            onClick={() => setKeyword('')}
+                            title="검색어 지우기"
+                            aria-label="검색어 지우기"
+                            className="absolute right-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
 
-                      {/* 전표 목록 리스트 */}
-                      <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 pr-1">
-                        {confirmedPoList.map((p) => {
-                          const seq = p.orderNo ? p.orderNo.split('-')[2] || '' : '';
-                          const supplierName = p.partnerName || p.partner?.name || '일반거래처';
-                          const itemCount = p.details?.length || 0;
-                          return (
-                            <div
-                              key={p.id}
-                              className="py-2 px-1.5 flex items-center justify-between hover:bg-slate-50 rounded-lg transition"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-xs font-black px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                  #{seq}
-                                </span>
+                      {/* 슬림 핵심 KPI 요약 (1개 통합 칩) */}
+                      <div
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border whitespace-nowrap ${
+                          currentDayStaged.count > 0
+                            ? 'bg-blue-600 text-white border-blue-700'
+                            : 'bg-slate-50 text-slate-800 border-slate-200'
+                        }`}
+                        title={
+                          currentDayStaged.count > 0
+                            ? `선택(담김) ${currentDayStaged.count}건 합계`
+                            : `당일 예상 발주 합계 · 평균 재고유지 ${dayTotals.avgRunway.toFixed(1)}일`
+                        }
+                      >
+                        <span className={`font-mono font-black text-[13px] ${currentDayStaged.count > 0 ? 'text-white' : 'text-slate-900'}`}>
+                          {currentDayStaged.count > 0
+                            ? `₩${Math.round(currentDayStaged.amt).toLocaleString()}`
+                            : formatCompactWon(totalConfirmedPoAmount + dayTotals.amt)}
+                        </span>
+                        <span className={`text-[11px] ${currentDayStaged.count > 0 ? 'text-blue-200' : 'text-slate-300'}`}>|</span>
+                        <span className="font-mono font-bold text-[12.5px]">
+                          {currentDayStaged.count > 0
+                            ? `${currentDayStaged.boxes.toLocaleString()}b (${currentDayStaged.count}건)`
+                            : `${dayTotals.boxes.toLocaleString()}b (${dayRows.length}건)`}
+                        </span>
+                        <span className={`hidden xl:inline text-[11px] ${currentDayStaged.count > 0 ? 'text-blue-100' : 'text-slate-500'}`}>
+                          · 유지 {dayTotals.avgRunway.toFixed(1)}일
+                        </span>
+                      </div>
+
+                      {/* 긴급/미달 알림 칩 (필요 시에만 강조) */}
+                      {dayTotals.criticalCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setUrgencyFilter((prev) => (prev === 'critical' ? 'all' : 'critical'))}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-black transition cursor-pointer whitespace-nowrap ${
+                            urgencyFilter === 'critical'
+                              ? 'bg-rose-600 text-white border-rose-700'
+                              : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200'
+                          }`}
+                          title="결품초임박 품목만 보기"
+                        >
+                          <span>임박</span>
+                          <span className="font-mono">{dayTotals.criticalCount}</span>
+                        </button>
+                      )}
+                      {dayTotals.warningCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setUrgencyFilter((prev) => (prev === 'warning' ? 'all' : 'warning'))}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+                            urgencyFilter === 'warning'
+                              ? 'bg-amber-600 text-white border-amber-700'
+                              : 'bg-amber-50/70 hover:bg-amber-100 text-amber-800 border-amber-200'
+                          }`}
+                          title="안전재고 미달 품목만 보기"
+                        >
+                          <span>미달</span>
+                          <span className="font-mono">{dayTotals.warningCount}</span>
+                        </button>
+                      )}
+                      {offScheduleUrgentItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOnlyUrgentUnallocated((prev) => !prev)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer transition whitespace-nowrap ${
+                            showOnlyUrgentUnallocated
+                              ? 'bg-rose-600 text-white border-rose-700'
+                              : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                          }`}
+                          title="오늘 납품 요일이 아닌 품목 중 재고 1.5일 미만 부족 품목"
+                        >
+                          <span>타요일 긴급 {offScheduleUrgentItems.length}</span>
+                        </button>
+                      )}
+                      {urgencyFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setUrgencyFilter('all')}
+                          className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11.5px] font-bold cursor-pointer"
+                        >
+                          해제
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 우측: 오늘발주만 + 분할입고 드로어 토글 + 상세필터 토글 + 발행전표 */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowOnlyUrgentUnallocated(false);
+                          setShowOnlyOrderable((prev) => !prev);
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                          showOnlyOrderable && !showOnlyUrgentUnallocated
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                        }`}
+                      >
+                        <span>{showOnlyOrderable && !showOnlyUrgentUnallocated ? '발주대상만' : '전체품목'}</span>
+                      </button>
+
+                      {/* 분할·평준화 입고 컴팩트 토글 칩 */}
+                      <button
+                        type="button"
+                        onClick={() => setShowSplitDrawer((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                          showSplitDrawer
+                            ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                            : splitConfig.enabled
+                            ? 'bg-indigo-50/80 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
+                            : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-300'
+                        }`}
+                        title="창고·냉장고 포화 방지 분할입고 현황 및 일일 수용 한도 설정 열기"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>분할입고 {splitConfig.enabled ? 'ON' : 'OFF'}</span>
+                        {splitConfig.enabled && splitPlanResult.splitItemCount > 0 && (
+                          <span
+                            className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono font-black ${
+                              showSplitDrawer ? 'bg-white/20 text-white' : 'bg-indigo-600 text-white'
+                            }`}
+                          >
+                            {splitPlanResult.splitItemCount}
+                          </span>
+                        )}
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showSplitDrawer ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {/* 상세 필터 토글 */}
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedFilters((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                          showAdvancedFilters || activeAdvFilterCount > 0
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                        }`}
+                        title="창고·거래처·발주요일·마감시간대·휴면·정렬 등 세부 필터 열기"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>상세 필터</span>
+                        {activeAdvFilterCount > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-blue-500 text-white text-[10.5px] font-mono font-black">
+                            {activeAdvFilterCount}
+                          </span>
+                        )}
+                        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvancedFilters ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {/* 발행 전표 목록 드로어 버튼 */}
+                      {confirmedPoList.length > 0 && (
+                        <div className="relative" ref={poDrawerRef}>
+                          <button
+                            type="button"
+                            onClick={() => setShowPoDrawer((prev) => !prev)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl font-bold transition cursor-pointer border whitespace-nowrap text-[12px] ${
+                              showPoDrawer
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+                            }`}
+                            title="거래처별 발행된 발주서 전표 목록 확인"
+                          >
+                            <FileText className={`w-3.5 h-3.5 ${showPoDrawer ? 'text-white' : 'text-slate-600'}`} />
+                            <span>{confirmedPoList.length}건 발행</span>
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 transition-transform ${
+                                showPoDrawer ? 'rotate-180 text-white' : 'text-slate-500'
+                              }`}
+                            />
+                          </button>
+
+                          {showPoDrawer && (
+                            <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-xl border border-slate-200 p-3.5 z-50">
+                              <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
                                 <div>
-                                  <div className="text-xs font-black text-slate-800">{supplierName}</div>
-                                  <div className="text-[10.5px] font-mono text-slate-400">{p.orderNo}</div>
+                                  <div className="text-[13px] font-black text-slate-800 flex items-center gap-1.5">
+                                    <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
+                                    {currentDayDate} ({DAY_CHARS[dayIdx]}) 발행 발주서
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 font-medium mt-0.5">
+                                    총 <strong className="text-emerald-700">{confirmedPoList.length}건</strong> 전표 · 합계{' '}
+                                    <strong className="text-slate-900 font-mono">
+                                      ₩{Math.round(totalConfirmedPoAmount).toLocaleString()}
+                                    </strong>원
+                                  </div>
                                 </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowPoDrawer(false)}
+                                  className="p-1 rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
                               </div>
-                              <div className="text-right">
-                                <div className="text-xs font-black font-mono text-slate-900">
-                                  ₩{Math.round(p.totalAmount || 0).toLocaleString()}
-                                </div>
-                                <div className="text-[10.5px] text-slate-400 font-medium">
-                                  {itemCount}개 품목
-                                </div>
+                              <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 pr-1">
+                                {confirmedPoList.map((p) => {
+                                  const seq = p.orderNo ? p.orderNo.split('-')[2] || '' : '';
+                                  const supplierName = p.partnerName || p.partner?.name || '일반거래처';
+                                  const itemCount = p.details?.length || 0;
+                                  return (
+                                    <div
+                                      key={p.id}
+                                      className="py-2 px-1.5 flex items-center justify-between hover:bg-slate-50 rounded-lg transition"
+                                    >
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-mono text-xs font-black px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                          #{seq}
+                                        </span>
+                                        <div>
+                                          <div className="text-xs font-black text-slate-800">{supplierName}</div>
+                                          <div className="text-[10.5px] font-mono text-slate-400">{p.orderNo}</div>
+                                        </div>
+                                      </div>
+                                      <div className="text-right">
+                                        <div className="text-xs font-black font-mono text-slate-900">
+                                          ₩{Math.round(p.totalAmount || 0).toLocaleString()}
+                                        </div>
+                                        <div className="text-[10.5px] text-slate-400 font-medium">
+                                          {itemCount}개 품목
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              <div className="mt-3 pt-2.5 border-t border-slate-100">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowPoDrawer(false);
+                                    handleNavigate('pur-order-status-edit');
+                                  }}
+                                  className="w-full py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer border border-blue-200"
+                                >
+                                  <span>발주현황/수정 메뉴에서 전체 전표 열기</span>
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </button>
                               </div>
                             </div>
-                          );
-                        })}
-                      </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
 
-                      {/* 하단 발주현황 바로가기 버튼 */}
-                      <div className="mt-3 pt-2.5 border-t border-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowPoDrawer(false);
-                            handleNavigate('pur-order-status-edit');
-                          }}
-                          className="w-full py-2 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-extrabold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer border border-blue-200"
-                        >
-                          <span>발주현황/수정 메뉴에서 전체 전표 열기</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </button>
+                  {/* 접이식 상세 필터 트레이 (클릭 시에만 노출) */}
+                  {showAdvancedFilters && (
+                    <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {/* 보관창고 칩 */}
+                        <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                          {['전체', ...warehouseOptions].map((wh) => (
+                            <button
+                              key={wh}
+                              type="button"
+                              onClick={() => setWarehouseFilter(wh)}
+                              className={`px-2.5 py-1 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                warehouseFilter === wh
+                                  ? 'bg-slate-900 text-white shadow-2xs'
+                                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                              }`}
+                            >
+                              {wh === '전체' ? '전체창고' : wh}
+                            </button>
+                          ))}
+                        </div>
+
+                        {/* 거래처 · 발주요일 · 비수주휴면 · 정렬 · 단가미등록 */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={supplierFilter}
+                            onChange={(e) => setSupplierFilter(e.target.value)}
+                            className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[12px] font-bold text-slate-800 cursor-pointer"
+                          >
+                            <option value="전체">전체 거래처</option>
+                            {suppliers.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+
+                          <select
+                            value={patternFilter}
+                            onChange={(e) => setPatternFilter(e.target.value)}
+                            className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[12px] font-bold text-slate-800 cursor-pointer"
+                          >
+                            {['전체', '월수금', '화목토', '수금', '화금', '주5일', '매일', '기타'].map((pat) => (
+                              <option key={pat} value={pat}>
+                                {pat === '전체' ? '발주요일: 전체' : `발주: ${pat}`}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="flex items-center bg-slate-100 border border-slate-200 rounded-xl p-0.5 gap-1">
+                            <select
+                              value={dormantDays}
+                              onChange={(e) => setDormantDays(Number(e.target.value))}
+                              aria-label="비수주 휴면 판정 기준 일수"
+                              className="bg-transparent px-2 py-1 text-[11.5px] font-bold text-slate-700 cursor-pointer"
+                            >
+                              <option value={10}>비수주 10일</option>
+                              <option value={14}>비수주 14일</option>
+                              <option value={21}>비수주 21일</option>
+                              <option value={30}>비수주 30일</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => setShowDormant((prev) => !prev)}
+                              className={`px-2 py-1 rounded-lg text-[11.5px] font-bold transition cursor-pointer ${
+                                showDormant
+                                  ? 'bg-slate-900 text-white'
+                                  : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              {showDormant ? `휴면 포함 (${dormantRows.length})` : `휴면 제외 (${dormantRows.length})`}
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSortMode((prev) =>
+                                prev === 'urgency' ? 'cutoff' : prev === 'cutoff' ? 'default' : 'urgency'
+                              )
+                            }
+                            className={`px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border ${
+                              sortMode === 'cutoff'
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                            }`}
+                          >
+                            {sortMode === 'urgency' ? '긴급순' : sortMode === 'cutoff' ? '마감시각순' : '창고·품목순'}
+                          </button>
+
+                          {dayTotals.zeroPriceCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setUrgencyFilter((prev) => (prev === 'zeroPrice' ? 'all' : 'zeroPrice'))}
+                              className={`px-2.5 py-1.5 rounded-xl border text-[12px] font-bold cursor-pointer ${
+                                urgencyFilter === 'zeroPrice'
+                                  ? 'bg-slate-900 text-white border-slate-900'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              단가미등록 {dayTotals.zeroPriceCount}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
-                </div>
-              )}
-              </div>
-            </div>
+                </>
+              );
+            })()}
           </>
         ) : (
           /* 입고 검수 KPI & 필터 바 */
@@ -4387,70 +4429,74 @@ export const MatOrderDayView: React.FC = () => {
         {mainMode === 'order' ? (
           /* ──────── ① 오늘 발주할 양 테이블 ──────── */
           <div className="flex-1 flex flex-col min-h-0">
-            {/* 초슬림 마감 시간대 필터 바 */}
-            <div className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 overflow-x-auto">
-              <span className="text-[11px] font-black text-slate-500 whitespace-nowrap mr-0.5">
-                ⏰ 마감시간대
-              </span>
-              <button
-                type="button"
-                onClick={() => setCutoffSlotFilter('all')}
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap border ${
-                  cutoffSlotFilter === 'all'
-                    ? 'bg-slate-800 text-white border-slate-800'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                전체 <span className="font-mono opacity-80">{baseDayRows.length}</span>
-              </button>
-              {CUTOFF_SLOTS.map((slot) => {
-                const stat = cutoffSlotSummary[slot.key];
-                if (stat.total === 0) return null;
-                const isSelected = cutoffSlotFilter === slot.key;
-                return (
-                  <button
-                    key={slot.key}
-                    type="button"
-                    onClick={() => setCutoffSlotFilter(isSelected ? 'all' : slot.key)}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap border ${
-                      isSelected
-                        ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                        : stat.hasOverdue
-                        ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
-                        : stat.hasUrgent
-                        ? 'bg-amber-50/80 text-amber-900 border-amber-300 hover:bg-amber-100'
-                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                    }`}
-                  >
-                    <span>{slot.label}</span>
-                    <span className={`font-mono text-[10.5px] ${isSelected ? 'text-white/90' : 'text-slate-400'}`}>
-                      {stat.pending > 0 ? stat.pending : stat.total}
-                    </span>
-                  </button>
-                );
-              })}
-              {sortMode !== 'cutoff' && (
+            {/* 마감 시간대 필터 바 (상세 필터 열림 또는 마감 필터 활성 시에만 노출) */}
+            {(showAdvancedFilters || cutoffSlotFilter !== 'all') && (
+              <div className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 overflow-x-auto">
+                <span className="text-[11px] font-black text-slate-500 whitespace-nowrap mr-0.5">
+                  마감시간대
+                </span>
                 <button
                   type="button"
-                  onClick={() => setSortMode('cutoff')}
-                  className="ml-auto text-[11px] font-bold text-slate-500 hover:text-amber-800 cursor-pointer whitespace-nowrap"
+                  onClick={() => setCutoffSlotFilter('all')}
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap border ${
+                    cutoffSlotFilter === 'all'
+                      ? 'bg-slate-800 text-white border-slate-800'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
                 >
-                  마감시각순으로 보기 →
+                  전체 <span className="font-mono opacity-80">{baseDayRows.length}</span>
                 </button>
-              )}
-            </div>
-            <div className="px-2.5 pt-2 bg-slate-50/40">
-              <SplitDeliveryPanel
-                config={splitConfig}
-                planResult={splitPlanResult}
-                rowRefs={splitRowRefs}
-                isSavingConfig={isSavingSplitConfig}
-                onChangeConfig={setSplitConfig}
-                onSaveConfig={handleSaveSplitConfig}
-                onStageAllSplits={handleStageAllSplits}
-                onStageSingleSplit={handleStageSingleSplit}
-              />
-            </div>
+                {CUTOFF_SLOTS.map((slot) => {
+                  const stat = cutoffSlotSummary[slot.key];
+                  if (stat.total === 0) return null;
+                  const isSelected = cutoffSlotFilter === slot.key;
+                  return (
+                    <button
+                      key={slot.key}
+                      type="button"
+                      onClick={() => setCutoffSlotFilter(isSelected ? 'all' : slot.key)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer whitespace-nowrap border ${
+                        isSelected
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                          : stat.hasOverdue
+                          ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100'
+                          : stat.hasUrgent
+                          ? 'bg-amber-50/80 text-amber-900 border-amber-300 hover:bg-amber-100'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>{slot.label}</span>
+                      <span className={`font-mono text-[10.5px] ${isSelected ? 'text-white/90' : 'text-slate-400'}`}>
+                        {stat.pending > 0 ? stat.pending : stat.total}
+                      </span>
+                    </button>
+                  );
+                })}
+                {sortMode !== 'cutoff' && (
+                  <button
+                    type="button"
+                    onClick={() => setSortMode('cutoff')}
+                    className="ml-auto text-[11px] font-bold text-slate-500 hover:text-amber-800 cursor-pointer whitespace-nowrap"
+                  >
+                    마감시각순으로 보기 →
+                  </button>
+                )}
+              </div>
+            )}
+            {showSplitDrawer && (
+              <div className="px-2.5 pt-2 bg-slate-50/50 border-b border-slate-200 shrink-0">
+                <SplitDeliveryPanel
+                  config={splitConfig}
+                  planResult={splitPlanResult}
+                  rowRefs={splitRowRefs}
+                  isSavingConfig={isSavingSplitConfig}
+                  onChangeConfig={setSplitConfig}
+                  onSaveConfig={handleSaveSplitConfig}
+                  onStageAllSplits={handleStageAllSplits}
+                  onStageSingleSplit={handleStageSingleSplit}
+                />
+              </div>
+            )}
             <div className={showLargeTableModal ? 'flex-1 overflow-auto' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
             {isLoading ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-16 gap-3 text-slate-400">
