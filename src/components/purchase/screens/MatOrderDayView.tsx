@@ -76,6 +76,10 @@ import {
   type SplitPanelRowRef,
 } from '@/components/purchase/modals/SplitDeliveryPanel';
 import {
+  ManualSplitOrderModal,
+  type ManualSplitTarget,
+} from '@/components/purchase/modals/ManualSplitOrderModal';
+import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
   planSplitDeliveries,
   type SplitDeliveryConfig,
@@ -373,10 +377,11 @@ export const MatOrderDayView: React.FC = () => {
   const [splitConfig, setSplitConfig] = useState<SplitDeliveryConfig>(DEFAULT_SPLIT_DELIVERY_CONFIG);
   const [isSavingSplitConfig, setIsSavingSplitConfig] = useState<boolean>(false);
 
-  // 깔끔한 UI 접기/펼치기 상태 (더보기 메뉴 · 상세필터 · 분할입고 드로어)
+  // 깔끔한 UI 접기/펼치기 상태 (더보기 메뉴 · 상세필터 · 분할입고 드로어 · 수동 분할입고 모달)
   const [showMoreActions, setShowMoreActions] = useState<boolean>(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false);
   const [showSplitDrawer, setShowSplitDrawer] = useState<boolean>(false);
+  const [manualSplitTarget, setManualSplitTarget] = useState<ManualSplitTarget | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1692,6 +1697,54 @@ export const MatOrderDayView: React.FC = () => {
       splitRowRefs: refs,
     };
   }, [dayRows, currentDayDate, customDeliveryDates, splitConfig]);
+
+  const handleApplyManualSplit = useCallback(
+    (rowId: number, legs: Array<{ deliveryDate: string; qty: number }>) => {
+      const target = dayRows.find(({ r }) => r.id === rowId);
+      if (!target || legs.length === 0) return;
+      const { r, m } = target;
+      const baseYmd = currentDayDate || kstToday();
+      const totalQty = legs.reduce((s, l) => s + l.qty, 0);
+
+      setStagedOrders((prev) => {
+        const next: Record<string, StagedOrderEntry> = { ...prev };
+        deleteStagedEntriesForRow(next, baseYmd, r.id);
+        for (const leg of legs) {
+          if (leg.qty <= 0) continue;
+          const legKey =
+            legs.length >= 2
+              ? makeStagedKey(baseYmd, r.id, leg.deliveryDate)
+              : makeStagedKey(baseYmd, r.id);
+          next[legKey] = {
+            key: legKey,
+            orderDate: baseYmd,
+            dayChar: DAY_CHARS[dayIdx] || '',
+            rowId: r.id,
+            productId: r.productId,
+            name: r.name,
+            supplier: r.supplier,
+            warehouse: r.warehouse || '',
+            packUnit: m.pack || r.packUnit || 1,
+            bagPrice: r.bagPrice || 0,
+            boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+            qty: leg.qty,
+            recommendedQty: leg.qty,
+            pendingBoxes: r.pendingBoxes || 0,
+            pendingOrderNos: r.pendingOrderNos || [],
+            deliveryDate: leg.deliveryDate,
+          };
+        }
+        return next;
+      });
+
+      // 수동 입력 총량을 overrides에도 반영해 화면 합계가 즉시 일치하도록 동기화
+      setOverrides((prev) => ({
+        ...prev,
+        [baseYmd]: { ...(prev[baseYmd] || {}), [r.id]: totalQty },
+      }));
+    },
+    [dayRows, currentDayDate, dayIdx]
+  );
 
   const handleStageSingleSplit = useCallback(
     (rowId: number) => {
@@ -5046,6 +5099,40 @@ export const MatOrderDayView: React.FC = () => {
                                       </button>
                                     );
                                   })()}
+                                  {!m.isPastScheduledDeletion && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setManualSplitTarget({
+                                          rowId: r.id,
+                                          productId: r.productId,
+                                          name: r.name,
+                                          supplier: r.supplier,
+                                          packUnit: m.pack || r.packUnit || 1,
+                                          boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+                                          baseDeliveryDate: activeDelivYmd || currentDayDate || kstToday(),
+                                          currentQty: Number(m.dayQty) || 0,
+                                          existingLegs:
+                                            rowStagedList.length >= 2
+                                              ? rowStagedList.map((e) => ({
+                                                  deliveryDate: e.deliveryDate || activeDelivYmd,
+                                                  qty: e.qty,
+                                                }))
+                                              : undefined,
+                                        })
+                                      }
+                                      title="서로 다른 입고일로 나눠서 발주 입력 (예: 12/08 2박스 + 12/09 2박스)"
+                                      className={`mt-1 w-full px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                                        rowStagedList.length >= 2
+                                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                          : 'bg-white hover:bg-slate-50 text-slate-500 hover:text-indigo-700 border-slate-200 hover:border-indigo-300'
+                                      }`}
+                                    >
+                                      {rowStagedList.length >= 2
+                                        ? `분할 ${rowStagedList.length}건 담김 (${rowStagedList.reduce((s, e) => s + e.qty, 0)}b)`
+                                        : '+ 분할입고'}
+                                    </button>
+                                  )}
                                 </>
                               );
                             })()}
@@ -7196,6 +7283,12 @@ export const MatOrderDayView: React.FC = () => {
           });
           return Array.from(bySupplier.values());
         })()}
+      />
+
+      <ManualSplitOrderModal
+        target={manualSplitTarget}
+        onClose={() => setManualSplitTarget(null)}
+        onApply={handleApplyManualSplit}
       />
     </div>
   );
