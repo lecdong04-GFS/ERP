@@ -79,6 +79,7 @@ import {
   ManualSplitOrderModal,
   type ManualSplitTarget,
 } from '@/components/purchase/modals/ManualSplitOrderModal';
+import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
 import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
   planSplitDeliveries,
@@ -6905,221 +6906,19 @@ export const MatOrderDayView: React.FC = () => {
         );
       })()}
 
-      {/* ── 기발주 상세 내역 팝업 모달 (녹색 '기발주 Xb' 클릭) ── */}
-      {pendingDetailTarget && (() => {
-        const liveRow = rows.find((x) => x.id === pendingDetailTarget.id) || pendingDetailTarget;
-        const details = liveRow.pendingDetails || [];
-        const pack = liveRow.packUnit > 0 ? liveRow.packUnit : liveRow.packUnitAudit || 1;
-        const todayYmd = kstToday();
-        const totalRemainBoxes = liveRow.pendingBoxes || 0;
-        const totalRemainBags = Math.round(totalRemainBoxes * pack * 10) / 10;
-
-        const handleCancelDetail = async (detailId: number, orderNo: string, qty: number, unit: string) => {
-          const ok = window.confirm(
-            `[${liveRow.name}]\n발주번호: ${orderNo}\n수량: ${qty}${unit}\n\n이 미입고 발주 항목을 취소(삭제)하시겠습니까?`
-          );
-          if (!ok) return;
-          setDeletingPendingDetailId(detailId);
-          try {
-            const res = await fetch(`/api/purchase/order?detailId=${detailId}`, { method: 'DELETE' });
-            const json = await res.json();
-            if (!res.ok || !json.success) {
-              alert(json.error || '발주 취소 처리 중 오류가 발생했습니다.');
-              return;
-            }
-            await Promise.all([loadOrderSheet(), loadConfirmedPo()]);
-            if (details.length <= 1) {
-              setPendingDetailTarget(null);
-            }
-          } catch (err: any) {
-            alert(err?.message || '네트워크 오류가 발생했습니다.');
-          } finally {
-            setDeletingPendingDetailId(null);
-          }
-        };
-
-        return (
-          <div
-            className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-            onClick={() => setPendingDetailTarget(null)}
-          >
-            <div
-              className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* 헤더 */}
-              <div className="px-6 py-4 bg-emerald-50/90 border-b border-emerald-200 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-black bg-emerald-600 text-white">
-                      ✅ 기발주 상세내역
-                    </span>
-                    <span className="text-sm font-bold text-emerald-800">{liveRow.supplier || '-'}</span>
-                    {liveRow.warehouse && (
-                      <span className="text-xs font-semibold text-slate-700 bg-white/90 border border-emerald-200 px-2 py-0.5 rounded">
-                        {liveRow.warehouse}
-                      </span>
-                    )}
-                  </div>
-                  <h3 className="text-xl font-black text-slate-900 mt-1.5 truncate" title={liveRow.name}>
-                    {liveRow.name}
-                  </h3>
-                  <div className="text-sm font-bold text-emerald-900 mt-1">
-                    미입고 합계: <span className="font-mono text-lg font-black">{totalRemainBoxes}박스</span>
-                    <span className="text-emerald-700 font-semibold ml-1.5">
-                      ({totalRemainBags.toLocaleString()}봉 · 입수 {pack})
-                    </span>
-                    <span className="text-slate-600 font-semibold ml-2.5">총 {details.length}건</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPendingDetailTarget(null)}
-                  className="p-2 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-emerald-100/80 transition cursor-pointer"
-                  aria-label="닫기"
-                >
-                  <X className="w-6 h-6" />
-                </button>
-              </div>
-
-              {/* 본문 리스트 */}
-              <div className="p-5 max-h-[65vh] overflow-y-auto">
-                {details.length === 0 ? (
-                  <div className="py-10 text-center text-base text-slate-500">
-                    표시할 미입고 기발주 상세 내역이 없습니다.
-                    {(liveRow.pendingOrderNos || []).length > 0 && (
-                      <div className="mt-2 text-sm font-mono text-slate-400">
-                        참고 전표: {(liveRow.pendingOrderNos || []).join(', ')}
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {details.map((d) => {
-                      const orderDow = getWeekdayCharYmd(d.orderDate);
-                      const delivDow = getWeekdayCharYmd(d.deliveryDate);
-                      const isDelayed = Boolean(d.deliveryDate && d.deliveryDate < todayYmd);
-                      const isTodayArrival = Boolean(d.deliveryDate && d.deliveryDate === todayYmd);
-                      const isDeleting = deletingPendingDetailId === d.detailId;
-                      const unitLabel = d.unit || 'box';
-                      return (
-                        <div
-                          key={`${d.detailId}-${d.orderNo}`}
-                          className={`rounded-xl border p-4 transition ${
-                            isDelayed
-                              ? 'bg-rose-50/50 border-rose-200'
-                              : isTodayArrival
-                              ? 'bg-amber-50/50 border-amber-200'
-                              : 'bg-slate-50/70 border-slate-200'
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-4">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-mono text-sm font-black text-slate-800 bg-white border border-slate-200 px-2.5 py-0.5 rounded-md">
-                                  {d.orderNo || '-'}
-                                </span>
-                                <span
-                                  className={`text-xs font-bold px-2 py-0.5 rounded-md ${
-                                    d.status === '부분입고'
-                                      ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                                      : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                                  }`}
-                                >
-                                  {d.status || '발주'}
-                                </span>
-                                {isDelayed && (
-                                  <span className="text-xs font-black px-2 py-0.5 rounded-md bg-rose-600 text-white">
-                                    입고지연
-                                  </span>
-                                )}
-                                {isTodayArrival && (
-                                  <span className="text-xs font-black px-2 py-0.5 rounded-md bg-amber-500 text-white">
-                                    오늘입고
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="mt-3 grid grid-cols-2 gap-3">
-                                <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2.5">
-                                  <div className="text-xs font-bold text-slate-500">발주일 (주문한 날)</div>
-                                  <div className="font-mono text-base font-black text-slate-900 mt-1">
-                                    {d.orderDate || '-'}
-                                    {orderDow ? <span className="font-sans text-slate-600 ml-1">({orderDow})</span> : null}
-                                  </div>
-                                </div>
-                                <div className="bg-white rounded-xl border border-slate-200/90 px-3.5 py-2.5">
-                                  <div className="text-xs font-bold text-slate-500">입고예정일 (들어오는 날)</div>
-                                  <div
-                                    className={`font-mono text-base font-black mt-1 ${
-                                      isDelayed ? 'text-rose-700' : isTodayArrival ? 'text-amber-700' : 'text-blue-700'
-                                    }`}
-                                  >
-                                    {d.deliveryDate || '-'}
-                                    {delivDow ? <span className="font-sans opacity-85 ml-1">({delivDow})</span> : null}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {d.remark && (
-                                <div className="mt-2.5 text-sm text-slate-600 font-medium truncate" title={d.remark}>
-                                  비고: {d.remark}
-                                </div>
-                              )}
-                            </div>
-
-                            <div className="flex flex-col items-end justify-between shrink-0 gap-3">
-                              <div className="text-right">
-                                <div className="text-xs font-bold text-slate-500">미입고 잔량</div>
-                                <div className="font-mono text-2xl font-black text-emerald-700 leading-tight mt-0.5">
-                                  {d.remainQty}
-                                  <span className="text-sm font-sans font-bold ml-1">{unitLabel}</span>
-                                </div>
-                                {d.receivedQty > 0 && (
-                                  <div className="text-xs text-slate-600 font-semibold mt-0.5">
-                                    발주 {d.orderQty} · 기입고 {d.receivedQty}
-                                  </div>
-                                )}
-                              </div>
-
-                              {d.receivedQty === 0 && d.detailId > 0 && (
-                                <button
-                                  type="button"
-                                  disabled={isDeleting}
-                                  onClick={() => handleCancelDetail(d.detailId, d.orderNo, d.orderQty, unitLabel)}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 hover:border-rose-300 disabled:opacity-50 cursor-pointer transition"
-                                  title="이 품목의 미입고 발주 건을 취소합니다"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                  {isDeleting ? '취소중...' : '발주취소'}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* 푸터 */}
-              <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
-                <span className="text-xs font-medium text-slate-600">
-                  ※ 미입고 기발주 수량은 현재고와 합산되어 자동 발주량 계산에서 차감됩니다.
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPendingDetailTarget(null)}
-                  className="px-5 py-2 rounded-lg text-sm font-bold bg-slate-800 hover:bg-slate-900 text-white cursor-pointer transition shrink-0"
-                >
-                  닫기
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {/* ── 기발주 상세 내역 및 인라인 수정 팝업 모달 (녹색 '기발주 Xb' 클릭) ── */}
+      <PendingPoDetailModal
+        row={
+          pendingDetailTarget
+            ? rows.find((x) => x.id === pendingDetailTarget.id) || pendingDetailTarget
+            : null
+        }
+        todayYmd={kstToday()}
+        onClose={() => setPendingDetailTarget(null)}
+        onRefresh={async () => {
+          await Promise.all([loadOrderSheet(), loadConfirmedPo()]);
+        }}
+      />
 
       {/* ── 발주방법별 안내 및 복/붙 도우미 모달 ── */}
       {orderGuideTarget && (() => {

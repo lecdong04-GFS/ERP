@@ -709,3 +709,166 @@ async function handleDeleteDetails(detailIds: number[], actor?: AuditActor) {
     deletedCount: txRes.deletedCount,
   });
 }
+
+// PATCH /api/purchase/order — 기발주 상세(입고예정일 · 발주수량 · 기입고수량 · 입고완료/부분입고/발주 상태 · 비고) 인라인 수정
+export async function PATCH(req: NextRequest) {
+  const auth = await requireSession({ categoryId: 'purchase', action: 'write' });
+  if (auth.error) return auth.error;
+
+  try {
+    const body = await req.json();
+    const detailId = Number(body.detailId);
+    if (!Number.isFinite(detailId) || detailId <= 0) {
+      return NextResponse.json(
+        { success: false, error: '수정할 발주 품목 ID(detailId)가 필요합니다.' },
+        { status: 400 }
+      );
+    }
+
+    const rawDeliveryDate = body.deliveryDate !== undefined ? String(body.deliveryDate || '').trim() : undefined;
+    if (rawDeliveryDate !== undefined && rawDeliveryDate !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(rawDeliveryDate)) {
+      return NextResponse.json(
+        { success: false, error: '입고예정일 형식이 올바르지 않습니다 (YYYY-MM-DD).' },
+        { status: 400 }
+      );
+    }
+
+    const rawStatus = body.status !== undefined ? String(body.status || '').trim() : undefined;
+    if (rawStatus !== undefined && !['발주', '부분입고', '입고완료'].includes(rawStatus)) {
+      return NextResponse.json(
+        { success: false, error: '허용되지 않는 상태입니다 (발주 / 부분입고 / 입고완료).' },
+        { status: 400 }
+      );
+    }
+
+    const rawOrderQty = body.orderQty !== undefined ? Number(body.orderQty) : undefined;
+    const rawReceivedQty = body.receivedQty !== undefined ? Number(body.receivedQty) : undefined;
+    const rawRemark = body.remark !== undefined ? String(body.remark ?? '') : undefined;
+
+    const txRes = await prisma.$transaction(
+      async (tx) => {
+        const detail = await tx.purchaseOrderDetail.findUnique({
+          where: { id: detailId },
+          include: {
+            purchaseOrder: {
+              include: { details: true },
+            },
+          },
+        });
+        if (!detail || !detail.purchaseOrder) {
+          return { kind: 'not_found' as const };
+        }
+
+        const po = detail.purchaseOrder;
+        const nextOrderQty =
+          rawOrderQty !== undefined && Number.isFinite(rawOrderQty) && rawOrderQty > 0
+            ? Math.round(rawOrderQty * 100) / 100
+            : Number(detail.orderQty) || 0;
+
+        let nextReceivedQty = Number(detail.receivedQty) || 0;
+        if (rawStatus === '입고완료') {
+          nextReceivedQty = nextOrderQty;
+        } else if (rawStatus === '발주') {
+          nextReceivedQty = 0;
+        } else if (rawReceivedQty !== undefined && Number.isFinite(rawReceivedQty)) {
+          nextReceivedQty = Math.max(0, Math.min(nextOrderQty, Math.round(rawReceivedQty * 100) / 100));
+        } else if (rawStatus === '부분입고') {
+          // 부분입고 선택 시 기입고가 0이거나 발주량 이상이면 안전하게 클램프
+          if (nextReceivedQty <= 0) nextReceivedQty = Math.min(nextOrderQty, 1);
+          if (nextReceivedQty >= nextOrderQty && nextOrderQty > 1) nextReceivedQty = nextOrderQty - 1;
+        }
+
+        const nextRemainQty = Math.max(0, Math.round((nextOrderQty - nextReceivedQty) * 100) / 100);
+        const nextAmount = Math.round(nextOrderQty * (Number(detail.unitPrice) || 0));
+
+        await tx.purchaseOrderDetail.update({
+          where: { id: detail.id },
+          data: {
+            orderQty: nextOrderQty,
+            receivedQty: nextReceivedQty,
+            remainQty: nextRemainQty,
+            amount: nextAmount,
+          },
+        });
+
+        // 전체 품목 기준 부모 발주서 상태 및 총액 재산출
+        const updatedSiblings = po.details.map((s) =>
+          s.id === detail.id
+            ? {
+                ...s,
+                orderQty: nextOrderQty,
+                receivedQty: nextReceivedQty,
+                remainQty: nextRemainQty,
+                amount: nextAmount,
+              }
+            : s
+        );
+        const allCompleted = updatedSiblings.every((s) => (Number(s.remainQty) || 0) <= 0);
+        const anyReceived = updatedSiblings.some((s) => (Number(s.receivedQty) || 0) > 0);
+        const nextPoStatus = allCompleted ? '입고완료' : anyReceived ? '부분입고' : '발주';
+        const nextTotalAmount = Math.round(
+          updatedSiblings.reduce((sum, s) => sum + (Number(s.amount) || 0), 0)
+        );
+
+        const poUpdateData: any = {
+          status: nextPoStatus,
+          totalAmount: nextTotalAmount,
+        };
+        if (rawDeliveryDate !== undefined) poUpdateData.deliveryDate = rawDeliveryDate;
+        if (rawRemark !== undefined) poUpdateData.remark = rawRemark;
+
+        const updatedPo = await tx.purchaseOrder.update({
+          where: { id: po.id },
+          data: poUpdateData,
+        });
+
+        const changes: string[] = [];
+        if (rawDeliveryDate !== undefined && rawDeliveryDate !== po.deliveryDate) {
+          changes.push(`입고일 ${po.deliveryDate || '-'}→${rawDeliveryDate || '-'}`);
+        }
+        if (nextOrderQty !== detail.orderQty) {
+          changes.push(`발주량 ${detail.orderQty}→${nextOrderQty}`);
+        }
+        if (nextReceivedQty !== detail.receivedQty || nextPoStatus !== po.status) {
+          changes.push(`기입고 ${detail.receivedQty}→${nextReceivedQty} (잔량 ${nextRemainQty}, 상태 ${nextPoStatus})`);
+        }
+        if (rawRemark !== undefined && rawRemark !== (po.remark || '')) {
+          changes.push(`비고 수정`);
+        }
+
+        await recordOrderAuditLog(
+          tx,
+          auth.user,
+          '기발주수정',
+          `${po.orderNo} [${detail.productName}] ${changes.join(' · ') || '내용 갱신'}`
+        );
+
+        return {
+          kind: 'updated' as const,
+          orderNo: updatedPo.orderNo,
+          status: nextPoStatus,
+          deliveryDate: updatedPo.deliveryDate,
+          orderQty: nextOrderQty,
+          receivedQty: nextReceivedQty,
+          remainQty: nextRemainQty,
+        };
+      },
+      { maxWait: 15000, timeout: 30000 }
+    );
+
+    if (txRes.kind === 'not_found') {
+      return NextResponse.json({ success: false, error: '해당 발주 품목을 찾을 수 없습니다.' }, { status: 404 });
+    }
+
+    return NextResponse.json({
+      success: true,
+      message: '기발주 내역이 수정되었습니다.',
+      data: txRes,
+    });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error.message || '기발주 수정 중 오류가 발생했습니다.' },
+      { status: 500 }
+    );
+  }
+}
