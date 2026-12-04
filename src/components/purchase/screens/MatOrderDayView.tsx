@@ -245,6 +245,30 @@ function makeStagedKey(orderDate: string, rowId: number, splitDeliveryDate?: str
   return splitDeliveryDate ? `${orderDate}::${rowId}::${splitDeliveryDate}` : `${orderDate}::${rowId}`;
 }
 
+function getStagedEntriesForRow(
+  map: Record<string, StagedOrderEntry>,
+  orderDate: string,
+  rowId: number
+): StagedOrderEntry[] {
+  const prefix = `${orderDate}::${rowId}`;
+  return Object.values(map).filter(
+    (e) => (e.key === prefix || e.key.startsWith(`${prefix}::`)) && e.qty > 0
+  );
+}
+
+function deleteStagedEntriesForRow(
+  map: Record<string, StagedOrderEntry>,
+  orderDate: string,
+  rowId: number
+): void {
+  const prefix = `${orderDate}::${rowId}`;
+  for (const k of Object.keys(map)) {
+    if (k === prefix || k.startsWith(`${prefix}::`)) {
+      delete map[k];
+    }
+  }
+}
+
 interface DeletedProductItem {
   id: number;
   productCode: string;
@@ -1626,6 +1650,7 @@ export const MatOrderDayView: React.FC = () => {
         packUnit: m.pack || r.packUnit || 1,
         dailyUsage: m.dailyUsage || 0,
         totalStock: m.totalStock || 0,
+        consumedSinceSnap: Number(r.consumedSinceSnap) || 0,
         stockDays: m.stockDays || 0,
         totalOrderBoxes: Number(m.dayQty) || 0,
         orderDate: baseYmd,
@@ -1745,10 +1770,7 @@ export const MatOrderDayView: React.FC = () => {
   const isAllVisibleStaged = useMemo(
     () =>
       visibleStageableRows.length > 0 &&
-      visibleStageableRows.every(({ r }) => {
-        const entry = stagedOrders[makeStagedKey(currentDayDate, r.id)];
-        return Boolean(entry && entry.qty > 0);
-      }),
+      visibleStageableRows.every(({ r }) => getStagedEntriesForRow(stagedOrders, currentDayDate, r.id).length > 0),
     [visibleStageableRows, stagedOrders, currentDayDate]
   );
 
@@ -1832,37 +1854,34 @@ export const MatOrderDayView: React.FC = () => {
 
     const key = makeStagedKey(currentDayDate, r.id);
     setStagedOrders((prev) => {
+      const next = { ...prev };
+      deleteStagedEntriesForRow(next, currentDayDate, r.id);
       if (num <= 0) {
-        if (!prev[key]) return prev;
-        const next = { ...prev };
-        delete next[key];
         return next;
       }
-      return {
-        ...prev,
-        [key]: buildStagedEntry(
-          r,
-          m.pack || r.packUnit || 1,
-          m.boxPrice,
-          m.week[dayIdx] || 0,
-          currentDayDate,
-          dayIdx,
-          num
-        ),
-      };
+      next[key] = buildStagedEntry(
+        r,
+        m.pack || r.packUnit || 1,
+        m.boxPrice,
+        m.week[dayIdx] || 0,
+        currentDayDate,
+        dayIdx,
+        num
+      );
+      return next;
     });
   };
 
-  // 개별 품목 발주 담기/해제 체크박스 토글
+  // 개별 품목 발주 담기/해제 체크박스 토글 (단일/분할 키 모두 일관 처리, 이중 담기 원천 차단)
   const handleToggleStageRow = (r: SheetRow, m: ReturnType<typeof getRowMetrics>) => {
     if (m.isPastScheduledDeletion) return;
     const key = makeStagedKey(currentDayDate, r.id);
-    const existing = stagedOrders[key];
-    const isStaged = Boolean(existing && existing.qty > 0);
+    const existingList = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+    const isStaged = existingList.length > 0;
     if (isStaged) {
       setStagedOrders((prev) => {
         const next = { ...prev };
-        delete next[key];
+        deleteStagedEntriesForRow(next, currentDayDate, r.id);
         return next;
       });
       // 선택 해지 시 해당 품목에 걸려 있던 수동 고정(overrides)도 함께 풀어 전략 변경이 즉시 반영되도록 함
@@ -1882,9 +1901,10 @@ export const MatOrderDayView: React.FC = () => {
         [currentDayDate]: { ...(prev[currentDayDate] || {}), [r.id]: initialQty },
       }));
     }
-    setStagedOrders((prev) => ({
-      ...prev,
-      [key]: buildStagedEntry(
+    setStagedOrders((prev) => {
+      const next = { ...prev };
+      deleteStagedEntriesForRow(next, currentDayDate, r.id);
+      next[key] = buildStagedEntry(
         r,
         m.pack || r.packUnit || 1,
         m.boxPrice,
@@ -1892,18 +1912,19 @@ export const MatOrderDayView: React.FC = () => {
         currentDayDate,
         dayIdx,
         initialQty
-      ),
-    }));
+      );
+      return next;
+    });
   };
 
-  // 현재 화면에 표시된 발주 가능 품목 전체 담기/해제
+  // 현재 화면에 표시된 발주 가능 품목 전체 담기/해제 (이미 분할담기된 품목은 분할 상태 보존하여 이중 담기 방지)
   const handleToggleAllVisibleStage = () => {
     if (visibleStageableRows.length === 0) return;
     if (isAllVisibleStaged) {
       setStagedOrders((prev) => {
         const next = { ...prev };
         visibleStageableRows.forEach(({ r }) => {
-          delete next[makeStagedKey(currentDayDate, r.id)];
+          deleteStagedEntriesForRow(next, currentDayDate, r.id);
         });
         // 전략 전환 중 0박스가 되어 숨겨진 당일 임시 기억 항목도 함께 정리
         Object.entries(next).forEach(([k, entry]) => {
@@ -1931,6 +1952,9 @@ export const MatOrderDayView: React.FC = () => {
     setStagedOrders((prev) => {
       const next = { ...prev };
       visibleStageableRows.forEach(({ r, m }) => {
+        // 이미 분할담기(2개 이상 납기 구간)된 품목은 그대로 유지하여 중복 담기 방지
+        const alreadyStaged = getStagedEntriesForRow(next, currentDayDate, r.id);
+        if (alreadyStaged.length > 0) return;
         const qty = Number(m.dayQty) || 0;
         if (qty <= 0) return;
         const key = makeStagedKey(currentDayDate, r.id);
@@ -4598,8 +4622,8 @@ export const MatOrderDayView: React.FC = () => {
                   ) : (
                     dayRows.map(({ r, m, pattern }, idx) => {
                       const isBriefingOpen = activeBriefingId === r.id;
-                      const stagedEntry = stagedOrders[makeStagedKey(currentDayDate, r.id)];
-                      const isRowStaged = Boolean(stagedEntry && stagedEntry.qty > 0);
+                      const rowStagedList = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+                      const isRowStaged = rowStagedList.length > 0;
                       const rowOrderInfo = resolveOrderMethodInfo({
                         orderMethod: r.orderMethod,
                         supplier: r.supplier,
@@ -4771,9 +4795,10 @@ export const MatOrderDayView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
+                                        const rowStagedQty = rowStagedList.reduce((s, e) => s + e.qty, 0);
                                         const effectiveBoxes =
-                                          stagedEntry && stagedEntry.qty > 0
-                                            ? stagedEntry.qty
+                                          rowStagedQty > 0
+                                            ? rowStagedQty
                                             : m.isConfirmedOnTargetDay && m.confirmedTodayBoxes > 0
                                             ? m.confirmedTodayBoxes
                                             : m.dayQty;

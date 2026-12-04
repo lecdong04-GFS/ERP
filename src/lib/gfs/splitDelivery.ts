@@ -43,7 +43,8 @@ export interface SplitDeliveryInputItem {
   leadDays?: number;
   packUnit: number;
   dailyUsage: number; // 봉/일
-  totalStock: number; // 현재고 + 기존 미입고 (봉)
+  totalStock: number; // 현재고 + 기존 미입고 - 경과소모 (봉)
+  consumedSinceSnap?: number; // totalStock에 이미 선차감된 경과 생산 소모량 (봉)
   stockDays: number;
   totalOrderBoxes: number; // 총 추천(또는 입력) 발주 박스
   orderDate: string; // 발주일 YYYY-MM-DD
@@ -253,26 +254,39 @@ export function planSplitDeliveries(
         ? Math.round(Number(it.historicalP80Boxes))
         : 0;
 
+    // 현장 안전 원칙: 격일(월수금/화목토) 거래처는 금요일에 차주 수요일 선행 PO 혼선을 막기 위해
+    // 담당자가 수동 1회 상한을 명시적으로 지정한 경우에만 분할 허용 (매일 입고 주5~6회 거래처는 자동 분할 허용)
+    const allowSplitForVendor = isDailyVendor || manualCap > 0;
+    const effectiveDates = allowSplitForVendor ? dates : [baseDate];
+
     // 1차 결품방지 최소 필수량(Floor) 계산
+    // totalStock에 이미 consumedSinceSnap(예: 금일 생산분)이 선차감되어 있으므로 이중 차감 방지
     let minFirstBoxes = qty;
-    if (dates.length >= 2 && it.dailyUsage > 0 && it.packUnit > 0) {
-      const daysUntilSecond = diffCalendarDays(it.orderDate, dates[1]);
-      // 2차 입고일 당일 낮 생산까지 버티기 위해 +0.8일 안전마진 가산
-      const requiredBagsUntilSecond = Math.round(it.dailyUsage * (daysUntilSecond + 0.8));
+    if (effectiveDates.length >= 2 && it.dailyUsage > 0 && it.packUnit > 0) {
+      const daysUntilSecond = diffCalendarDays(it.orderDate, effectiveDates[1]);
+      const alreadySubtractedDays =
+        Number(it.consumedSinceSnap) > 0 && it.dailyUsage > 0
+          ? Math.min(2, Number(it.consumedSinceSnap) / it.dailyUsage)
+          : 0;
+      // 2차 입고일 당일 낮 생산까지 버티기 위해 +0.5일 안전마진 가산
+      const remainingDaysUntilSecond = Math.max(0.5, daysUntilSecond - alreadySubtractedDays + 0.5);
+      const requiredBagsUntilSecond = Math.round(it.dailyUsage * remainingDaysUntilSecond);
       const shortageUntilSecond = Math.max(0, requiredBagsUntilSecond - (Number(it.totalStock) || 0));
       minFirstBoxes = Math.min(qty, Math.ceil(shortageUntilSecond / it.packUnit));
-    } else if (dates.length >= 2 && it.dailyUsage <= 0) {
+    } else if (effectiveDates.length >= 2 && it.dailyUsage <= 0) {
       minFirstBoxes = Math.min(qty, moq);
     }
 
     // 유효 1회 상한 결정 (수동 > 과거 P80 > 매일입고 대용량 자동 평준화)
+    // 실무 효율 원칙: 수동 상한 미지정 시 총 발주량 15박스 미만 소량 품목은 2b/1b 쪼개기 방지 (창고 절감 효과 없음)
+    const AUTO_SPLIT_MIN_BOXES = 15;
     let effectiveCap: number | null = null;
     let capSource: ItemSplitPlan['capSource'] = 'none';
-    if (dates.length >= 2) {
+    if (effectiveDates.length >= 2) {
       if (manualCap > 0) {
         effectiveCap = Math.max(moq, manualCap);
         capSource = 'manual';
-      } else if (histP80 > 0 && qty > histP80) {
+      } else if (qty >= AUTO_SPLIT_MIN_BOXES && histP80 > 0 && qty > histP80) {
         effectiveCap = Math.max(moq, histP80);
         capSource = 'history_p80';
       } else if (isDailyVendor && qty >= 30 && it.dailyUsage > 0 && it.packUnit > 0) {
@@ -285,9 +299,9 @@ export function planSplitDeliveries(
     }
 
     const minSplitChunk = Math.max(moq, effectiveCap ? Math.min(5, Math.max(1, Math.floor(effectiveCap * 0.15))) : 2);
-    const slotQtys = dates.map(() => 0);
+    const slotQtys = effectiveDates.map(() => 0);
 
-    if (dates.length < 2 || !effectiveCap || qty <= effectiveCap || qty <= minFirstBoxes) {
+    if (effectiveDates.length < 2 || !effectiveCap || qty <= effectiveCap || qty <= minFirstBoxes) {
       slotQtys[0] = qty;
     } else {
       const firstCap = Math.max(minFirstBoxes, effectiveCap);
@@ -295,8 +309,8 @@ export function planSplitDeliveries(
       slotQtys[0] = Math.min(rem, firstCap);
       rem -= slotQtys[0];
 
-      for (let s = 1; s < dates.length && rem > 0; s++) {
-        if (s === dates.length - 1) {
+      for (let s = 1; s < effectiveDates.length && rem > 0; s++) {
+        if (s === effectiveDates.length - 1) {
           slotQtys[s] = rem;
           rem = 0;
         } else {
@@ -322,7 +336,7 @@ export function planSplitDeliveries(
     working.push({
       input: it,
       zone,
-      dates,
+      dates: effectiveDates,
       isDailyVendor,
       minFirstBoxes,
       effectiveCap,
@@ -358,9 +372,10 @@ export function planSplitDeliveries(
         let excess = (loadMap.get(k) || 0) - zoneCap;
         if (excess <= 0) continue;
 
-        // 이 날짜/온도대에서 다음 슬롯으로 안전하게 밀 수 있는 품목 선별
+        // 이 날짜/온도대에서 다음 슬롯으로 안전하게 밀 수 있는 품목 선별 (15박스 이상 대용량 또는 수동상한 품목만)
         const candidates = working
           .map((w) => {
+            if (w.input.totalOrderBoxes < 15 && w.capSource !== 'manual') return null;
             const sIdx = w.dates.indexOf(dt);
             if (sIdx < 0 || sIdx >= w.dates.length - 1) return null;
             const curQty = w.slotQtys[sIdx];
@@ -394,7 +409,11 @@ export function planSplitDeliveries(
             nextRoom > 0 ? nextRoom : nextLoad + cand.w.minSplitChunk < todayLoad ? Math.floor((todayLoad - nextLoad) / 2) : 0;
           if (maxHelpfulShift < cand.w.minSplitChunk) continue;
 
-          const shift = Math.min(excess, cand.movable, maxHelpfulShift);
+          // 이동 대상 슬롯(sIdx + 1)에서도 품목 자체의 1회 상한(effectiveCap)을 초과하지 않도록 보호
+          const itemRoomNext = cand.w.effectiveCap
+            ? Math.max(0, cand.w.effectiveCap - cand.w.slotQtys[cand.sIdx + 1])
+            : Infinity;
+          const shift = Math.min(excess, cand.movable, maxHelpfulShift, itemRoomNext);
           if (shift < cand.w.minSplitChunk) continue;
 
           cand.w.slotQtys[cand.sIdx] -= shift;
