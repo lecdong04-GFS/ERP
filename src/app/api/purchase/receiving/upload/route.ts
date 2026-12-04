@@ -490,8 +490,11 @@ export async function POST(req: NextRequest) {
               }
 
               // ★ 외부 발주번호(pc*/wh* 등)로 입고 업로드 시에도 기존 ERP 미입고 발주서(PO-*)에서 동일 품목 자동 차감
-              //   단, 입고예정일(deliveryDate)이 이번 입고일(groupDate)보다 미래인 발주서는 절대 선차감하지 않음!
+              //   - 입고예정일(deliveryDate)이 이번 입고일(groupDate) 이하인 발주서, 또는
+              //   - D+2 등록 거래처가 실제로 D+1에 조기 입고된 경우(입고전표 발주일 === ERP PO 발주일)만 차감
+              //   - 다른 날 발주된 미래 입고예정 발주서(예: 12/02 입고 시 12/03 발주·12/05 예정분)는 절대 선차감 금지!
               if (!orderNo.startsWith('PO-') && item.recvQty > 0) {
+                const extOrderDate = normalizeDate(item.orderDate) || normalizeDate(po?.orderDate) || '';
                 const erpCandidates = (pendingDetailsByProductId.get(product.id) || [])
                   .filter((c) => {
                     if (!String(c.po.orderNo || '').startsWith('PO-')) return false;
@@ -499,19 +502,24 @@ export async function POST(req: NextRequest) {
                     const poOrderDate = normalizeDate(c.po.orderDate) || '';
                     if (poOrderDate && poOrderDate > groupDate) return false;
                     const poDelivDate = normalizeDate(c.po.deliveryDate) || '';
-                    if (poDelivDate && poDelivDate > groupDate) return false;
+                    const isSameOrderDate = Boolean(extOrderDate && poOrderDate && poOrderDate === extOrderDate);
+                    if (poDelivDate && poDelivDate > groupDate && !isSameOrderDate) return false;
                     return true;
                   })
                   .sort((a, b) => {
-                    // 1순위: 입고예정일이 이번 입고일(groupDate)과 정확히 일치
+                    // 1순위: 발주일이 입고전표 발주일(extOrderDate)과 정확히 일치 (D+2→D+1 조기입고 정밀 매칭)
+                    const aSameOd = extOrderDate && (normalizeDate(a.po.orderDate) || '') === extOrderDate ? 0 : 1;
+                    const bSameOd = extOrderDate && (normalizeDate(b.po.orderDate) || '') === extOrderDate ? 0 : 1;
+                    if (aSameOd !== bSameOd) return aSameOd - bSameOd;
+                    // 2순위: 입고예정일이 이번 입고일(groupDate)과 정확히 일치
                     const aExact = (normalizeDate(a.po.deliveryDate) || '') === groupDate ? 0 : 1;
                     const bExact = (normalizeDate(b.po.deliveryDate) || '') === groupDate ? 0 : 1;
                     if (aExact !== bExact) return aExact - bExact;
-                    // 2순위: 동일 거래처
+                    // 3순위: 동일 거래처
                     const aSameP = a.po.partnerId === partnerId ? 0 : 1;
                     const bSameP = b.po.partnerId === partnerId ? 0 : 1;
                     if (aSameP !== bSameP) return aSameP - bSameP;
-                    // 3순위: 오래된 발주서 우선 (FIFO)
+                    // 4순위: 오래된 발주서 우선 (FIFO)
                     return (
                       String(a.po.orderDate || '').localeCompare(String(b.po.orderDate || '')) ||
                       (Number(a.po.id) || 0) - (Number(b.po.id) || 0)
