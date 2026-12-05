@@ -2,6 +2,7 @@ import prisma from '@/lib/prisma';
 import { kstToday } from '@/lib/kst';
 import { normName } from '@/lib/gfs/canonical';
 import { isExcludedFromOrder } from '@/lib/gfs/orderCalc';
+import { getExcelSheetOrderIndex } from '@/lib/gfs/excelOrderSequence';
 import { getLiveBomUsageMap, LiveBomUsageMap } from '@/lib/gfs/liveUsage';
 import { analyzeDormantMaterials, DormantAnalysisResult } from '@/lib/gfs/dormantMaterials';
 import { pickLatestValidPrice, normalizeDateYmd } from '@/lib/gfs/bomMatch';
@@ -475,11 +476,15 @@ export async function buildOrderSheet(params?: {
       historicalMaxBoxes,
       historicalRcvCount,
       minOrderQty: Number(p.minOrderQty) || 0,
+      excelRowOrder: getExcelSheetOrderIndex(p.id, name),
     });
   }
 
   rows.sort(
-    (a, b) => String(a.warehouse).localeCompare(String(b.warehouse)) || String(a.itemId).localeCompare(String(b.itemId))
+    (a, b) =>
+      (a.excelRowOrder ?? 999999) - (b.excelRowOrder ?? 999999) ||
+      String(a.warehouse).localeCompare(String(b.warehouse)) ||
+      String(a.itemId).localeCompare(String(b.itemId))
   );
   const suppliers = Array.from(suppliersSet).sort();
   const dormantCount = rows.filter((r) => r.isDormant).length;

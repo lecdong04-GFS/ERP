@@ -320,7 +320,7 @@ export const MatOrderDayView: React.FC = () => {
   // 발주 필요 품목만 보기 (기본 true) vs 전체 품목 보기 / 정렬 모드 / 타요일 긴급미배정 필터
   const [showOnlyOrderable, setShowOnlyOrderable] = useState<boolean>(true);
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
-  const [sortMode, setSortMode] = useState<'urgency' | 'cutoff' | 'default'>('urgency');
+  const [sortMode, setSortMode] = useState<'urgency' | 'cutoff' | 'default'>('default');
   const [cutoffSlotFilter, setCutoffSlotFilter] = useState<CutoffSlotKey>('all');
   const [nowKstMinutes, setNowKstMinutes] = useState<number>(() => getNowKstMinutes());
   const [copiedRowId, setCopiedRowId] = useState<number | null>(null);
@@ -3842,7 +3842,7 @@ export const MatOrderDayView: React.FC = () => {
                 (patternFilter !== '전체' ? 1 : 0) +
                 (cutoffSlotFilter !== 'all' ? 1 : 0) +
                 (showDormant ? 1 : 0) +
-                (sortMode !== 'urgency' ? 1 : 0);
+                (sortMode !== 'default' ? 1 : 0);
 
               return (
                 <>
@@ -4196,7 +4196,7 @@ export const MatOrderDayView: React.FC = () => {
                             type="button"
                             onClick={() =>
                               setSortMode((prev) =>
-                                prev === 'urgency' ? 'cutoff' : prev === 'cutoff' ? 'default' : 'urgency'
+                                prev === 'default' ? 'urgency' : prev === 'urgency' ? 'cutoff' : 'default'
                               )
                             }
                             className={`px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border ${
@@ -4205,7 +4205,7 @@ export const MatOrderDayView: React.FC = () => {
                                 : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
                             }`}
                           >
-                            {sortMode === 'urgency' ? '긴급순' : sortMode === 'cutoff' ? '마감시각순' : '창고·품목순'}
+                            {sortMode === 'default' ? '발주시트순' : sortMode === 'urgency' ? '긴급순' : '마감시각순'}
                           </button>
 
                           {dayTotals.zeroPriceCount > 0 && (
@@ -4434,7 +4434,7 @@ export const MatOrderDayView: React.FC = () => {
                 type="button"
                 onClick={() =>
                   setSortMode((prev) =>
-                    prev === 'urgency' ? 'cutoff' : prev === 'cutoff' ? 'default' : 'urgency'
+                    prev === 'default' ? 'urgency' : prev === 'urgency' ? 'cutoff' : 'default'
                   )
                 }
                 className={`px-3 py-1.5 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
@@ -4443,11 +4443,11 @@ export const MatOrderDayView: React.FC = () => {
                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
                 }`}
               >
-                {sortMode === 'urgency'
+                {sortMode === 'default'
+                  ? '📋 발주시트순'
+                  : sortMode === 'urgency'
                   ? '🚨 긴급순'
-                  : sortMode === 'cutoff'
-                  ? '⏰ 마감시각순'
-                  : '창고·품목순'}
+                  : '⏰ 마감시각순'}
               </button>
             </div>
 
