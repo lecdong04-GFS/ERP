@@ -168,9 +168,10 @@ export function getUpcomingDeliveryDates(params: {
 
 /**
  * 5대 객관적 근거 기반 분할·평준화 입고 계획 수립
- * 1) 결품방지 하한선(Floor) 우선 확보: 다음 입고일까지 소모 + 0.8일 안전마진은 무조건 1차에 고정
- * 2) 거래처 납품 빈도(orderDay): 매일(주5~6회) 최우선, 격일(주3회) 여유분만 2분할, 주2회 이하 미분할
- * 3) 품목별 1회 입고 상한: 수동 설정 > 과거 30일 입고 P80 > 매일입고 대용량 자동 평준화(1.5일치)
+ * 1) 결품방지 하한선(Floor) 우선 확보 ("당일 입고 = 익일 사용 원칙"):
+ *    차가 오후 늦게(15~17시) 도착해도 당일 생산이 멈추지 않도록, 다음 입고일 당일 생산 전량(+1.0일) + 안전마진(+0.5일) = +1.5일 여유를 전 차수 누적 하한선으로 고정
+ * 2) 거래처 납품 빈도(orderDay): 매일(주5~6회) 최우선, 격일(주3회) 수동상한 지정 시 분할, 주2회 이하 미분할
+ * 3) 품목별 1회 입고 상한: 수동 설정 > 과거 30일 입고 P80 > 매일입고 대용량 자동 평준화(1.6일치)
  * 4) 보관 온도대별(냉장/냉동/상온) 일일 총 수용 한도 초과 시 여유 버퍼 품목부터 차기 입고일로 자동 평준화
  * 5) MOQ(최소발주량) 미만 쪼개기 방지 및 총합 100% 불변 보장
  */
@@ -188,6 +189,7 @@ export function planSplitDeliveries(
     dates: string[];
     isDailyVendor: boolean;
     minFirstBoxes: number;
+    minCumulativeBoxes: number[]; // 각 차수 s(0..n-2)까지 누적 확보해야 할 최소 박스 (오후 늦은 입고 대응)
     effectiveCap: number | null;
     capSource: ItemSplitPlan['capSource'];
     minSplitChunk: number;
@@ -259,22 +261,34 @@ export function planSplitDeliveries(
     const allowSplitForVendor = isDailyVendor || manualCap > 0;
     const effectiveDates = allowSplitForVendor ? dates : [baseDate];
 
-    // 1차 결품방지 최소 필수량(Floor) 계산
+    // 전 차수 결품방지 누적 하한선(Floor) 계산 — "당일 입고 = 익일 사용 원칙"
+    // 차가 오후 늦게(15~17시) 도착해도 당일 생산에 차질이 없도록
+    // 다음 입고일 당일 생산 전량(+1.0일) + 현장 안전마진(+0.5일) = +1.5일을 확보
     // totalStock에 이미 consumedSinceSnap(예: 금일 생산분)이 선차감되어 있으므로 이중 차감 방지
+    const AFTERNOON_DELIVERY_BUFFER_DAYS = 1.5;
     let minFirstBoxes = qty;
+    const minCumulativeBoxes: number[] = [];
     if (effectiveDates.length >= 2 && it.dailyUsage > 0 && it.packUnit > 0) {
-      const daysUntilSecond = diffCalendarDays(it.orderDate, effectiveDates[1]);
       const alreadySubtractedDays =
         Number(it.consumedSinceSnap) > 0 && it.dailyUsage > 0
           ? Math.min(2, Number(it.consumedSinceSnap) / it.dailyUsage)
           : 0;
-      // 2차 입고일 당일 낮 생산까지 버티기 위해 +0.5일 안전마진 가산
-      const remainingDaysUntilSecond = Math.max(0.5, daysUntilSecond - alreadySubtractedDays + 0.5);
-      const requiredBagsUntilSecond = Math.round(it.dailyUsage * remainingDaysUntilSecond);
-      const shortageUntilSecond = Math.max(0, requiredBagsUntilSecond - (Number(it.totalStock) || 0));
-      minFirstBoxes = Math.min(qty, Math.ceil(shortageUntilSecond / it.packUnit));
+      for (let s = 0; s < effectiveDates.length - 1; s++) {
+        const daysUntilNext = diffCalendarDays(it.orderDate, effectiveDates[s + 1]);
+        const remainingDaysUntilNext = Math.max(
+          AFTERNOON_DELIVERY_BUFFER_DAYS,
+          daysUntilNext - alreadySubtractedDays + AFTERNOON_DELIVERY_BUFFER_DAYS
+        );
+        const requiredBagsUntilNext = Math.round(it.dailyUsage * remainingDaysUntilNext);
+        const shortageUntilNext = Math.max(0, requiredBagsUntilNext - (Number(it.totalStock) || 0));
+        minCumulativeBoxes.push(Math.min(qty, Math.ceil(shortageUntilNext / it.packUnit)));
+      }
+      minFirstBoxes = minCumulativeBoxes[0] ?? qty;
     } else if (effectiveDates.length >= 2 && it.dailyUsage <= 0) {
       minFirstBoxes = Math.min(qty, moq);
+      for (let s = 0; s < effectiveDates.length - 1; s++) {
+        minCumulativeBoxes.push(minFirstBoxes);
+      }
     }
 
     // 유효 1회 상한 결정 (수동 > 과거 P80 > 매일입고 대용량 자동 평준화)
@@ -308,19 +322,25 @@ export function planSplitDeliveries(
       let rem = qty;
       slotQtys[0] = Math.min(rem, firstCap);
       rem -= slotQtys[0];
+      let cumAssigned = slotQtys[0];
 
       for (let s = 1; s < effectiveDates.length && rem > 0; s++) {
         if (s === effectiveDates.length - 1) {
           slotQtys[s] = rem;
+          cumAssigned += rem;
           rem = 0;
         } else {
-          const take = Math.min(rem, effectiveCap);
+          // 차기 입고일 오후 도착에도 결품 없도록 누적 하한선(minCumulativeBoxes[s]) 우선 보장
+          const neededForFloor = Math.max(0, (minCumulativeBoxes[s] || 0) - cumAssigned);
+          const take = Math.min(rem, Math.max(effectiveCap, neededForFloor));
           // 남는 잔량이 너무 작으면(minSplitChunk 미만) 현재 슬롯에 합침
           if (rem - take > 0 && rem - take < minSplitChunk) {
             slotQtys[s] = rem;
+            cumAssigned += rem;
             rem = 0;
           } else {
             slotQtys[s] = take;
+            cumAssigned += take;
             rem -= take;
           }
         }
@@ -339,6 +359,7 @@ export function planSplitDeliveries(
       dates: effectiveDates,
       isDailyVendor,
       minFirstBoxes,
+      minCumulativeBoxes,
       effectiveCap,
       capSource,
       minSplitChunk,
@@ -380,8 +401,11 @@ export function planSplitDeliveries(
             if (sIdx < 0 || sIdx >= w.dates.length - 1) return null;
             const curQty = w.slotQtys[sIdx];
             if (curQty <= 0) return null;
-            const floorOnSlot = sIdx === 0 ? w.minFirstBoxes : 0;
-            const movable = curQty - floorOnSlot;
+            // 전 차수 누적 하한선(오후 입고 안전선) 아래로는 절대 이월 금지
+            let cumUpToSlot = 0;
+            for (let j = 0; j <= sIdx; j++) cumUpToSlot += w.slotQtys[j];
+            const floorCum = w.minCumulativeBoxes[sIdx] ?? (sIdx === 0 ? w.minFirstBoxes : 0);
+            const movable = Math.min(curQty, Math.max(0, cumUpToSlot - floorCum));
             if (movable < w.minSplitChunk) return null;
             return { w, sIdx, movable };
           })
