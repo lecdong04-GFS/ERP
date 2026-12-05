@@ -83,9 +83,15 @@ import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDeta
 import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
   planSplitDeliveries,
+  resolveStorageZone,
   type SplitDeliveryConfig,
   type SplitDeliveryInputItem,
 } from '@/lib/gfs/splitDelivery';
+import {
+  buildOrderReviewPdfHtml,
+  type OrderReviewPdfItem,
+  type OrderReviewPdfMode,
+} from '@/lib/gfs/orderReviewPdf';
 import {
   DAY_CHARS,
   WEEKDAY_DEMAND_FACTORS,
@@ -98,6 +104,7 @@ import {
   getScheduledExclusion,
   calcStrategyOrderDays,
   getGfsWeekdayOrderingTip,
+  parseLeadTimeDays,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -378,23 +385,28 @@ export const MatOrderDayView: React.FC = () => {
   const [splitConfig, setSplitConfig] = useState<SplitDeliveryConfig>(DEFAULT_SPLIT_DELIVERY_CONFIG);
   const [isSavingSplitConfig, setIsSavingSplitConfig] = useState<boolean>(false);
 
-  // 깔끔한 UI 접기/펼치기 상태 (더보기 메뉴 · 상세필터 · 분할입고 드로어 · 수동 분할입고 모달)
+  // 깔끔한 UI 접기/펼치기 상태 (더보기 메뉴 · 검토표 PDF 메뉴 · 상세필터 · 분할입고 드로어 · 수동 분할입고 모달)
   const [showMoreActions, setShowMoreActions] = useState<boolean>(false);
+  const [showPrintMenu, setShowPrintMenu] = useState<boolean>(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false);
   const [showSplitDrawer, setShowSplitDrawer] = useState<boolean>(false);
   const [manualSplitTarget, setManualSplitTarget] = useState<ManualSplitTarget | null>(null);
   const moreActionsRef = useRef<HTMLDivElement>(null);
+  const printMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!showMoreActions) return;
+    if (!showMoreActions && !showPrintMenu) return;
     const onDown = (e: MouseEvent) => {
       if (moreActionsRef.current && !moreActionsRef.current.contains(e.target as Node)) {
         setShowMoreActions(false);
       }
+      if (printMenuRef.current && !printMenuRef.current.contains(e.target as Node)) {
+        setShowPrintMenu(false);
+      }
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [showMoreActions]);
+  }, [showMoreActions, showPrintMenu]);
 
   useEffect(() => {
     let active = true;
@@ -2973,6 +2985,94 @@ export const MatOrderDayView: React.FC = () => {
     printWindow.document.close();
   };
 
+  // ── 신규 검토표 PDF 인쇄 (마감 타임라인 + 입고일별 D-1/D-2 캘린더 + 거래처 매칭표 + 결재란) ──
+  // mode='today'  : 오늘 발주 결재용 (핵심 3~4장)
+  // mode='weekly' : 주간 전품목 검토용 (전체 리포트, 미발주 품목 전수 포함)
+  const handlePrintReviewSheet = (mode: OrderReviewPdfMode) => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      alert('팝업이 차단되어 인쇄 미리보기 창을 열 수 없습니다. 브라우저 팝업 차단을 해제해 주세요.');
+      return;
+    }
+
+    const baseYmd = currentDayDate || kstToday();
+    const strategyLabel =
+      strategyMode === 'tight' ? '타이트(슬림)' : strategyMode === 'safety' ? '안전(여유)' : '표준(마스터)';
+
+    // 화면 필터와 무관하게 활성 전 품목 기준 (휴면 제외) → 누락 없는 검토표
+    const sourceRows = rows.filter((r) => !r.isDormant);
+    const pdfItems: OrderReviewPdfItem[] = sourceRows.map((r) => {
+      const m = getRowMetrics(r, dayIdx);
+      const leadDays = Number(r.leadDays) || parseLeadTimeDays(r.orderCycle) || 1;
+      const leadLabel = leadDays <= 1 ? 'D-1' : `D-${leadDays}`;
+      const { expectedInYmd } = getExpectedArrivalSchedule({
+        baseOrderYmd: baseYmd,
+        supplier: r.supplier || '',
+        orderDay: r.orderDay,
+        orderCycle: r.orderCycle,
+        leadDays: r.leadDays,
+      });
+      const customDeliv = customDeliveryDates[makeStagedKey(baseYmd, r.id)] || '';
+      const methodInfo = resolveOrderMethodInfo({
+        orderMethod: r.orderMethod,
+        supplier: r.supplier,
+        warehouse: r.warehouse,
+        productName: r.name,
+      });
+      const week = (m.week || []).slice(0, 6).map((q: number, i: number) => (i === dayIdx ? m.dayQty : q || 0));
+      while (week.length < 6) week.push(0);
+      const weekTotal = m.isPastScheduledDeletion ? 0 : week.reduce((a: number, b: number) => a + b, 0);
+      const plan = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
+      return {
+        id: r.id,
+        name: r.name,
+        supplier: r.supplier || '(미지정)',
+        zone: resolveStorageZone(r.name, r.warehouse),
+        leadDays,
+        leadLabel,
+        orderDay: r.orderDay || '',
+        pattern: m.pattern,
+        pack: m.pack,
+        boxPrice: m.boxPrice,
+        totalStock: m.totalStock,
+        incoming: Number(r.incoming) || 0,
+        dailyUsage: m.dailyUsage,
+        stockDays: Number.isFinite(m.stockDays) ? m.stockDays : 0,
+        targetDays: Number(Number(m.targetDays || 0).toFixed(1)),
+        dayQty: m.isPastScheduledDeletion ? 0 : m.dayQty,
+        week,
+        weekTotal,
+        expectedInYmd: customDeliv || expectedInYmd || '',
+        splitPlan: plan && plan.totalBoxes === m.dayQty ? plan : null,
+        isCritical: m.stockDays < 1.5 && m.dailyUsage > 0 && (Number(r.incoming) || 0) <= 0,
+        isOverstocked: m.stockDays >= 60,
+        isPastScheduledDeletion: m.isPastScheduledDeletion,
+        isStaged: getStagedEntriesForRow(stagedOrders, baseYmd, r.id).length > 0,
+        orderChannel: methodInfo.channelLabel || undefined,
+        cutoffTime: methodInfo.cutoffTime,
+        cutoffMinutes: methodInfo.cutoffMinutes,
+      };
+    });
+
+    const html = buildOrderReviewPdfHtml({
+      mode,
+      orderDate: baseYmd,
+      dayIdx,
+      weekDates,
+      strategyLabel,
+      items: pdfItems,
+      postSplitLoad: splitPlanResult.dailyLoad,
+      splitItemCount: splitPlanResult.splitItemCount,
+      shiftedBoxesTotal: splitPlanResult.shiftedBoxesTotal,
+      overCapDateCount: splitPlanResult.overCapDateCount,
+      includePrintToolbar: true,
+    });
+
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+  };
+
   // ── 입고 필터 옵션 (발주일 / 입고예정일 / 거래처) ──
   const inboundOrderDateOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -3401,6 +3501,63 @@ export const MatOrderDayView: React.FC = () => {
                 </span>
               </button>
 
+              <div className="relative" ref={printMenuRef}>
+                <button
+                  type="button"
+                  onClick={() => setShowPrintMenu((v) => !v)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
+                    showPrintMenu
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+                  }`}
+                  title="마감시간 체크리스트 · 입고일별 D-1/D-2 캘린더 · 거래처 매칭표 · 결재란이 포함된 검토표를 인쇄/PDF 저장합니다."
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>검토표 PDF</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPrintMenu ? 'rotate-180' : ''}`} />
+                </button>
+                {showPrintMenu && (
+                  <div className="absolute right-0 mt-1.5 w-72 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50 text-[13px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPrintMenu(false);
+                        handlePrintReviewSheet('today');
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 cursor-pointer"
+                    >
+                      <div className="font-bold text-emerald-800">① 오늘 발주 결재용</div>
+                      <div className="text-[11.5px] text-slate-500 leading-snug">
+                        마감시간 체크리스트 · 입고일별 D-1/D-2 · 거래처 매칭표 · 긴급 결품 · 오늘 발주 품목
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPrintMenu(false);
+                        handlePrintReviewSheet('weekly');
+                      }}
+                      className="w-full px-3 py-2 text-left hover:bg-blue-50 cursor-pointer"
+                    >
+                      <div className="font-bold text-blue-800">② 주간 전품목 검토용</div>
+                      <div className="text-[11.5px] text-slate-500 leading-snug">
+                        위 내용 + 주간 발주 전품목(월~금) + 재고충분·미발주 품목 전수 점검
+                      </div>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPrintMenu(false);
+                        handlePrintOrderReview();
+                      }}
+                      className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-600 text-[12px] cursor-pointer"
+                    >
+                      (기존) 품목별 판단근거 검토표
+                    </button>
+                  </div>
+                )}
+              </div>
               <div className="relative" ref={moreActionsRef}>
                 <button
                   type="button"
