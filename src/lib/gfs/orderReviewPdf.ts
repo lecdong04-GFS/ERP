@@ -1,4 +1,4 @@
-import { addDaysYmd, getWeekdayCharYmd } from '@/lib/gfs/orderCalc';
+import { addDaysYmd, getExpectedArrivalSchedule, getWeekdayCharYmd } from '@/lib/gfs/orderCalc';
 import { getSupplierOrderChannel } from '@/lib/gfs/supplierOrderChannels';
 import type { DailyWarehouseLoad, ItemSplitPlan, StorageZone } from '@/lib/gfs/splitDelivery';
 
@@ -258,7 +258,12 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
         const arrYmd =
           i === dayIdx && it.expectedInYmd
             ? it.expectedInYmd
-            : calcArrivalYmdForOrder(oYmd, it.leadDays);
+            : getExpectedArrivalSchedule({
+                baseOrderYmd: oYmd,
+                supplier: it.supplier,
+                orderDay: it.orderDay,
+                leadDays: it.leadDays,
+              }).expectedInYmd || calcArrivalYmdForOrder(oYmd, it.leadDays);
         addArrivalEntry(arrYmd, leadBucket, it.supplier, it.pattern, oYmd, q, false);
       }
     }
