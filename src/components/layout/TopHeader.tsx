@@ -6,7 +6,7 @@ import { usePipeline } from '@/context/PipelineContext';
 import { usePrintReport } from '@/context/PrintReportContext';
 import { useSession, signOut } from 'next-auth/react';
 import { erpConfirm } from '@/context/ConfirmContext';
-import { useTabs } from '@/context/TabContext';
+import { useTabs, DASHBOARD_TAB_ID } from '@/context/TabContext';
 import { getMenuItemById } from '@/config/menuConfig';
 import { NotificationCenter } from './NotificationCenter';
 
@@ -19,7 +19,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebar
   const { data: session } = useSession();
   const { openPipelineModal, openExcelOrderModal } = usePipeline();
   const { openPrintModal } = usePrintReport();
-  const { openTab } = useTabs();
+  const { openTab, setActiveTabId } = useTabs();
   const [timeStr, setTimeStr] = useState<string>('');
   const [liveName, setLiveName] = useState<string>('');
   const [liveDept, setLiveDept] = useState<string>('');
@@ -81,7 +81,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebar
     <header className="h-[52px] bg-[#0f172a] text-slate-200 px-3 sm:px-5 flex items-center justify-between gap-3 border-b border-white/10 select-none">
       {/* Title & Logo */}
       <div className="flex items-center gap-3">
-        <div className="flex items-center gap-2.5 font-black tracking-tight text-white text-[16px]">
+        <button
+          type="button"
+          onClick={() => setActiveTabId(DASHBOARD_TAB_ID)}
+          title="첫 대시보드 화면으로 이동"
+          className="flex items-center gap-2.5 font-black tracking-tight text-white text-[16px] cursor-pointer hover:opacity-85 active:scale-[0.98] transition-all rounded-lg py-1 px-1.5 -ml-1.5"
+        >
           {/* Company Logo (Transparent PNG) */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -93,7 +98,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebar
           <span className="text-slate-300 font-mono text-[11.5px] font-bold bg-white/10 border border-white/15 px-2 py-0.5 rounded-md">
             v2026.11.2
           </span>
-        </div>
+        </button>
         <span className="text-slate-400 text-[13px] font-medium hidden xl:inline-block">
           | 식품 제조 유통 통합 엔터프라이즈 ERP
         </span>
