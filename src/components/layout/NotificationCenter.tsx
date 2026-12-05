@@ -59,16 +59,52 @@ export const NotificationCenter: React.FC = () => {
   const [items, setItems] = useState<NotificationItem[]>(DEFAULT_NOTIFICATIONS);
   const { openTab } = useTabs();
 
-  // API에서 알림 불러오기 시도
+  // AI 시스템 점검관 실시간 리포트 연동
   useEffect(() => {
-    fetch('/api/dashboard/stats')
+    const applyInspectorReport = (report: any) => {
+      if (!report || !Array.isArray(report.checks)) return;
+      const aiItems: NotificationItem[] = [];
+      for (const c of report.checks) {
+        if (c.status === 'danger' || c.status === 'warning') {
+          aiItems.push({
+            id: `ai-${report.runId}-${c.id}`,
+            type: c.status === 'danger' ? 'danger' : 'warning',
+            title: `[AI 점검관] ${c.title}`,
+            message: c.summary,
+            time: report.ranAtKst?.slice(5, 16) || '방금',
+            tabId: 'admin-ai-inspector',
+            read: false,
+          });
+        }
+      }
+      if (aiItems.length === 0) {
+        aiItems.push({
+          id: `ai-${report.runId}-ok`,
+          type: 'success',
+          title: `[AI 점검관] 전 시스템 정상 (${report.healthScore}점)`,
+          message: report.aiBriefing,
+          time: report.ranAtKst?.slice(5, 16) || '방금',
+          tabId: 'admin-ai-inspector',
+          read: true,
+        });
+      }
+      setItems(aiItems);
+    };
+
+    fetch('/api/admin/ai-inspector')
       .then((res) => res.json())
       .then((json) => {
-        if (json.success && json.data && json.data.notifications) {
-          // Keep default structured notifications
+        if (json.success && json.latest) {
+          applyInspectorReport(json.latest);
         }
       })
       .catch(() => {});
+
+    const onUpdated = (e: any) => {
+      if (e?.detail) applyInspectorReport(e.detail);
+    };
+    window.addEventListener('gfs-ai-inspector-updated', onUpdated);
+    return () => window.removeEventListener('gfs-ai-inspector-updated', onUpdated);
   }, []);
 
   const unreadCount = items.filter((i) => !i.read).length;

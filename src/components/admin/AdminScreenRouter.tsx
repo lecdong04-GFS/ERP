@@ -5,6 +5,7 @@ import { TabItem } from '@/types/erp';
 import { UserRegView } from './screens/UserRegView';
 import { UserPermMgmtView } from './screens/UserPermMgmtView';
 import { SystemUsageView } from './screens/SystemUsageView';
+import { AiInspectorView } from './screens/AiInspectorView';
 import { WorkScreenRouter } from '../work/WorkScreenRouter';
 import { HelpView } from '../help/HelpView';
 import { ErpWorkspace } from '../common/ErpWorkspace';
@@ -30,6 +31,8 @@ export const AdminScreenRouter: React.FC<AdminScreenRouterProps> = ({ tab }) => 
     case 'admin-system-log':
     case 'admin-system-usage':
       return <SystemUsageView />;
+    case 'admin-ai-inspector':
+      return <AiInspectorView />;
     default:
       return <ErpWorkspace tab={tab} />;
   }

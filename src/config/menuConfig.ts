@@ -84,6 +84,7 @@ export const MENU_CATEGORIES: MenuCategory[] = [
       { id: 'admin-user-reg', title: '사용자등록', categoryId: 'admin', categoryName: '업무·관리자' },
       { id: 'admin-perm-mgmt', title: '사용자권한관리', categoryId: 'admin', categoryName: '업무·관리자' },
       { id: 'admin-system-log', title: '시스템사용현황', categoryId: 'admin', categoryName: '업무·관리자' },
+      { id: 'admin-ai-inspector', title: 'AI 시스템 점검관', categoryId: 'admin', categoryName: '업무·관리자' },
       { id: 'help-view', title: '도움말보기', categoryId: 'admin', categoryName: '업무·관리자' },
     ],
   },
