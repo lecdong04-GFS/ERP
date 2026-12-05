@@ -1791,6 +1791,54 @@ export const MatOrderDayView: React.FC = () => {
     [dayRows, splitPlanResult, currentDayDate, dayIdx]
   );
 
+  // 자동 분할 담긴 품목을 1회 입고로 합치기 (예외 처리용)
+  const handleMergeSingleSplit = useCallback(
+    (rowId: number) => {
+      const target = dayRows.find(({ r }) => r.id === rowId);
+      if (!target) return;
+      const { r, m } = target;
+      const baseYmd = currentDayDate || kstToday();
+
+      setStagedOrders((prev) => {
+        const existing = getStagedEntriesForRow(prev, baseYmd, r.id);
+        const totalQty =
+          existing.reduce((s, e) => s + (Number(e.qty) || 0), 0) || Number(m.dayQty) || 0;
+        if (totalQty <= 0) return prev;
+        const next: Record<string, StagedOrderEntry> = { ...prev };
+        deleteStagedEntriesForRow(next, baseYmd, r.id);
+        const key = makeStagedKey(baseYmd, r.id);
+        const customDeliv = customDeliveryDates[key];
+        const { expectedInYmd } = getExpectedArrivalSchedule({
+          baseOrderYmd: baseYmd,
+          supplier: r.supplier || '',
+          orderDay: r.orderDay,
+          orderCycle: r.orderCycle,
+          leadDays: r.leadDays,
+        });
+        next[key] = {
+          key,
+          orderDate: baseYmd,
+          dayChar: DAY_CHARS[dayIdx] || '',
+          rowId: r.id,
+          productId: r.productId,
+          name: r.name,
+          supplier: r.supplier,
+          warehouse: r.warehouse || '',
+          packUnit: m.pack || r.packUnit || 1,
+          bagPrice: r.bagPrice || 0,
+          boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+          qty: totalQty,
+          recommendedQty: m.week[dayIdx] || totalQty,
+          pendingBoxes: r.pendingBoxes || 0,
+          pendingOrderNos: r.pendingOrderNos || [],
+          deliveryDate: customDeliv || expectedInYmd || '',
+        };
+        return next;
+      });
+    },
+    [dayRows, currentDayDate, dayIdx, customDeliveryDates]
+  );
+
   const handleStageAllSplits = useCallback(() => {
     const baseYmd = currentDayDate || kstToday();
     let count = 0;
@@ -1943,10 +1991,60 @@ export const MatOrderDayView: React.FC = () => {
     });
   };
 
-  // 개별 품목 발주 담기/해제 체크박스 토글 (단일/분할 키 모두 일관 처리, 이중 담기 원천 차단)
+  // 분할입고 자동적용 ON 시, 분할 대상 품목은 요일별 분할 레그로 자동 담기 (비대상은 단일 담기)
+  const stageRowWithAutoSplit = (
+    next: Record<string, StagedOrderEntry>,
+    r: SheetRow,
+    m: ReturnType<typeof getRowMetrics>,
+    targetDate: string,
+    targetDayIdx: number,
+    qty: number
+  ) => {
+    deleteStagedEntriesForRow(next, targetDate, r.id);
+    if (qty <= 0) return;
+
+    const plan = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
+    if (plan && plan.isSplit && plan.legs.length >= 2 && plan.totalBoxes === qty) {
+      for (const leg of plan.legs) {
+        if (leg.qty <= 0) continue;
+        const legKey = makeStagedKey(targetDate, r.id, leg.deliveryDate);
+        next[legKey] = {
+          key: legKey,
+          orderDate: targetDate,
+          dayChar: DAY_CHARS[targetDayIdx] || '',
+          rowId: r.id,
+          productId: r.productId,
+          name: r.name,
+          supplier: r.supplier,
+          warehouse: r.warehouse || '',
+          packUnit: m.pack || r.packUnit || 1,
+          bagPrice: r.bagPrice || 0,
+          boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+          qty: leg.qty,
+          recommendedQty: leg.qty,
+          pendingBoxes: r.pendingBoxes || 0,
+          pendingOrderNos: r.pendingOrderNos || [],
+          deliveryDate: leg.deliveryDate,
+        };
+      }
+      return;
+    }
+
+    const key = makeStagedKey(targetDate, r.id);
+    next[key] = buildStagedEntry(
+      r,
+      m.pack || r.packUnit || 1,
+      m.boxPrice,
+      m.week[targetDayIdx] || 0,
+      targetDate,
+      targetDayIdx,
+      qty
+    );
+  };
+
+  // 개별 품목 발주 담기/해제 체크박스 토글 (자동분할 ON 시 분할 대상 품목은 요일별 자동 분할 담기)
   const handleToggleStageRow = (r: SheetRow, m: ReturnType<typeof getRowMetrics>) => {
     if (m.isPastScheduledDeletion) return;
-    const key = makeStagedKey(currentDayDate, r.id);
     const existingList = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
     const isStaged = existingList.length > 0;
     if (isStaged) {
@@ -1974,21 +2072,12 @@ export const MatOrderDayView: React.FC = () => {
     }
     setStagedOrders((prev) => {
       const next = { ...prev };
-      deleteStagedEntriesForRow(next, currentDayDate, r.id);
-      next[key] = buildStagedEntry(
-        r,
-        m.pack || r.packUnit || 1,
-        m.boxPrice,
-        m.week[dayIdx] || 0,
-        currentDayDate,
-        dayIdx,
-        initialQty
-      );
+      stageRowWithAutoSplit(next, r, m, currentDayDate, dayIdx, initialQty);
       return next;
     });
   };
 
-  // 현재 화면에 표시된 발주 가능 품목 전체 담기/해제 (이미 분할담기된 품목은 분할 상태 보존하여 이중 담기 방지)
+  // 현재 화면에 표시된 발주 가능 품목 전체 담기/해제 (자동분할 ON 시 분할 대상 품목은 요일별 자동 분할 담기)
   const handleToggleAllVisibleStage = () => {
     if (visibleStageableRows.length === 0) return;
     if (isAllVisibleStaged) {
@@ -2023,21 +2112,12 @@ export const MatOrderDayView: React.FC = () => {
     setStagedOrders((prev) => {
       const next = { ...prev };
       visibleStageableRows.forEach(({ r, m }) => {
-        // 이미 분할담기(2개 이상 납기 구간)된 품목은 그대로 유지하여 중복 담기 방지
+        // 이미 담긴 품목(수동 수정/분할 포함)은 그대로 유지하여 중복 담기 방지
         const alreadyStaged = getStagedEntriesForRow(next, currentDayDate, r.id);
         if (alreadyStaged.length > 0) return;
         const qty = Number(m.dayQty) || 0;
         if (qty <= 0) return;
-        const key = makeStagedKey(currentDayDate, r.id);
-        next[key] = buildStagedEntry(
-          r,
-          m.pack || r.packUnit || 1,
-          m.boxPrice,
-          m.week[dayIdx] || 0,
-          currentDayDate,
-          dayIdx,
-          qty
-        );
+        stageRowWithAutoSplit(next, r, m, currentDayDate, dayIdx, qty);
       });
       return next;
     });
@@ -5076,21 +5156,56 @@ export const MatOrderDayView: React.FC = () => {
                                   {(() => {
                                     const sp = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
                                     if (!sp || !sp.isSplit || sp.legs.length < 2) return null;
+                                    const stagedForRow = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+                                    const isSplitStaged = stagedForRow.length >= 2;
+                                    const legsToShow = isSplitStaged
+                                      ? stagedForRow.map((e) => ({
+                                          deliveryDate: e.deliveryDate || '',
+                                          weekday: getWeekdayCharYmd(e.deliveryDate || ''),
+                                          qty: e.qty,
+                                        }))
+                                      : sp.legs;
                                     return (
                                       <button
                                         type="button"
-                                        onClick={() => handleStageSingleSplit(r.id)}
-                                        title={`${sp.reason}\n클릭하면 ${sp.legs
-                                          .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
-                                          .join(' / ')} 로 발주 바구니에 분할 담기됩니다.`}
-                                        className="mt-1 w-full px-1.5 py-0.5 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-300 text-[10px] font-bold text-left leading-tight cursor-pointer transition"
+                                        onClick={() =>
+                                          isSplitStaged
+                                            ? handleMergeSingleSplit(r.id)
+                                            : handleStageSingleSplit(r.id)
+                                        }
+                                        title={
+                                          isSplitStaged
+                                            ? `${sp.reason}\n✅ 자동 분할 적용됨 (${legsToShow
+                                                .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
+                                                .join(' / ')})\n클릭하면 1회 입고로 합칩니다.`
+                                            : `${sp.reason}\n클릭하면 ${sp.legs
+                                                .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
+                                                .join(' / ')} 로 발주 바구니에 분할 담기됩니다.`
+                                        }
+                                        className={`mt-1 w-full px-1.5 py-0.5 rounded border text-[10px] font-bold text-left leading-tight cursor-pointer transition ${
+                                          isSplitStaged
+                                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-400'
+                                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
+                                        }`}
                                       >
                                         <div className="flex items-center justify-between gap-1">
-                                          <span className="font-black">분할 {sp.legs.length}회</span>
-                                          <span className="text-[9.5px] text-emerald-700 font-black">+담기</span>
+                                          <span className="font-black">
+                                            {isSplitStaged ? `✓ 분할 ${legsToShow.length}회` : `분할 ${sp.legs.length}회`}
+                                          </span>
+                                          <span
+                                            className={`text-[9.5px] font-black ${
+                                              isSplitStaged ? 'text-slate-600' : 'text-emerald-700'
+                                            }`}
+                                          >
+                                            {isSplitStaged ? '1회합치기' : '+담기'}
+                                          </span>
                                         </div>
-                                        <div className="font-mono text-[9.5px] text-indigo-900 truncate">
-                                          {sp.legs
+                                        <div
+                                          className={`font-mono text-[9.5px] truncate ${
+                                            isSplitStaged ? 'text-emerald-900' : 'text-indigo-900'
+                                          }`}
+                                        >
+                                          {legsToShow
                                             .map((l) => {
                                               const [, lm, ld] = l.deliveryDate.split('-');
                                               return `${Number(lm)}/${Number(ld)} ${l.qty}b`;
