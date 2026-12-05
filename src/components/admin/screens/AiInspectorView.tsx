@@ -15,10 +15,12 @@ import {
   ChevronUp,
   History,
   Sparkles,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useTabs } from '@/context/TabContext';
 import { getMenuItemById } from '@/config/menuConfig';
 import { erpToast } from '@/context/ToastContext';
+import { ExcelDiffPanel } from './ExcelDiffPanel';
 import type {
   AiInspectorReport,
   AiInspectorHistoryEntry,
@@ -33,6 +35,7 @@ export const AiInspectorView: React.FC = () => {
   const [running, setRunning] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [categoryFilter, setCategoryFilter] = useState<string>('전체');
+  const [activeMode, setActiveMode] = useState<'health' | 'excel_diff'>('health');
 
   const fetchReport = useCallback(async () => {
     setLoading(true);
@@ -203,6 +206,38 @@ export const AiInspectorView: React.FC = () => {
         </div>
       </div>
 
+      {/* Mode Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveMode('health')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-black transition cursor-pointer ${
+            activeMode === 'health'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+          }`}
+        >
+          <ShieldCheck className="w-4 h-4" />
+          시스템 건강 점검 (8대 항목)
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveMode('excel_diff')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[13px] font-black transition cursor-pointer ${
+            activeMode === 'excel_diff'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          엑셀 vs ERP 자동 대조
+        </button>
+      </div>
+
+      {activeMode === 'excel_diff' ? (
+        <ExcelDiffPanel onSynced={handleRunNow} />
+      ) : (
+      <>
       {/* KPI Strip */}
       {latest && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -436,6 +471,8 @@ export const AiInspectorView: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
