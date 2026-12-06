@@ -82,9 +82,8 @@ const zoneBadge = (z: StorageZone) => {
   if (z === 'frozen') return '<span class="badge b-frozen">냉동</span>';
   return '<span class="badge b-ambient">상온</span>';
 };
-const patternLabel = (p: string) => (p === '주5일' ? '월~금(주5일)' : p);
+const patternLabel = (p: string) => (p === '주5일' ? '월~금' : p);
 
-/** 특정 발주일(dow) + 리드타임(leadDays) 기준 실제 입고예정일 계산 (일요일은 월요일로 순연) */
 function calcArrivalYmdForOrder(orderYmd: string, leadDays: number): string {
   const raw = addDaysYmd(orderYmd, Math.max(1, leadDays));
   const dow = getWeekdayCharYmd(raw);
@@ -92,7 +91,6 @@ function calcArrivalYmdForOrder(orderYmd: string, leadDays: number): string {
   return raw;
 }
 
-/** 거래처의 패턴/리드타임 기반 발주요일 설명 문자열 생성 */
 function describeOrderDaysForSupplier(pattern: string, leadDays: number): string {
   const isD1 = leadDays <= 1;
   if (pattern === '매일') return isD1 ? '월~금 (익일 입고)' : '월~금 (D+2 입고)';
@@ -137,7 +135,7 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
   const weekTotalAmount = weekOrderItems.reduce((s, x) => s + x.weekTotal * x.boxPrice, 0);
   const activeUsageRows = items.filter((x) => x.dailyUsage > 0).length;
 
-  // ── 1. 오늘 마감시간 타임라인 체크리스트 (발주일 = orderDate 기준) ──
+  // ── 1. 오늘 마감시간 타임라인 체크리스트 ──
   type DeadlineSupplierEntry = {
     supplier: string;
     leadLabel: string;
@@ -149,7 +147,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     itemCount: number;
     boxes: number;
     amount: number;
-    arrivalDates: Set<string>;
     hasCritical: boolean;
     hasSplit: boolean;
   };
@@ -169,7 +166,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
         itemCount: 0,
         boxes: 0,
         amount: 0,
-        arrivalDates: new Set<string>(),
         hasCritical: false,
         hasSplit: false,
       });
@@ -179,18 +175,12 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     e.boxes += it.dayQty;
     e.amount += it.dayQty * it.boxPrice;
     if (it.isCritical) e.hasCritical = true;
-    if (it.splitPlan?.isSplit) {
-      e.hasSplit = true;
-      for (const leg of it.splitPlan.legs) e.arrivalDates.add(leg.deliveryDate);
-    } else if (it.expectedInYmd) {
-      e.arrivalDates.add(it.expectedInYmd);
-    }
+    if (it.splitPlan?.isSplit) e.hasSplit = true;
   }
   const todayDeadlineList = Array.from(todaySupMap.values()).sort(
     (a, b) => a.deadlineHour - b.deadlineHour || a.channel.localeCompare(b.channel) || b.boxes - a.boxes
   );
 
-  // 마감시간대별 그룹핑
   const deadlineBuckets = new Map<string, DeadlineSupplierEntry[]>();
   for (const entry of todayDeadlineList) {
     const bKey = entry.deadline === '수시' ? '수시 마감' : `${entry.deadline} 마감`;
@@ -199,7 +189,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
   }
 
   // ── 2. 입고일별 D-1 / D-2 발주 회사 캘린더 ──
-  // 각 입고일(arrivalYmd)마다 D-1 / D-2로 나눠 거래처별 박스 합계 집계
   type ArrivalCellEntry = {
     supplier: string;
     pattern: string;
@@ -207,7 +196,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     orderDow: string;
     boxes: number;
     isSplitLeg?: boolean;
-    deadline: string;
   };
   const arrivalCalendar = new Map<string, { d1: Map<string, ArrivalCellEntry>; d2: Map<string, ArrivalCellEntry> }>();
 
@@ -225,7 +213,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
       arrivalCalendar.set(arrivalYmd, { d1: new Map(), d2: new Map() });
     }
     const bucket = arrivalCalendar.get(arrivalYmd)![leadBucket];
-    const ch = getSupplierOrderChannel(supplier);
     const key = `${supplier}||${orderYmd}`;
     if (!bucket.has(key)) {
       bucket.set(key, {
@@ -235,7 +222,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
         orderDow: getWeekdayCharYmd(orderYmd),
         boxes: 0,
         isSplitLeg,
-        deadline: ch.deadline,
       });
     }
     const e = bucket.get(key)!;
@@ -249,7 +235,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
       const q = i === dayIdx ? it.dayQty : it.week[i] || 0;
       if (q <= 0) continue;
       const oYmd = weekDates[i] || addDaysYmd(weekStart, i);
-      // 기준 발주일에 분할 계획이 있으면 분할 입고일별로 정확히 반영
       if (i === dayIdx && it.splitPlan?.isSplit && it.splitPlan.legs.length >= 2) {
         for (const leg of it.splitPlan.legs) {
           addArrivalEntry(leg.deliveryDate, leadBucket, it.supplier, it.pattern, oYmd, leg.qty, true);
@@ -270,7 +255,7 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
   }
   const sortedArrivalDates = Array.from(arrivalCalendar.keys()).sort();
 
-  // ── 3. 거래처별 D-1/D-2 · 발주요일 ↔ 입고요일 매칭 일람표 (전체 발주대상 거래처) ──
+  // ── 3. 거래처별 매칭 일람표 ──
   type SupplierMasterRow = {
     supplier: string;
     leadLabel: string;
@@ -279,7 +264,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     orderDay: string;
     channel: string;
     deadline: string;
-    deadlineHour: number;
     note?: string;
     itemCount: number;
     week: number[];
@@ -299,7 +283,6 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
         orderDay: it.orderDay || patternLabel(it.pattern),
         channel: ch.channel,
         deadline: ch.deadline,
-        deadlineHour: ch.deadlineHour,
         note: ch.note,
         itemCount: 0,
         week: [0, 0, 0, 0, 0, 0],
@@ -351,7 +334,7 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     }
   }
 
-  // ── 5. 상세 품목 그룹핑 (mode에 따라 오늘 발주분만 or 주간 전체) ──
+  // ── 5. 상세 품목 그룹핑 ──
   const targetDetailItems = mode === 'today' ? todayOrderItems : weekOrderItems;
   const groupedSections: Array<{
     title: string;
@@ -381,30 +364,29 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
         .map((l) => `${shortDate(l.deliveryDate)}(${l.weekday}) ${l.qty}b`)
         .join(' · ');
       parts.push(`<strong class="split-txt">분할 ${it.splitPlan.legs.length}회: ${legsTxt}</strong>`);
-      if (it.splitPlan.reason) parts.push(`<span class="muted">(${esc(it.splitPlan.reason)})</span>`);
+    } else if (it.dayQty > 0) {
+      const inStr = it.expectedInYmd
+        ? `${shortDate(it.expectedInYmd)}(${getWeekdayCharYmd(it.expectedInYmd)}) 입고`
+        : '-';
+      parts.push(`<span>${inStr}</span>`);
     } else {
-      const inStr = it.expectedInYmd ? `${shortDate(it.expectedInYmd)}(${getWeekdayCharYmd(it.expectedInYmd)})입고` : '-';
-      if (it.dayQty > 0) {
-        parts.push(`1차 ${inStr}`);
-      } else {
-        const firstDow = it.week.findIndex((q) => q > 0);
-        const dChar = DAY_CHARS[firstDow] || '';
-        parts.push(`${dChar}요일 첫발주`);
-      }
-      if (it.isCritical) parts.push('<span class="crit-tag">긴급</span>');
+      const firstDow = it.week.findIndex((q) => q > 0);
+      const dChar = DAY_CHARS[firstDow] || '';
+      parts.push(`<span class="muted">${dChar}요일 첫발주</span>`);
     }
+    if (it.isCritical) parts.push('<span class="crit-tag">긴급</span>');
     return parts.join(' ');
   };
 
   const renderZeroReason = (it: OrderReviewPdfItem) => {
     if (it.isPastScheduledDeletion) return '단종/삭제예정';
     if (it.name.includes('스팸(340g*20캔)')) return '고미트 대체완료';
-    if (it.dailyUsage <= 0) return '일소모 0 (비활성/미사용)';
+    if (it.dailyUsage <= 0) return '일소모 0 (미사용)';
     if (it.isOverstocked) return `과잉재고 (${fmtDec(it.stockDays, 0)}일)`;
     if (it.incoming > 0 && it.totalStock >= it.dailyUsage * it.targetDays) {
-      return `기발주 포함 충분 (${fmtDec(it.stockDays, 1)}일 ≥ 목표 ${it.targetDays}일)`;
+      return `기발주 포함 충분 (${fmtDec(it.stockDays, 1)}일 ≥ ${it.targetDays}일)`;
     }
-    return `재고 충분 (${fmtDec(it.stockDays, 1)}일 ≥ 목표 ${it.targetDays}일)`;
+    return `재고 충분 (${fmtDec(it.stockDays, 1)}일 ≥ ${it.targetDays}일)`;
   };
 
   const modeTitle =
@@ -416,7 +398,7 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     ? `<div class="no-print toolbar">
         <div class="tb-left">
           <strong>🖨️ (주)GFS ${esc(modeTitle)}</strong>
-          <span class="tb-sub">A4 가로 최적화 · 브라우저 인쇄 창에서 [PDF로 저장] 또는 바로 인쇄하세요.</span>
+          <span class="tb-sub">A4 가로 최적화 · 우측 버튼으로 PDF 저장 또는 인쇄하세요.</span>
         </div>
         <div class="tb-right">
           <button class="tb-btn tb-primary" onclick="window.print()">인쇄 / PDF 저장</button>
@@ -433,14 +415,14 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
 <style>
   @page {
     size: A4 landscape;
-    margin: 9mm 9mm 11mm 9mm;
+    margin: 10mm 10mm 12mm 10mm;
   }
   * { box-sizing: border-box; }
   body {
     font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
-    font-size: 8.8px;
-    line-height: 1.32;
-    color: #1e293b;
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: #0f172a;
     margin: 0;
     padding: 0;
     background: #fff;
@@ -454,23 +436,23 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     align-items: center;
     background: #0f172a;
     color: #fff;
-    padding: 9px 16px;
-    margin-bottom: 12px;
-    font-size: 12px;
+    padding: 10px 18px;
+    margin-bottom: 14px;
+    font-size: 13px;
   }
-  .tb-sub { font-size: 11px; color: #cbd5e1; margin-left: 10px; }
+  .tb-sub { font-size: 11.5px; color: #cbd5e1; margin-left: 12px; }
   .tb-right { display: flex; gap: 8px; }
   .tb-btn {
     border: none;
     border-radius: 6px;
-    padding: 6px 14px;
-    font-size: 12px;
+    padding: 7px 15px;
+    font-size: 12.5px;
     font-weight: 700;
     cursor: pointer;
   }
   .tb-primary { background: #10b981; color: #fff; }
   .tb-close { background: #334155; color: #e2e8f0; }
-  .wrap { padding: ${includePrintToolbar ? '0 14px 20px 14px' : '0'}; }
+  .wrap { padding: ${includePrintToolbar ? '0 16px 24px 16px' : '0'}; }
   @media print {
     .no-print { display: none !important; }
     .wrap { padding: 0 !important; }
@@ -480,138 +462,158 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
   .doc-header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
-    border-bottom: 2.5px solid #0f172a;
-    padding-bottom: 7px;
-    margin-bottom: 8px;
-    gap: 12px;
+    align-items: flex-end;
+    border-bottom: 3px solid #0f172a;
+    padding-bottom: 10px;
+    margin-bottom: 12px;
+    gap: 16px;
   }
   .doc-title h1 {
-    font-size: 16.5px;
+    font-size: 21px;
+    font-weight: 900;
     margin: 0;
     color: #0f172a;
-    letter-spacing: -0.3px;
+    letter-spacing: -0.4px;
   }
   .doc-title .sub {
-    font-size: 9px;
+    font-size: 11px;
     color: #475569;
-    margin-top: 3px;
+    margin-top: 4px;
   }
   .approval-box {
     border-collapse: collapse;
     width: auto;
     margin: 0;
-    font-size: 8px;
+    font-size: 10px;
   }
   .approval-box th, .approval-box td {
-    border: 1px solid #475569;
+    border: 1.2px solid #334155;
     text-align: center;
-    padding: 2px 10px;
+    padding: 3px 12px;
   }
   .approval-box th {
     background: #f1f5f9;
-    font-weight: 700;
-    width: 56px;
+    font-weight: 800;
+    width: 66px;
+    color: #0f172a;
   }
   .approval-box td {
-    height: 30px;
-    color: #94a3b8;
+    height: 36px;
   }
 
-  .rule-box {
-    background: #f1f5f9;
-    border-left: 3.5px solid #2563eb;
-    padding: 5px 9px;
-    border-radius: 0 4px 4px 0;
-    margin-bottom: 8px;
-    font-size: 8.2px;
-  }
-  .rule-box strong { color: #0f172a; }
-
+  /* KPI Cards */
   .kpi-grid {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 7px;
-    margin-bottom: 9px;
+    gap: 10px;
+    margin-bottom: 12px;
   }
   .kpi {
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    padding: 6px 9px;
+    border: 1.2px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 9px 12px;
     background: #f8fafc;
   }
   .kpi.accent { background: #eff6ff; border-color: #93c5fd; }
   .kpi.danger { background: #fef2f2; border-color: #fca5a5; }
-  .kpi .label { font-size: 7.8px; color: #64748b; font-weight: 600; }
-  .kpi .val { font-size: 13.5px; font-weight: 800; color: #0f172a; margin-top: 1px; }
+  .kpi .label { font-size: 9.5px; color: #64748b; font-weight: 700; }
+  .kpi .val { font-size: 16px; font-weight: 900; color: #0f172a; margin-top: 2px; letter-spacing: -0.3px; }
+  .kpi.accent .val { color: #1d4ed8; }
   .kpi.danger .val { color: #b91c1c; }
-  .kpi .desc { font-size: 7.6px; color: #475569; margin-top: 1px; }
+  .kpi .desc { font-size: 9px; color: #475569; margin-top: 2px; }
 
-  h2 {
-    font-size: 11px;
-    color: #0f172a;
-    margin: 8px 0 4px 0;
-    padding-bottom: 2.5px;
-    border-bottom: 1.5px solid #cbd5e1;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  h2 .pill {
-    font-size: 8px;
-    font-weight: 700;
-    background: #e2e8f0;
+  .rule-box {
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-left: 4px solid #2563eb;
+    padding: 7px 12px;
+    border-radius: 0 6px 6px 0;
+    margin-bottom: 12px;
+    font-size: 10px;
     color: #334155;
-    padding: 1.5px 7px;
-    border-radius: 10px;
   }
-  h3 {
-    font-size: 9.5px;
-    color: #1e3a8a;
-    background: #eff6ff;
-    border: 1px solid #bfdbfe;
-    padding: 3.5px 8px;
-    border-radius: 4px;
-    margin: 7px 0 3px 0;
+  .rule-box strong { color: #0f172a; }
+
+  /* Section Headings */
+  h2 {
+    font-size: 13.5px;
+    font-weight: 800;
+    color: #0f172a;
+    margin: 12px 0 7px 0;
+    padding-bottom: 4px;
+    border-bottom: 2px solid #cbd5e1;
     display: flex;
     justify-content: space-between;
     align-items: center;
     page-break-after: avoid;
   }
+  h2 .pill {
+    font-size: 10px;
+    font-weight: 700;
+    background: #e2e8f0;
+    color: #1e293b;
+    padding: 2px 10px;
+    border-radius: 12px;
+  }
+  h3 {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #1e3a8a;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    padding: 5px 10px;
+    border-radius: 5px;
+    margin: 10px 0 5px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    page-break-after: avoid;
+  }
+
+  /* Tables */
   table {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 5px;
-    font-size: 8px;
+    margin-bottom: 8px;
+    font-size: 10px;
   }
   th, td {
     border: 1px solid #cbd5e1;
-    padding: 2.8px 4px;
+    padding: 4.5px 6px;
     text-align: left;
     vertical-align: middle;
   }
   th {
     background: #f1f5f9;
-    color: #334155;
-    font-weight: 700;
+    color: #1e293b;
+    font-weight: 800;
     text-align: center;
     white-space: nowrap;
+    font-size: 9.8px;
   }
+  tbody tr:nth-child(even) { background: #fafbfc; }
   tr { page-break-inside: avoid; }
   .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ctr { text-align: center; white-space: nowrap; }
   .bold { font-weight: 700; }
-  .day-hi { background: #eff6ff; font-weight: 800; color: #1d4ed8; }
+  .day-hi { background: #eff6ff !important; font-weight: 800; color: #1d4ed8; font-size: 10.5px; }
   .zero-cell { color: #cbd5e1; }
-  .crit-row { background: #fef2f2; }
-  .split-row { background: #f0fdf4; }
+  .crit-row { background: #fef2f2 !important; }
+  .split-row { background: #f0fdf4 !important; }
+  .tfoot td {
+    background: #f1f5f9 !important;
+    font-weight: 800;
+    border-top: 2px solid #475569;
+    font-size: 10.2px;
+  }
 
+  /* Badges */
   .badge {
     display: inline-block;
-    padding: 1px 4px;
-    border-radius: 3px;
-    font-size: 7.2px;
-    font-weight: 700;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 800;
     white-space: nowrap;
   }
   .b-cold { background: #dbeafe; color: #1d4ed8; }
@@ -623,75 +625,108 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     display: inline-block;
     background: #dc2626;
     color: #fff;
-    padding: 0 3.5px;
+    padding: 1px 5px;
     border-radius: 3px;
-    font-size: 7px;
-    font-weight: 700;
-    margin-left: 2px;
-  }
-  .split-txt { color: #047857; }
-  .muted { color: #64748b; font-size: 7.3px; }
-  .page-break { page-break-before: always; }
-  .tfoot td {
-    background: #f8fafc;
-    font-weight: 800;
-    border-top: 1.5px solid #64748b;
-  }
-  .two-col {
-    display: grid;
-    grid-template-columns: 1.15fr 1fr;
-    gap: 9px;
-  }
-  .timeline-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 6px;
-    margin-bottom: 8px;
-  }
-  .tl-card {
-    border: 1px solid #cbd5e1;
-    border-radius: 5px;
-    overflow: hidden;
-    background: #fff;
-  }
-  .tl-head {
-    background: #0f172a;
-    color: #fff;
-    padding: 3.5px 7px;
     font-size: 8.5px;
     font-weight: 800;
-    display: flex;
-    justify-content: space-between;
+    margin-left: 4px;
   }
-  .tl-head.urgent { background: #b91c1c; }
-  .tl-body { padding: 4px 6px; }
-  .tl-item {
+  .split-tag {
+    display: inline-block;
+    background: #059669;
+    color: #fff;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 8.5px;
+    font-weight: 800;
+    margin-left: 4px;
+  }
+  .split-txt { color: #047857; }
+  .muted { color: #64748b; font-size: 9px; }
+  .page-break { page-break-before: always; }
+
+  /* Full-width Deadline Timeline Sections (3-column clean grid per slot) */
+  .slot-block {
+    border: 1.2px solid #cbd5e1;
+    border-radius: 6px;
+    margin-bottom: 8px;
+    overflow: hidden;
+    page-break-inside: avoid;
+  }
+  .slot-head {
+    background: #1e293b;
+    color: #fff;
+    padding: 4.5px 10px;
+    font-size: 11px;
+    font-weight: 800;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 2px 0;
-    border-bottom: 1px dashed #e2e8f0;
-    font-size: 7.8px;
-    gap: 4px;
   }
-  .tl-item:last-child { border-bottom: none; }
+  .slot-head.urgent { background: #b91c1c; }
+  .slot-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    padding: 6px 8px;
+    background: #fff;
+  }
+  .sup-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border: 1px solid #e2e8f0;
+    border-radius: 5px;
+    padding: 4.5px 8px;
+    background: #f8fafc;
+    gap: 6px;
+  }
+  .sup-card.crit { background: #fef2f2; border-color: #fecaca; }
+  .sup-left {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .sup-name {
+    font-size: 10.2px;
+    font-weight: 800;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sup-meta {
+    font-size: 9px;
+    color: #475569;
+    white-space: nowrap;
+  }
+  .sup-right {
+    font-size: 11px;
+    font-weight: 900;
+    color: #1d4ed8;
+    white-space: nowrap;
+  }
   .chk {
     display: inline-block;
-    width: 9px;
-    height: 9px;
-    border: 1.2px solid #475569;
-    border-radius: 1.5px;
-    margin-right: 3px;
+    width: 11px;
+    height: 11px;
+    border: 1.4px solid #334155;
+    border-radius: 2px;
+    flex-shrink: 0;
     vertical-align: middle;
+    background: #fff;
   }
+
+  /* Arrival Calendar Chips */
   .cal-chip {
     display: inline-block;
     border: 1px solid #cbd5e1;
     background: #f8fafc;
-    border-radius: 3px;
-    padding: 1.5px 4.5px;
-    margin: 1.5px 2px 1.5px 0;
-    font-size: 7.6px;
+    border-radius: 4px;
+    padding: 2.5px 7px;
+    margin: 2px 4px 2px 0;
+    font-size: 9.8px;
     white-space: nowrap;
   }
   .cal-chip.split {
@@ -699,26 +734,38 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
     border-color: #6ee7b7;
     color: #065f46;
   }
-  .small-table { font-size: 7.4px; }
-  .small-table th, .small-table td { padding: 2px 3.5px; }
+  .cal-qty {
+    color: #1d4ed8;
+    font-weight: 900;
+    margin-left: 3px;
+  }
+  .cal-chip.split .cal-qty { color: #047857; }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 12px;
+  }
+  .small-table { font-size: 9.2px; }
+  .small-table th, .small-table td { padding: 3.5px 5px; }
 </style>
 </head>
 <body>
 ${printToolbarHtml}
 <div class="wrap">
 
-<!-- PAGE 1: 마감시간 타임라인 체크리스트 + 입고일별 D-1/D-2 발주 회사 캘린더 -->
+<!-- PAGE 1: 결재 헤더 + KPI + 오늘 발주 마감시간 체크리스트 -->
 <div class="doc-header">
   <div class="doc-title">
     <h1>(주)GFS ${esc(modeTitle)}</h1>
     <div class="sub">
-      기준 발주일: <strong>${esc(orderDate)} (${dayChar})</strong> · 주간 범위: ${shortDate(weekStart)}(월)~${shortDate(weekEnd)}(토) · 전략: ${esc(strategyLabel)} · 출력시각: ${esc(new Date().toLocaleString('ko-KR'))}
+      기준 발주일: <strong>${esc(orderDate)} (${dayChar})</strong> &nbsp;·&nbsp; 주간 범위: ${shortDate(weekStart)}(월)~${shortDate(weekEnd)}(토) &nbsp;·&nbsp; 전략: ${esc(strategyLabel)} &nbsp;·&nbsp; 출력: ${esc(new Date().toLocaleString('ko-KR'))}
     </div>
   </div>
   <table class="approval-box">
     <thead>
       <tr>
-        <th rowspan="2" style="width:24px;padding:2px 4px;">결<br/>재</th>
+        <th rowspan="2" style="width:28px;padding:3px 5px;">결<br/>재</th>
         <th>담당</th>
         <th>팀장</th>
         <th>대표</th>
@@ -730,54 +777,76 @@ ${printToolbarHtml}
   </table>
 </div>
 
-<div class="rule-box">
-  <strong>적용 발주·분할 원칙:</strong>
-  ① <strong>거래처 리드타임(D-1/D-2) &amp; 납품요일</strong> 100% 준수 &nbsp;|&nbsp;
-  ② <strong>"당일 입고 = 익일 사용" 오후 입고 결품방지 하한선 (+1.5일)</strong> 전 차수 적용 &nbsp;|&nbsp;
-  ③ <strong>과거 30일 P80 + 창고 한도(냉장 350b/냉동 250b/상온 350b)</strong> 자동 분할 (총합 100% 불변)
+<div class="kpi-grid">
+  <div class="kpi accent">
+    <div class="label">${shortDate(orderDate)}(${dayChar}) 오늘 발주</div>
+    <div class="val">${fmt(todayOrderItems.length)}개 · ${fmt(todayTotalBoxes)}박스</div>
+    <div class="desc">예상금액 ${fmt(todayTotalAmount)}원 (${todayDeadlineList.length}개 거래처)</div>
+  </div>
+  <div class="kpi">
+    <div class="label">주간 전체 (월~토)</div>
+    <div class="val">${fmt(weekOrderItems.length)}개 · ${fmt(weekTotalBoxes)}박스</div>
+    <div class="desc">예상금액 ${fmt(weekTotalAmount)}원</div>
+  </div>
+  <div class="kpi">
+    <div class="label">전체 점검 품목</div>
+    <div class="val">${fmt(items.length)}개</div>
+    <div class="desc">BOM 활성 ${fmt(activeUsageRows)} · 비활성 ${fmt(items.length - activeUsageRows)}</div>
+  </div>
+  <div class="kpi">
+    <div class="label">자동 분할입고</div>
+    <div class="val">${fmt(splitItemCount)}건 (${fmt(shiftedBoxesTotal)}b 분산)</div>
+    <div class="desc">창고 한도 초과일: ${overCapDateCount}일 (오후입고 +1.5일 적용)</div>
+  </div>
+  <div class="kpi danger">
+    <div class="label">결품 초임박 (&lt;1.5일)</div>
+    <div class="val">${fmt(criticalItems.length)}개 품목</div>
+    <div class="desc">미입고 0 · 최우선 발주 필수</div>
+  </div>
 </div>
 
-<h2>🕒 1. ${shortDate(orderDate)}(${dayChar}) 발주 마감시간 타임라인 체크리스트 <span class="pill">총 ${todayDeadlineList.length}개 거래처 · ${todayOrderItems.length}품목 · ${fmt(todayTotalBoxes)}박스 · ${fmt(todayTotalAmount)}원</span></h2>
-<div class="timeline-grid">
-  ${Array.from(deadlineBuckets.entries())
-    .map(([bTitle, list]) => {
-      const bBoxes = list.reduce((s, x) => s + x.boxes, 0);
-      const isUrgent = list.some((x) => x.deadlineHour < 13);
-      return `<div class="tl-card">
-        <div class="tl-head ${isUrgent ? 'urgent' : ''}">
-          <span>${esc(bTitle)} (${list.length}개사)</span>
-          <span>${fmt(bBoxes)}b</span>
-        </div>
-        <div class="tl-body">
-          ${list
-            .map(
-              (e) => `<div class="tl-item">
-                <span>
-                  <span class="chk"></span>
-                  <strong>${esc(e.supplier)}</strong>
-                  <span class="muted">${esc(e.channel)} · ${esc(e.leadLabel)}</span>
-                  ${e.hasCritical ? '<span class="crit-tag">긴급</span>' : ''}
-                  ${e.hasSplit ? '<span class="badge b-cold">분할</span>' : ''}
-                </span>
-                <span class="bold" style="white-space:nowrap;">${fmt(e.boxes)}b <span class="muted">(${e.itemCount})</span></span>
-              </div>`
-            )
-            .join('')}
-        </div>
-      </div>`;
-    })
-    .join('')}
-</div>
+<h2>🕒 1. ${shortDate(orderDate)}(${dayChar}) 발주 마감시간 체크리스트 <span class="pill">총 ${todayDeadlineList.length}개 거래처 · ${todayOrderItems.length}품목 · ${fmt(todayTotalBoxes)}박스</span></h2>
 
-<h2>📅 2. 입고일별 D-1 / D-2 발주 회사 캘린더 <span class="pill">입고일 기준 어느 날 발주한 회사가 들어오는지 한눈에 확인</span></h2>
+${Array.from(deadlineBuckets.entries())
+  .map(([bTitle, list]) => {
+    const bBoxes = list.reduce((s, x) => s + x.boxes, 0);
+    const isUrgent = list.some((x) => x.deadlineHour < 13);
+    return `<div class="slot-block">
+      <div class="slot-head ${isUrgent ? 'urgent' : ''}">
+        <span>${isUrgent ? '🔥 ' : ''}${esc(bTitle)} — ${list.length}개 거래처</span>
+        <span>합계 ${fmt(bBoxes)}박스</span>
+      </div>
+      <div class="slot-grid">
+        ${list
+          .map(
+            (e) => `<div class="sup-card ${e.hasCritical ? 'crit' : ''}">
+              <div class="sup-left">
+                <span class="chk"></span>
+                <div style="min-width:0;">
+                  <div class="sup-name">${esc(e.supplier)}${e.hasCritical ? '<span class="crit-tag">긴급</span>' : ''}${e.hasSplit ? '<span class="split-tag">분할</span>' : ''}</div>
+                  <div class="sup-meta">${esc(e.channel)} · ${esc(e.leadLabel)} · ${e.itemCount}품목</div>
+                </div>
+              </div>
+              <div class="sup-right">${fmt(e.boxes)}b</div>
+            </div>`
+          )
+          .join('')}
+      </div>
+    </div>`;
+  })
+  .join('')}
+
+<!-- PAGE 2: 입고일별 D-1 / D-2 캘린더 + 창고 부하 + 리드타임 요약 -->
+<div class="page-break"></div>
+<h2>📅 2. 입고일별 D-1 / D-2 도착 예정 회사 캘린더 <span class="pill">입고일 기준 어느 날 발주한 회사가 들어오는지 확인</span></h2>
 <table>
   <thead>
     <tr>
-      <th style="width:76px;">입고예정일</th>
-      <th style="width:48px;">구분</th>
-      <th style="width:68px;">발주 넣는 날</th>
-      <th>입고 예정 거래처 (납품패턴 · 마감 · 예상 박스)</th>
-      <th style="width:52px;">소계</th>
+      <th style="width:88px;">입고예정일</th>
+      <th style="width:52px;">구분</th>
+      <th style="width:76px;">발주일</th>
+      <th>입고 예정 거래처 · 박스수</th>
+      <th style="width:62px;">소계</th>
     </tr>
   </thead>
   <tbody>
@@ -787,36 +856,36 @@ ${printToolbarHtml}
         const d1List = Array.from(dayData.d1.values()).sort((a, b) => b.boxes - a.boxes);
         const d2List = Array.from(dayData.d2.values()).sort((a, b) => b.boxes - a.boxes);
         const arrDow = getWeekdayCharYmd(arrYmd);
-        const rowsHtml: string[] = [];
+        const sum1 = d1List.reduce((s, x) => s + x.boxes, 0);
+        const sum2 = d2List.reduce((s, x) => s + x.boxes, 0);
         const totalRowsForDate = (d1List.length > 0 ? 1 : 0) + (d2List.length > 0 ? 1 : 0);
+        const rowsHtml: string[] = [];
 
         if (d1List.length > 0) {
-          const sum1 = d1List.reduce((s, x) => s + x.boxes, 0);
           const orderDows = Array.from(new Set(d1List.map((x) => `${shortDate(x.orderDateYmd)}(${x.orderDow})`))).join(', ');
           rowsHtml.push(`<tr>
-            <td class="ctr bold" rowspan="${totalRowsForDate}" style="background:#f8fafc;">${shortDate(arrYmd)} (${arrDow})<br/><span class="muted">총 ${fmt(sum1 + d2List.reduce((s, x) => s + x.boxes, 0))}b</span></td>
+            <td class="ctr bold" rowspan="${totalRowsForDate}" style="background:#f8fafc;font-size:10.5px;">${shortDate(arrYmd)} (${arrDow})<br/><span class="muted">총 ${fmt(sum1 + sum2)}b</span></td>
             <td class="ctr"><span class="badge b-d1">D-1</span></td>
             <td class="ctr bold">${esc(orderDows)}</td>
             <td>${d1List
               .map(
                 (x) =>
-                  `<span class="cal-chip ${x.isSplitLeg ? 'split' : ''}"><strong>${esc(x.supplier)}</strong> <span class="muted">(${esc(patternLabel(x.pattern))})</span> <strong>${fmt(x.boxes)}b</strong></span>`
+                  `<span class="cal-chip ${x.isSplitLeg ? 'split' : ''}"><strong>${esc(x.supplier)}</strong><span class="cal-qty">${fmt(x.boxes)}b</span></span>`
               )
               .join('')}</td>
             <td class="num bold">${fmt(sum1)}b</td>
           </tr>`);
         }
         if (d2List.length > 0) {
-          const sum2 = d2List.reduce((s, x) => s + x.boxes, 0);
           const orderDows = Array.from(new Set(d2List.map((x) => `${shortDate(x.orderDateYmd)}(${x.orderDow})`))).join(', ');
           rowsHtml.push(`<tr>
-            ${d1List.length === 0 ? `<td class="ctr bold" style="background:#f8fafc;">${shortDate(arrYmd)} (${arrDow})<br/><span class="muted">총 ${fmt(sum2)}b</span></td>` : ''}
+            ${d1List.length === 0 ? `<td class="ctr bold" style="background:#f8fafc;font-size:10.5px;">${shortDate(arrYmd)} (${arrDow})<br/><span class="muted">총 ${fmt(sum2)}b</span></td>` : ''}
             <td class="ctr"><span class="badge b-d2">D-2</span></td>
             <td class="ctr bold">${esc(orderDows)}</td>
             <td>${d2List
               .map(
                 (x) =>
-                  `<span class="cal-chip ${x.isSplitLeg ? 'split' : ''}"><strong>${esc(x.supplier)}</strong> <span class="muted">(${esc(patternLabel(x.pattern))}${x.isSplitLeg ? '·분할' : ''})</span> <strong>${fmt(x.boxes)}b</strong></span>`
+                  `<span class="cal-chip ${x.isSplitLeg ? 'split' : ''}"><strong>${esc(x.supplier)}</strong>${x.isSplitLeg ? ' <span class="muted">분할</span>' : ''}<span class="cal-qty">${fmt(x.boxes)}b</span></span>`
               )
               .join('')}</td>
             <td class="num bold">${fmt(sum2)}b</td>
@@ -828,92 +897,9 @@ ${printToolbarHtml}
   </tbody>
 </table>
 
-<!-- PAGE 2: 거래처별 D-1/D-2 · 입고요일 ↔ 발주요일 매칭 일람표 -->
-<div class="page-break"></div>
-<h2>🏢 3. 거래처별 D-1/D-2 · 입고요일 ↔ 발주요일 매칭 일람표 <span class="pill">이번 주 발주대상 ${supplierMasterRows.length}개사 전체</span></h2>
-<table>
-  <thead>
-    <tr>
-      <th style="width:24px;">No</th>
-      <th>거래처명</th>
-      <th style="width:42px;">리드타임</th>
-      <th style="width:76px;">입고(납품)요일</th>
-      <th style="width:128px;">발주 넣는 요일</th>
-      <th style="width:92px;">발주채널 · 마감</th>
-      <th style="width:36px;">품목</th>
-      <th style="width:32px;">월</th>
-      <th style="width:32px;">화</th>
-      <th style="width:32px;">수</th>
-      <th style="width:32px;">목</th>
-      <th style="width:32px;">금</th>
-      <th style="width:46px;">주간합</th>
-      <th style="width:72px;">주간 예상금액</th>
-    </tr>
-  </thead>
-  <tbody>
-    ${supplierMasterRows
-      .map(
-        (s, idx) => `<tr>
-      <td class="ctr">${idx + 1}</td>
-      <td class="bold">${esc(s.supplier)}${s.note ? ` <span class="muted">(${esc(s.note)})</span>` : ''}</td>
-      <td class="ctr"><span class="badge ${s.leadDays <= 1 ? 'b-d1' : 'b-d2'}">${esc(s.leadLabel)}</span></td>
-      <td class="ctr">${esc(s.orderDay || patternLabel(s.pattern))}</td>
-      <td class="ctr">${esc(describeOrderDaysForSupplier(s.pattern, s.leadDays))}</td>
-      <td class="ctr">${esc(s.channel)} <strong>${esc(s.deadline)}</strong></td>
-      <td class="num">${s.itemCount}</td>
-      ${[0, 1, 2, 3, 4]
-        .map((i) => `<td class="num ${s.week[i] > 0 ? 'day-hi' : 'zero-cell'}">${s.week[i] || '-'}</td>`)
-        .join('')}
-      <td class="num bold">${fmt(s.weekBoxes)}b</td>
-      <td class="num">${fmt(s.weekAmount)}원</td>
-    </tr>`
-      )
-      .join('')}
-    <tr class="tfoot">
-      <td colspan="6" class="ctr">합계 (${supplierMasterRows.length}개 거래처)</td>
-      <td class="num">${weekOrderItems.length}</td>
-      ${[0, 1, 2, 3, 4]
-        .map((i) => `<td class="num">${fmt(supplierMasterRows.reduce((s, r) => s + r.week[i], 0))}b</td>`)
-        .join('')}
-      <td class="num">${fmt(weekTotalBoxes)}b</td>
-      <td class="num">${fmt(weekTotalAmount)}원</td>
-    </tr>
-  </tbody>
-</table>
-
-<!-- PAGE 3: KPI 요약 + 매트릭스 + 창고 부하 + 긴급 결품 -->
-<div class="page-break"></div>
-<div class="kpi-grid">
-  <div class="kpi">
-    <div class="label">전체 점검 품목</div>
-    <div class="val">${fmt(items.length)}개</div>
-    <div class="desc">BOM 활성 ${fmt(activeUsageRows)}개 · 비활성 ${fmt(items.length - activeUsageRows)}개</div>
-  </div>
-  <div class="kpi accent">
-    <div class="label">${shortDate(orderDate)}(${dayChar}) 오늘 발주</div>
-    <div class="val">${fmt(todayOrderItems.length)}개 · ${fmt(todayTotalBoxes)}b</div>
-    <div class="desc">예상금액 ${fmt(todayTotalAmount)}원</div>
-  </div>
-  <div class="kpi accent">
-    <div class="label">주간 전체 (월~토)</div>
-    <div class="val">${fmt(weekOrderItems.length)}개 · ${fmt(weekTotalBoxes)}b</div>
-    <div class="desc">예상금액 ${fmt(weekTotalAmount)}원</div>
-  </div>
-  <div class="kpi">
-    <div class="label">자동 분할입고</div>
-    <div class="val">${fmt(splitItemCount)}건 (${fmt(shiftedBoxesTotal)}b 분산)</div>
-    <div class="desc">창고 한도 초과일: ${overCapDateCount}일</div>
-  </div>
-  <div class="kpi danger">
-    <div class="label">결품 초임박 (&lt;1.5일)</div>
-    <div class="val">${fmt(criticalItems.length)}개 품목</div>
-    <div class="desc">미입고 0 · 최우선 발주 필수</div>
-  </div>
-</div>
-
-<div class="two-col">
+<div class="two-col" style="margin-top:10px;">
   <div>
-    <h2>📊 4. 리드타임 × 납품패턴별 집계 <span class="pill">전품목 ${fmt(items.length)}개</span></h2>
+    <h2>📊 3. 리드타임 × 납품패턴별 집계 <span class="pill">전품목 ${fmt(items.length)}개</span></h2>
     <table>
       <thead>
         <tr>
@@ -959,14 +945,14 @@ ${printToolbarHtml}
   </div>
 
   <div>
-    <h2>🧊 5. ${shortDate(orderDate)}(${dayChar}) 발주분 입고일별 창고 부하 <span class="pill">분할 후 기준</span></h2>
+    <h2>🧊 4. ${shortDate(orderDate)}(${dayChar}) 발주분 창고 부하 <span class="pill">분할 후 기준</span></h2>
     <table>
       <thead>
         <tr>
           <th>입고예정일</th>
-          <th>냉장 (한도 350b)</th>
-          <th>냉동 (한도 250b)</th>
-          <th>상온 (한도 350b)</th>
+          <th>냉장(350b)</th>
+          <th>냉동(250b)</th>
+          <th>상온(350b)</th>
           <th>합계</th>
           <th>상태</th>
         </tr>
@@ -986,28 +972,87 @@ ${printToolbarHtml}
           .join('')}
       </tbody>
     </table>
+    <div class="rule-box" style="margin-top:8px;">
+      <strong>발주·분할 원칙:</strong> ① 거래처 리드타임(D-1/D-2)·납품요일 준수 &nbsp;|&nbsp; ② <strong>"당일 입고 = 익일 사용" (+1.5일)</strong> 오후 입고 안전선 고정 &nbsp;|&nbsp; ③ 과거 30일 P80 · 창고 한도 기반 대용량 자동 분할
+    </div>
   </div>
 </div>
 
-${
-  criticalItems.length > 0
-    ? `<h2>🚨 6. 결품 초임박 긴급 발주 품목 (재고 1.5일 미만 · 미입고 0) <span class="pill">${criticalItems.length}개 품목 · 최우선 확인</span></h2>
+<!-- PAGE 3: 거래처별 D-1/D-2 · 발주요일 ↔ 입고요일 매칭 일람표 -->
+<div class="page-break"></div>
+<h2>🏢 5. 거래처별 D-1/D-2 · 입고요일 ↔ 발주요일 일람표 <span class="pill">이번 주 발주대상 ${supplierMasterRows.length}개사 전체</span></h2>
 <table>
   <thead>
     <tr>
-      <th style="width:22px;">No</th>
-      <th style="width:36px;">리드</th>
-      <th style="width:58px;">패턴</th>
-      <th style="width:30px;">보관</th>
+      <th style="width:28px;">No</th>
+      <th>거래처명</th>
+      <th style="width:46px;">리드</th>
+      <th style="width:82px;">입고요일</th>
+      <th style="width:140px;">발주 넣는 요일</th>
+      <th style="width:105px;">발주채널 · 마감</th>
+      <th style="width:40px;">품목</th>
+      <th style="width:36px;">월</th>
+      <th style="width:36px;">화</th>
+      <th style="width:36px;">수</th>
+      <th style="width:36px;">목</th>
+      <th style="width:36px;">금</th>
+      <th style="width:52px;">주간합</th>
+      <th style="width:84px;">주간 예상금액</th>
+    </tr>
+  </thead>
+  <tbody>
+    ${supplierMasterRows
+      .map(
+        (s, idx) => `<tr>
+      <td class="ctr">${idx + 1}</td>
+      <td class="bold">${esc(s.supplier)}${s.note ? ` <span class="muted">(${esc(s.note)})</span>` : ''}</td>
+      <td class="ctr"><span class="badge ${s.leadDays <= 1 ? 'b-d1' : 'b-d2'}">${esc(s.leadLabel)}</span></td>
+      <td class="ctr">${esc(s.orderDay || patternLabel(s.pattern))}</td>
+      <td class="ctr">${esc(describeOrderDaysForSupplier(s.pattern, s.leadDays))}</td>
+      <td class="ctr">${esc(s.channel)} <strong>${esc(s.deadline)}</strong></td>
+      <td class="num">${s.itemCount}</td>
+      ${[0, 1, 2, 3, 4]
+        .map((i) => `<td class="num ${s.week[i] > 0 ? 'day-hi' : 'zero-cell'}">${s.week[i] || '-'}</td>`)
+        .join('')}
+      <td class="num bold">${fmt(s.weekBoxes)}b</td>
+      <td class="num">${fmt(s.weekAmount)}원</td>
+    </tr>`
+      )
+      .join('')}
+    <tr class="tfoot">
+      <td colspan="6" class="ctr">합계 (${supplierMasterRows.length}개 거래처)</td>
+      <td class="num">${weekOrderItems.length}</td>
+      ${[0, 1, 2, 3, 4]
+        .map((i) => `<td class="num">${fmt(supplierMasterRows.reduce((s, r) => s + r.week[i], 0))}b</td>`)
+        .join('')}
+      <td class="num">${fmt(weekTotalBoxes)}b</td>
+      <td class="num">${fmt(weekTotalAmount)}원</td>
+    </tr>
+  </tbody>
+</table>
+
+${
+  criticalItems.length > 0
+    ? `
+<!-- PAGE 4: 긴급 결품 초임박 품목 -->
+<div class="page-break"></div>
+<h2>🚨 6. 결품 초임박 긴급 발주 품목 (재고 1.5일 미만 · 미입고 0) <span class="pill">${criticalItems.length}개 품목 · 최우선 확인</span></h2>
+<table>
+  <thead>
+    <tr>
+      <th style="width:26px;">No</th>
+      <th style="width:42px;">리드</th>
+      <th style="width:62px;">패턴</th>
+      <th style="width:40px;">보관</th>
       <th>품목명</th>
-      <th style="width:92px;">거래처</th>
-      <th style="width:42px;">가용재고</th>
-      <th style="width:38px;">일소모</th>
-      <th style="width:38px;">버팀일</th>
-      <th style="width:36px;">${dayChar}발주</th>
-      <th style="width:40px;">주간합</th>
-      <th style="width:52px;">1차입고</th>
-      <th style="width:46px;">확인</th>
+      <th style="width:110px;">거래처</th>
+      <th style="width:52px;">가용재고</th>
+      <th style="width:46px;">일소모</th>
+      <th style="width:48px;">버팀일</th>
+      <th style="width:46px;">${dayChar}발주</th>
+      <th style="width:50px;">주간합</th>
+      <th style="width:56px;">1차입고</th>
+      <th style="width:36px;">확인</th>
     </tr>
   </thead>
   <tbody>
@@ -1035,7 +1080,7 @@ ${
     : ''
 }
 
-<!-- SECTION 4: 발주 품목 상세 -->
+<!-- DETAIL SECTION: 발주 품목 상세 -->
 <div class="page-break"></div>
 <h2>📋 7. ${mode === 'today' ? `${shortDate(orderDate)}(${dayChar}) 오늘 발주 품목 상세` : '주간 발주 필요 전 품목 상세'} <span class="pill">${targetDetailItems.length}개 품목 · ${fmt(mode === 'today' ? todayTotalBoxes : weekTotalBoxes)}박스 · ${fmt(mode === 'today' ? todayTotalAmount : weekTotalAmount)}원</span></h2>
 
@@ -1049,23 +1094,22 @@ ${groupedSections
 <table>
   <thead>
     <tr>
-      <th style="width:22px;">No</th>
-      <th style="width:30px;">보관</th>
+      <th style="width:26px;">No</th>
+      <th style="width:38px;">보관</th>
       <th>품목명</th>
-      <th style="width:88px;">거래처</th>
-      <th style="width:42px;">가용재고</th>
-      <th style="width:36px;">기발주</th>
-      <th style="width:38px;">일소모</th>
-      <th style="width:34px;">버팀</th>
-      <th style="width:30px;">목표</th>
+      <th style="width:104px;">거래처</th>
+      <th style="width:52px;">가용재고</th>
+      <th style="width:44px;">기발주</th>
+      <th style="width:46px;">일소모</th>
+      <th style="width:54px;">버팀/목표</th>
       ${
         mode === 'today'
-          ? `<th style="width:44px;">${dayChar}발주</th><th style="width:44px;">수정(b)</th>`
-          : `<th style="width:24px;">월</th><th style="width:24px;">화</th><th style="width:24px;">수</th><th style="width:24px;">목</th><th style="width:24px;">금</th><th style="width:36px;">주간합</th>`
+          ? `<th style="width:50px;">${dayChar}발주</th><th style="width:48px;">수정(b)</th>`
+          : `<th style="width:28px;">월</th><th style="width:28px;">화</th><th style="width:28px;">수</th><th style="width:28px;">목</th><th style="width:28px;">금</th><th style="width:44px;">주간합</th>`
       }
-      <th style="width:60px;">예상금액</th>
-      <th style="width:150px;">입고·분할 근거</th>
-      <th style="width:28px;">확인</th>
+      <th style="width:72px;">예상금액</th>
+      <th style="width:155px;">입고 · 분할 안내</th>
+      <th style="width:32px;">확인</th>
     </tr>
   </thead>
   <tbody>
@@ -1079,8 +1123,7 @@ ${groupedSections
       <td class="num">${fmtDec(it.totalStock, 1)}</td>
       <td class="num">${it.incoming > 0 ? fmtDec(it.incoming, 0) : '-'}</td>
       <td class="num">${fmtDec(it.dailyUsage, 1)}</td>
-      <td class="num">${fmtDec(it.stockDays, 1)}일</td>
-      <td class="num">${it.targetDays}일</td>
+      <td class="ctr">${fmtDec(it.stockDays, 1)} / ${it.targetDays}일</td>
       ${
         mode === 'today'
           ? `<td class="num day-hi">${fmt(it.dayQty)}b</td><td class="ctr"></td>`
@@ -1103,24 +1146,24 @@ ${groupedSections
 ${
   mode === 'weekly' && zeroItems.length > 0
     ? `
-<!-- SECTION 5: 재고 충분 / 미발주 전 품목 -->
+<!-- SECTION: 재고 충분 / 미발주 전 품목 -->
 <div class="page-break"></div>
 <h2>✅ 8. 재고 충분 · 미발주 전 품목 점검 내역 <span class="pill">총 ${zeroItems.length}개 품목 (전수 확인 완료)</span></h2>
 <table class="small-table">
   <thead>
     <tr>
-      <th style="width:24px;">No</th>
-      <th style="width:32px;">리드</th>
-      <th style="width:52px;">패턴</th>
-      <th style="width:28px;">보관</th>
+      <th style="width:28px;">No</th>
+      <th style="width:38px;">리드</th>
+      <th style="width:58px;">패턴</th>
+      <th style="width:36px;">보관</th>
       <th>품목명</th>
-      <th style="width:92px;">거래처</th>
-      <th style="width:44px;">가용재고</th>
-      <th style="width:40px;">기발주</th>
-      <th style="width:40px;">일소모</th>
-      <th style="width:36px;">버팀일</th>
-      <th style="width:32px;">목표일</th>
-      <th style="width:160px;">미발주 사유</th>
+      <th style="width:105px;">거래처</th>
+      <th style="width:52px;">가용재고</th>
+      <th style="width:46px;">기발주</th>
+      <th style="width:46px;">일소모</th>
+      <th style="width:44px;">버팀일</th>
+      <th style="width:40px;">목표일</th>
+      <th style="width:165px;">미발주 사유</th>
     </tr>
   </thead>
   <tbody>
