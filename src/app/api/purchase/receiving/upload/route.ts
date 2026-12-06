@@ -43,12 +43,13 @@ function normalizeMaterialName(name: string): string {
   return name
     .replace(/^\[(냉동|냉장|상온|소모품|부자재|포장재)\]\s*/, '')
     .replace(/^[●★■◆▲▼*]/, '')
-    .replace(/_?(리테일|네트웍스|금행|동원|진보|CJ|대선|DS유통|이우|직배)/gi, '')
+    .replace(/_?(리테일|네트웍스|금행|동원|진보|CJ|대선|DS유통|NS유통|이우|직배|오쉐프|쉐프원)/gi, '')
     .replace(/\(.*?\)/g, '')
+    .replace(/\([^)]*$/g, '') // 엑셀 30자 잘림 등으로 닫히지 않은 괄호 제거
     .replace(/\[.*?\]/g, '')
     .replace(/box|pk/gi, '')
     .replace(/[0-9]+(kg|g|ea|봉|통|캔|박스|롤|매|줄|L|ml|%)/gi, '')
-    .replace(/[\*\-\_\/\,\.\s]/g, '')
+    .replace(/[\(\)\*\-\_\/\,\.\s]/g, '')
     .toLowerCase()
     .trim();
 }
@@ -101,6 +102,7 @@ export async function POST(req: NextRequest) {
         updatePrice?: boolean;
         syncPo?: boolean;
         createLedger?: boolean;
+        allowDuplicate?: boolean;
       };
     };
 
@@ -130,10 +132,33 @@ export async function POST(req: NextRequest) {
     let totalImportedDetails = 0;
     let totalImportedReceivings = 0;
     let totalImportedAmount = 0;
+    let skippedDuplicateCount = 0;
+
+    const uploadDates = Array.from(new Set(Array.from(grouped.values()).map((g) => g.receivingDate)));
 
     // 2. 고속 일괄 트랜잭션 (사전 메모리 캐싱으로 수천 회의 DB 라운드트립 제거)
     await prisma.$transaction(
       async (tx) => {
+        // [캐싱 0] 동일 입고일 중복 업로드 방지용 기존 입고 상세 조회
+        const existingRecvDetails =
+          !options.allowDuplicate && uploadDates.length > 0
+            ? await tx.receivingDetail.findMany({
+                where: { receiving: { receivingDate: { in: uploadDates } } },
+                select: {
+                  productId: true,
+                  receivedQty: true,
+                  receiving: { select: { receivingDate: true } },
+                },
+              })
+            : [];
+        const existingDateProdQtySet = new Set<string>();
+        const existingDateProdSet = new Set<string>();
+        for (const ed of existingRecvDetails) {
+          const d = ed.receiving?.receivingDate;
+          if (!d) continue;
+          existingDateProdSet.add(`${d}|${ed.productId}`);
+          existingDateProdQtySet.add(`${d}|${ed.productId}|${Math.round(Number(ed.receivedQty || 0) * 100)}`);
+        }
         // [캐싱 1] 모든 파트너 사전 조회
         const allPartners = await tx.partner.findMany();
         const partnerMap = new Map<string, any>();
@@ -340,6 +365,23 @@ export async function POST(req: NextRequest) {
                   product = found;
                 }
               }
+              // 비활성(isUsed=false) 마스터 품목 중에서도 정규화 일치 시 신규 가짜 품목 대신 재활성화 매칭
+              if (!product && normKey && normKey.length >= 3) {
+                const inactiveMatch = allProducts.find((p) => {
+                  if (p.isUsed) return false;
+                  const pNorm = normalizeMaterialName(p.name);
+                  return pNorm && (pNorm === normKey || pNorm.includes(normKey) || normKey.includes(pNorm));
+                });
+                if (inactiveMatch) {
+                  await tx.product.update({
+                    where: { id: inactiveMatch.id },
+                    data: { isUsed: true, status: '사용' },
+                  });
+                  inactiveMatch.isUsed = true;
+                  searchPool.push(inactiveMatch);
+                  product = inactiveMatch;
+                }
+              }
             }
 
             if (!product) {
@@ -368,6 +410,16 @@ export async function POST(req: NextRequest) {
             // 검색 캐시에 등록하여 이후 동일 항목 즉시 매칭
             productMap.set(cleanName, product);
             productMap.set(matchKey, product);
+
+            // 동일 입고일 + 동일 품목 중복 업로드 차단 (수량까지 같거나 이미 당일 입고 기록이 존재하는 경우 건너뜀)
+            if (!options.allowDuplicate && item.recvQty > 0) {
+              const dupQtyKey = `${groupDate}|${product.id}|${Math.round(Number(item.recvQty) * 100)}`;
+              const dupProdKey = `${groupDate}|${product.id}`;
+              if (existingDateProdQtySet.has(dupQtyKey) || existingDateProdSet.has(dupProdKey)) {
+                skippedDuplicateCount++;
+                continue;
+              }
+            }
 
             if (product.warehouse && ['냉장1', '냉장2', '냉동', '상온', '부자재'].includes(product.warehouse)) {
               warehouse = product.warehouse;
@@ -690,14 +742,19 @@ export async function POST(req: NextRequest) {
             totalImportedDetails++;
           }
 
-          // Receiving 마스터 전표 및 상세 배치 큐 적재
+          // Receiving 마스터 전표 및 상세 배치 큐 적재 (중복 제외 후 유효 품목이 있는 경우만 생성)
+          if (detailCreates.length === 0) {
+            continue;
+          }
+          const actualGroupAmt = detailCreates.reduce((s, d) => s + (Number(d.amount) || 0), 0);
+          totalImportedAmount += actualGroupAmt - groupTotalAmt;
           receivingHeaders.push({
             receivingNo,
             receivingDate: groupDate,
             partnerId,
             partnerName: group.partnerName,
             status: '입고완료',
-            totalAmount: groupTotalAmt,
+            totalAmount: actualGroupAmt,
             remark: `[입고현황 파일 업로드] 총 ${detailCreates.length}개 품목 정상 검수 완료`,
           });
           for (const d of detailCreates) {
@@ -805,15 +862,29 @@ export async function POST(req: NextRequest) {
       { timeout: 120000, maxWait: 20000 }
     );
 
+    if (totalImportedDetails === 0 && skippedDuplicateCount > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `선택한 파일의 ${skippedDuplicateCount}개 품목이 모두 해당 입고일(${uploadDates.join(', ')})에 이미 등록되어 있어 중복 등록이 차단되었습니다.`,
+        },
+        { status: 409 }
+      );
+    }
+
     await touchDashboardSnapshot();
+
+    const dupNote =
+      skippedDuplicateCount > 0 ? ` (이미 등록된 중복 ${skippedDuplicateCount}건 자동 제외)` : '';
 
     return NextResponse.json({
       success: true,
-      message: `입고 파일의 총 ${totalImportedDetails}개 품목(전표 ${totalImportedReceivings}건, 총액 ₩${totalImportedAmount.toLocaleString()})이 성공적으로 등록되었습니다.`,
+      message: `입고 파일의 총 ${totalImportedDetails}개 품목(전표 ${totalImportedReceivings}건, 총액 ₩${totalImportedAmount.toLocaleString()})이 성공적으로 등록되었습니다.${dupNote}`,
       data: {
         totalDetails: totalImportedDetails,
         totalHeaders: totalImportedReceivings,
         totalAmount: totalImportedAmount,
+        skippedDuplicates: skippedDuplicateCount,
       },
     });
   } catch (error: any) {
