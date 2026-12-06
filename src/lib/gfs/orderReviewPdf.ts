@@ -1102,11 +1102,14 @@ ${groupedSections
       <th style="width:44px;">기발주</th>
       <th style="width:46px;">일소모</th>
       <th style="width:54px;">버팀/목표</th>
-      ${
-        mode === 'today'
-          ? `<th style="width:50px;">${dayChar}발주</th><th style="width:48px;">수정(b)</th>`
-          : `<th style="width:28px;">월</th><th style="width:28px;">화</th><th style="width:28px;">수</th><th style="width:28px;">목</th><th style="width:28px;">금</th><th style="width:44px;">주간합</th>`
-      }
+      ${[0, 1, 2, 3, 4]
+        .map(
+          (i) =>
+            `<th style="width:28px;${i === dayIdx ? 'background:#1d4ed8;color:#fff;' : ''}">${DAY_CHARS[i]}</th>`
+        )
+        .join('')}
+      <th style="width:44px;">주간합</th>
+      ${mode === 'today' ? `<th style="width:44px;">수정(b)</th>` : ''}
       <th style="width:72px;">예상금액</th>
       <th style="width:155px;">입고 · 분할 안내</th>
       <th style="width:32px;">확인</th>
@@ -1124,13 +1127,16 @@ ${groupedSections
       <td class="num">${it.incoming > 0 ? fmtDec(it.incoming, 0) : '-'}</td>
       <td class="num">${fmtDec(it.dailyUsage, 1)}</td>
       <td class="ctr">${fmtDec(it.stockDays, 1)} / ${it.targetDays}일</td>
-      ${
-        mode === 'today'
-          ? `<td class="num day-hi">${fmt(it.dayQty)}b</td><td class="ctr"></td>`
-          : `${[0, 1, 2, 3, 4]
-              .map((i) => `<td class="num ${it.week[i] > 0 ? 'day-hi' : 'zero-cell'}">${it.week[i] || '-'}</td>`)
-              .join('')}<td class="num bold">${fmt(it.weekTotal)}b</td>`
-      }
+      ${[0, 1, 2, 3, 4]
+        .map((i) => {
+          const q = it.week[i] || 0;
+          const isTodayCol = i === dayIdx;
+          const cls = isTodayCol && q > 0 ? 'day-hi' : q > 0 ? 'bold' : 'zero-cell';
+          return `<td class="num ${cls}" style="${isTodayCol ? 'background:#eff6ff;' : ''}">${q || '-'}</td>`;
+        })
+        .join('')}
+      <td class="num bold">${fmt(it.weekTotal)}b</td>
+      ${mode === 'today' ? `<td class="ctr"></td>` : ''}
       <td class="num">${(mode === 'today' ? it.dayQty : it.weekTotal) * it.boxPrice > 0 ? fmt((mode === 'today' ? it.dayQty : it.weekTotal) * it.boxPrice) : '단가미입력'}</td>
       <td>${renderNote(it)}</td>
       <td class="ctr"><span class="chk"></span></td>
