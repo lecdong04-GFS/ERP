@@ -79,7 +79,13 @@ import {
   ManualSplitOrderModal,
   type ManualSplitTarget,
 } from '@/components/purchase/modals/ManualSplitOrderModal';
+import { ItemSimulationDrawer } from '@/components/purchase/modals/ItemSimulationDrawer';
+import {
+  AllItemsShortageModal,
+  type ShortageScanEntry,
+} from '@/components/purchase/modals/AllItemsShortageModal';
 import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
+import { simulateItemInventory } from '@/lib/gfs/itemSimulation';
 import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
   planSplitDeliveries,
@@ -391,6 +397,8 @@ export const MatOrderDayView: React.FC = () => {
   const [showAdvancedFilters, setShowAdvancedFilters] = useState<boolean>(false);
   const [showSplitDrawer, setShowSplitDrawer] = useState<boolean>(false);
   const [manualSplitTarget, setManualSplitTarget] = useState<ManualSplitTarget | null>(null);
+  const [simTargetRowId, setSimTargetRowId] = useState<number | null>(null);
+  const [showShortageScanModal, setShowShortageScanModal] = useState<boolean>(false);
   const moreActionsRef = useRef<HTMLDivElement>(null);
   const printMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1167,6 +1175,64 @@ export const MatOrderDayView: React.FC = () => {
     [computeRowAutoPlan, strategyMode, overrides, stagedOrders]
   );
 
+  const simStartDate = useMemo(() => {
+    const today = kstToday();
+    return currentDayDate && currentDayDate >= today ? currentDayDate : today;
+  }, [currentDayDate]);
+
+  const getItemWeekSimInputs = useCallback(
+    (r: SheetRow) => {
+      const plan = computeRowAutoPlan(r, dayIdx, strategyMode);
+      const confirmedDayFlags = weekDates.map((dStr) => Boolean(getRowDayConfirmStatus(dStr, r)));
+      const unconfirmedWeekBoxes = weekDates.map((dStr, i) => {
+        if (dStr < simStartDate || confirmedDayFlags[i]) return 0;
+        const stagedEntry = stagedOrders[makeStagedKey(dStr, r.id)];
+        if (stagedEntry !== undefined) return Math.max(0, Number(stagedEntry.qty) || 0);
+        const ov = overrides[dStr]?.[r.id];
+        if (ov !== undefined) return Math.max(0, Number(ov) || 0);
+        return plan.isPastScheduledDeletion ? 0 : Math.max(0, Number(plan.week[i]) || 0);
+      });
+      return { unconfirmedWeekBoxes, confirmedDayFlags };
+    },
+    [
+      computeRowAutoPlan,
+      dayIdx,
+      strategyMode,
+      weekDates,
+      simStartDate,
+      getRowDayConfirmStatus,
+      stagedOrders,
+      overrides,
+    ]
+  );
+
+  const handleApplySimDayBoxes = useCallback(
+    (dateStr: string, productId: number, newBoxes: number) => {
+      const safeBoxes = Math.max(0, Math.round(Number(newBoxes) || 0));
+      setOverrides((prev) => ({
+        ...prev,
+        [dateStr]: {
+          ...(prev[dateStr] || {}),
+          [productId]: safeBoxes,
+        },
+      }));
+      const key = makeStagedKey(dateStr, productId);
+      setStagedOrders((prev) => {
+        if (!prev[key]) return prev;
+        if (safeBoxes <= 0) {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        }
+        return {
+          ...prev,
+          [key]: { ...prev[key], qty: safeBoxes },
+        };
+      });
+    },
+    []
+  );
+
   // 품목별 발주일수 미세조정 핸들러 (±0.5일, 0일 가능)
   const handleStepTargetDays = (id: number, currentDays: number, step: number, masterDays: number) => {
     const nextDays = Math.max(0, Math.round((currentDays + step) * 100) / 100);
@@ -1385,6 +1451,34 @@ export const MatOrderDayView: React.FC = () => {
     sortMode,
     nowKstMinutes,
   ]);
+
+  const shortageScanData = useMemo(() => {
+    const entries: ShortageScanEntry[] = [];
+    for (const { r } of baseDayRows) {
+      if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0)) continue;
+      const { unconfirmedWeekBoxes, confirmedDayFlags } = getItemWeekSimInputs(r);
+      const sim = simulateItemInventory({
+        row: r,
+        startDate: simStartDate,
+        weekDates,
+        unconfirmedWeekBoxes,
+        confirmedDayFlags,
+        arrivalMode: 'afternoon',
+        usageMultiplier: 1.0,
+        horizonDays: 10,
+      });
+      if (sim.shortageCount > 0) {
+        entries.push({ row: r, sim, unconfirmedWeekBoxes });
+      }
+    }
+    entries.sort((a, b) => {
+      const da = a.sim.firstShortageDate || '9999-99-99';
+      const db = b.sim.firstShortageDate || '9999-99-99';
+      if (da !== db) return da.localeCompare(db);
+      return a.sim.minBeforeDeliveryBags - b.sim.minBeforeDeliveryBags;
+    });
+    return { entries, totalScanned: baseDayRows.length };
+  }, [baseDayRows, getItemWeekSimInputs, simStartDate, weekDates]);
 
   const cutoffSlotSummary = useMemo(() => {
     const counts: Record<Exclude<CutoffSlotKey, 'all'>, { total: number; pending: number; hasUrgent: boolean; hasOverdue: boolean }> = {
@@ -3504,6 +3598,24 @@ export const MatOrderDayView: React.FC = () => {
               <div className="relative" ref={printMenuRef}>
                 <button
                   type="button"
+                  onClick={() => setShowShortageScanModal(true)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
+                    shortageScanData.entries.length > 0
+                      ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-800'
+                      : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
+                  }`}
+                  title="오후 입고 기준으로 향후 10일간 쇼트 위험이 있는 품목을 일괄 점검합니다."
+                >
+                  <ShieldAlert className="w-4 h-4" />
+                  <span>10일 쇼트 점검</span>
+                  {shortageScanData.entries.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[11px] font-extrabold">
+                      {shortageScanData.entries.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowPrintMenu((v) => !v)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
                     showPrintMenu
@@ -5404,6 +5516,16 @@ export const MatOrderDayView: React.FC = () => {
                                       {rowStagedList.length >= 2
                                         ? `분할 ${rowStagedList.length}건 담김 (${rowStagedList.reduce((s, e) => s + e.qty, 0)}b)`
                                         : '+ 분할입고'}
+                                    </button>
+                                  )}
+                                  {!m.isPastScheduledDeletion && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setSimTargetRowId(r.id)}
+                                      title="오후 입고 기준으로 향후 10일 재고·쇼트 시뮬레이션을 확인합니다."
+                                      className="mt-1 w-full px-1.5 py-0.5 rounded text-[10px] font-bold border bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border-slate-200 hover:border-blue-300 transition cursor-pointer"
+                                    >
+                                      📊 10일 시뮬
                                     </button>
                                   )}
                                 </>
@@ -7360,6 +7482,47 @@ export const MatOrderDayView: React.FC = () => {
         target={manualSplitTarget}
         onClose={() => setManualSplitTarget(null)}
         onApply={handleApplyManualSplit}
+      />
+
+      {(() => {
+        const simRow = simTargetRowId !== null ? rows.find((x) => x.id === simTargetRowId) || null : null;
+        const simInputs = simRow
+          ? getItemWeekSimInputs(simRow)
+          : { unconfirmedWeekBoxes: [0, 0, 0, 0, 0, 0, 0], confirmedDayFlags: [false, false, false, false, false, false, false] };
+        return (
+          <ItemSimulationDrawer
+            open={simRow !== null}
+            onClose={() => setSimTargetRowId(null)}
+            row={simRow}
+            startDate={simStartDate}
+            weekDates={weekDates}
+            unconfirmedWeekBoxes={simInputs.unconfirmedWeekBoxes}
+            confirmedDayFlags={simInputs.confirmedDayFlags}
+            onApplyDayBoxes={handleApplySimDayBoxes}
+          />
+        );
+      })()}
+
+      <AllItemsShortageModal
+        open={showShortageScanModal}
+        onClose={() => setShowShortageScanModal(false)}
+        entries={shortageScanData.entries}
+        totalScanned={shortageScanData.totalScanned}
+        onOpenItemSim={(rowId) => setSimTargetRowId(rowId)}
+        onApplySingleFix={(entry) => {
+          const fix = entry.sim.recommendedFix;
+          if (!fix || !fix.canFixWithNewOrder || fix.addBoxes <= 0) return;
+          const curBoxes = Number(entry.unconfirmedWeekBoxes[fix.targetOrderDowIdx]) || 0;
+          handleApplySimDayBoxes(fix.targetOrderDate, entry.row.id, curBoxes + fix.addBoxes);
+        }}
+        onApplyAllFixable={() => {
+          for (const entry of shortageScanData.entries) {
+            const fix = entry.sim.recommendedFix;
+            if (!fix || !fix.canFixWithNewOrder || fix.addBoxes <= 0) continue;
+            const curBoxes = Number(entry.unconfirmedWeekBoxes[fix.targetOrderDowIdx]) || 0;
+            handleApplySimDayBoxes(fix.targetOrderDate, entry.row.id, curBoxes + fix.addBoxes);
+          }
+        }}
       />
     </div>
   );
