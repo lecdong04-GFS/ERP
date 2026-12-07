@@ -1,8 +1,14 @@
 import prisma from '@/lib/prisma';
 import { kstToday } from '@/lib/kst';
-import { buildOrderSheet } from '@/lib/gfs/orderSheetBuilder';
+import { buildOrderSheet, type OrderSheetBuildResult } from '@/lib/gfs/orderSheetBuilder';
 import { planSplitDeliveries, DEFAULT_SPLIT_DELIVERY_CONFIG } from '@/lib/gfs/splitDelivery';
-import { addDaysYmd } from '@/lib/gfs/orderCalc';
+import {
+  addDaysYmd,
+  calcStrategyOrderDays,
+  classifyPattern,
+  splitWeek,
+} from '@/lib/gfs/orderCalc';
+import { simulateItemInventory } from '@/lib/gfs/itemSimulation';
 import { ProductionCostPipelineDBEngine } from '@/services/pipeline/ProductionCostPipelineDB';
 
 export type CheckSeverity = 'ok' | 'warning' | 'danger';
@@ -92,6 +98,7 @@ export async function runAiSystemInspection(options?: {
 
   const checks: InspectorCheckResult[] = [];
   let latestSalesDate = today;
+  let cachedOrderSheet: OrderSheetBuildResult | null = null;
 
   // ---------------------------------------------------------------------------
   // 1. 데이터 최신성 점검 (수주 / 재고조사표 / 발주 / 입고 / 수불부)
@@ -457,6 +464,7 @@ export async function runAiSystemInspection(options?: {
     const t0 = Date.now();
     try {
       const sheet = await buildOrderSheet({ targetDate: today });
+      cachedOrderSheet = sheet;
       const splitPlan = planSplitDeliveries(sheet.rows as any, DEFAULT_SPLIT_DELIVERY_CONFIG);
       const ms = Date.now() - t0;
 
@@ -528,6 +536,400 @@ export async function runAiSystemInspection(options?: {
         title: '생산·FEFO·원가 파이프라인 드라이런',
         status: 'danger',
         summary: `생산·원가 파이프라인 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 9. 당일 재고조사표(Snapshot) ↔ 전산 현재고(Inventory) 불일치 점검
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const todaySnaps = await prisma.inventorySnapshot.findMany({
+        where: { snapshotDate: today },
+        select: { productId: true, productName: true, warehouse: true, currentQty: true },
+      });
+      const mismatches: InspectorFinding[] = [];
+      const snapProductIds = todaySnaps
+        .map((s) => s.productId)
+        .filter((id): id is number => id !== null);
+      if (snapProductIds.length > 0) {
+        const invs = await prisma.inventory.findMany({
+          where: { productId: { in: snapProductIds } },
+          select: { productId: true, warehouse: true, currentQty: true },
+        });
+        const invByKey = new Map<string, number>();
+        const invByPid = new Map<number, number>();
+        for (const inv of invs) {
+          invByKey.set(`${inv.productId}::${inv.warehouse}`, Number(inv.currentQty) || 0);
+          if (!invByPid.has(inv.productId)) invByPid.set(inv.productId, Number(inv.currentQty) || 0);
+        }
+        for (const s of todaySnaps) {
+          if (s.productId === null) continue;
+          const snapQty = Number(s.currentQty) || 0;
+          const invQty =
+            invByKey.get(`${s.productId}::${s.warehouse}`) ?? invByPid.get(s.productId);
+          if (invQty !== undefined && Math.abs(invQty - snapQty) > 0.01) {
+            mismatches.push({
+              label: s.productName,
+              detail: `실사 ${snapQty} vs 전산 ${invQty} (차이 ${Math.round((invQty - snapQty) * 100) / 100})`,
+              meta: s.warehouse,
+            });
+          }
+        }
+      }
+      checks.push({
+        id: 'snapshot_inventory_sync',
+        category: '재고·입고',
+        title: '당일 실사(스냅샷) ↔ 전산 현재고 일치 점검',
+        status: mismatches.length > 0 ? 'warning' : 'ok',
+        count: mismatches.length,
+        summary:
+          todaySnaps.length === 0
+            ? `금일(${today}) 실사 스냅샷 미등록 (점검 보류)`
+            : mismatches.length === 0
+            ? `금일 실사 ${todaySnaps.length}건과 전산 현재고 100% 일치`
+            : `금일 실사와 전산 현재고 불일치 ${mismatches.length}건 (입고 후 실사 재동기화 필요 가능)`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'inv-stocktake',
+        actionLabel: '재고조사 확인',
+        findings: mismatches.slice(0, 15),
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'snapshot_inventory_sync',
+        category: '재고·입고',
+        title: '당일 실사(스냅샷) ↔ 전산 현재고 일치 점검',
+        status: 'danger',
+        summary: `실사-현재고 대조 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 10. 10일 오후입고 기준 긴급 쇼트 위험 품목 스캔
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const sheet = cachedOrderSheet || (await buildOrderSheet({ targetDate: today }));
+      const todayDow = (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+      const monday = addDaysYmd(today, -todayDow);
+      const weekDates = Array.from({ length: 7 }, (_, i) => addDaysYmd(monday, i));
+      const activeMask = weekDates.map((d) => d >= today);
+
+      const urgentShortages: InspectorFinding[] = [];
+      for (const r of sheet.rows) {
+        if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0)) continue;
+        const pack = Math.max(1, Number(r.packUnit) || 1);
+        const masterDays = Number(r.targetOrderDays ?? r.days) || 0;
+        const pattern = classifyPattern(r.supplier || '', r.orderDay);
+        const strat = calcStrategyOrderDays({
+          masterOrderDays: masterDays,
+          pattern,
+          orderCycle: r.orderCycle,
+          strategyMode: 'standard',
+          orderDowMon0: todayDow,
+          supplier: r.supplier,
+          orderDay: r.orderDay,
+          leadDays: r.leadDays,
+        });
+        const totalStock = Math.max(
+          0,
+          (r.incoming || 0) + (r.currentStock || 0) - (Number(r.consumedSinceSnap) || 0)
+        );
+        const targetStock = Math.round(r.dailyUsage * strat.effectiveDays * strat.lossRate);
+        const suggestedBoxes =
+          targetStock > totalStock ? Math.ceil((targetStock - totalStock) / pack) : 0;
+        const week = splitWeek(r, suggestedBoxes, activeMask);
+        const sim = simulateItemInventory({
+          row: r,
+          startDate: today,
+          weekDates,
+          unconfirmedWeekBoxes: week,
+          arrivalMode: 'afternoon',
+          usageMultiplier: 1.0,
+          horizonDays: 10,
+        });
+        if (sim.shortageCount > 0) {
+          urgentShortages.push({
+            label: `[${r.supplier || '-'}] ${r.name}`,
+            detail: `최초 쇼트 ${sim.firstShortageDate?.slice(5)} (${sim.shortageCount}일) · ${
+              sim.recommendedFix?.canFixWithNewOrder
+                ? `${sim.recommendedFix.targetOrderDate.slice(5)} +${sim.recommendedFix.addBoxes}b 보정 가능`
+                : '리드타임 초과 긴급 조달 필요'
+            }`,
+            meta: `최소 ${sim.minBeforeDeliveryBags.toLocaleString()}봉`,
+          });
+        }
+      }
+
+      checks.push({
+        id: 'shortage_10d',
+        category: '발주·BOM',
+        title: '10일 오후입고 기준 쇼트 위험 품목 스캔',
+        status: urgentShortages.length > 0 ? 'warning' : 'ok',
+        count: urgentShortages.length,
+        summary:
+          urgentShortages.length === 0
+            ? `오후 입고 기준 향후 10일 내 쇼트 위험 품목 없음`
+            : `오후 입고 기준 10일 내 쇼트 위험 ${urgentShortages.length}개 품목 감지`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'pur-mat-order-day',
+        actionLabel: '스마트 발주에서 보정',
+        findings: urgentShortages.slice(0, 15),
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'shortage_10d',
+        category: '발주·BOM',
+        title: '10일 오후입고 기준 쇼트 위험 품목 스캔',
+        status: 'danger',
+        summary: `10일 쇼트 스캔 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 11. 비활성(미사용) 품목 잔여재고 · 중복 분산 점검
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const inactiveWithStock = await prisma.inventory.findMany({
+        where: {
+          currentQty: { gt: 0 },
+          product: {
+            isUsed: false,
+            category: { in: ['원재료', '부자재', '부재료'] },
+          },
+        },
+        include: {
+          product: { select: { id: true, name: true, status: true } },
+        },
+        orderBy: { currentQty: 'desc' },
+        take: 15,
+      });
+
+      const findings: InspectorFinding[] = inactiveWithStock.map((inv) => ({
+        label: inv.product.name,
+        detail: `미사용(${inv.product.status}) 상태인데 전산재고 ${inv.currentQty} 잔존`,
+        meta: inv.warehouse,
+      }));
+
+      checks.push({
+        id: 'inactive_stock',
+        category: '재고·입고',
+        title: '비활성(미사용) 품목 잔여재고 · 중복 분산 점검',
+        status: inactiveWithStock.length > 0 ? 'warning' : 'ok',
+        count: inactiveWithStock.length,
+        summary:
+          inactiveWithStock.length === 0
+            ? '미사용 품목에 남아있는 전산재고 없음'
+            : `미사용 원부자재에 재고 잔존 ${inactiveWithStock.length}건+ (중복 품목 통합 검토 필요)`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'inv-stock',
+        actionLabel: '재고현황 확인',
+        findings,
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'inactive_stock',
+        category: '재고·입고',
+        title: '비활성(미사용) 품목 잔여재고 · 중복 분산 점검',
+        status: 'danger',
+        summary: `비활성 재고 점검 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 12. 거래처 납품요일(orderDay) · 리드타임 정합성 점검
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const activePartners = await prisma.partner.findMany({
+        where: {
+          partnerType: 'P',
+          products: { some: { isUsed: true, category: { in: ['원재료', '부자재', '부재료'] } } },
+        },
+        select: { id: true, name: true, orderDay: true, leadTime: true },
+      });
+      const partnerIssues: InspectorFinding[] = [];
+      for (const pt of activePartners) {
+        if (!String(pt.orderDay || '').trim()) {
+          partnerIssues.push({
+            label: `${pt.name} (${pt.id})`,
+            detail: '납품요일(orderDay)이 비어 있어 발주 요일 계산이 부정확할 수 있습니다.',
+            meta: `D-${pt.leadTime}`,
+          });
+        } else if (!(Number(pt.leadTime) > 0)) {
+          partnerIssues.push({
+            label: `${pt.name} (${pt.id})`,
+            detail: `리드타임(${pt.leadTime})이 0 이하입니다.`,
+            meta: pt.orderDay,
+          });
+        }
+      }
+      checks.push({
+        id: 'partner_schedule',
+        category: '발주·BOM',
+        title: '거래처 납품요일 · 리드타임 마스터 점검',
+        status: partnerIssues.length > 0 ? 'warning' : 'ok',
+        count: partnerIssues.length,
+        summary:
+          partnerIssues.length === 0
+            ? `활성 매입처 ${activePartners.length}곳 납품요일·리드타임 모두 정상`
+            : `납품요일/리드타임 누락 매입처 ${partnerIssues.length}곳 발견`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'base-partner',
+        actionLabel: '거래처 관리',
+        findings: partnerIssues.slice(0, 15),
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'partner_schedule',
+        category: '발주·BOM',
+        title: '거래처 납품요일 · 리드타임 마스터 점검',
+        status: 'danger',
+        summary: `거래처 일정 점검 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 13. 최근 수주 완제품 BOM 누락 · 판매단가 0원 점검
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const latestOrder = await prisma.salesOrder.findFirst({
+        where: { orderDate: latestSalesDate },
+        include: {
+          details: {
+            where: { totalQty: { gt: 0 } },
+            include: {
+              product: {
+                select: {
+                  id: true,
+                  name: true,
+                  bomHeadersAsParent: { where: { isUsed: true }, select: { id: true } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { id: 'desc' },
+      });
+
+      const gapFindings: InspectorFinding[] = [];
+      for (const d of latestOrder?.details || []) {
+        const hasBom = (d.product?.bomHeadersAsParent?.length || 0) > 0;
+        const zeroPrice = !(Number(d.unitPrice) > 0);
+        if (!hasBom || zeroPrice) {
+          const tags = [
+            !hasBom ? 'BOM 미연결' : '',
+            zeroPrice ? '판매단가 0원' : '',
+          ].filter(Boolean);
+          gapFindings.push({
+            label: d.product?.name || `P#${d.productId}`,
+            detail: `${tags.join(' · ')} (수량 ${d.totalQty})`,
+            meta: latestSalesDate,
+          });
+        }
+      }
+      checks.push({
+        id: 'sales_bom_gap',
+        category: '발주·BOM',
+        title: '최근 수주 완제품 BOM · 판매단가 누락 점검',
+        status: gapFindings.length > 0 ? 'warning' : 'ok',
+        count: gapFindings.length,
+        summary:
+          gapFindings.length === 0
+            ? `${latestSalesDate} 수주 전 품목 BOM 및 판매단가 정상`
+            : `${latestSalesDate} 수주 중 BOM/단가 누락 ${gapFindings.length}건`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'base-bom',
+        actionLabel: 'BOM 관리',
+        findings: gapFindings.slice(0, 15),
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'sales_bom_gap',
+        category: '발주·BOM',
+        title: '최근 수주 완제품 BOM · 판매단가 누락 점검',
+        status: 'danger',
+        summary: `수주 BOM 점검 오류: ${err?.message || err}`,
+        durationMs: Date.now() - t0,
+        findings: [],
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 14. 최근 14일 동일 일자·거래처 중복 입고 전표 점검
+  // ---------------------------------------------------------------------------
+  {
+    const t0 = Date.now();
+    try {
+      const since14 = addDaysYmd(today, -14);
+      const recentRecvs = await prisma.receiving.findMany({
+        where: { receivingDate: { gte: since14 } },
+        select: { id: true, receivingNo: true, receivingDate: true, partnerId: true, partnerName: true, totalAmount: true },
+        orderBy: { id: 'desc' },
+      });
+      const dupGroups = new Map<string, typeof recentRecvs>();
+      for (const r of recentRecvs) {
+        if (!(Number(r.totalAmount) > 0)) continue;
+        const k = `${r.receivingDate}::${r.partnerId}::${Math.round(Number(r.totalAmount))}`;
+        const arr = dupGroups.get(k) || [];
+        arr.push(r);
+        dupGroups.set(k, arr);
+      }
+      const dupFindings: InspectorFinding[] = [];
+      for (const arr of dupGroups.values()) {
+        if (arr.length >= 2) {
+          dupFindings.push({
+            label: `${arr[0].receivingDate} · ${arr[0].partnerName}`,
+            detail: `동일 금액(${Math.round(Number(arr[0].totalAmount)).toLocaleString()}원) 입고전표 ${arr.length}건 중복 의심 (${arr.map((x) => x.receivingNo).join(', ')})`,
+            meta: `${arr.length}건`,
+          });
+        }
+      }
+      checks.push({
+        id: 'duplicate_receiving',
+        category: '재고·입고',
+        title: '최근 14일 중복 입고 전표 점검',
+        status: dupFindings.length > 0 ? 'warning' : 'ok',
+        count: dupFindings.length,
+        summary:
+          dupFindings.length === 0
+            ? '최근 14일 내 중복 입고 의심 건 없음'
+            : `동일 일자·거래처·금액 중복 의심 ${dupFindings.length}건 발견`,
+        durationMs: Date.now() - t0,
+        actionTabId: 'pur-receiving',
+        actionLabel: '입고 현황',
+        findings: dupFindings.slice(0, 15),
+      });
+    } catch (err: any) {
+      checks.push({
+        id: 'duplicate_receiving',
+        category: '재고·입고',
+        title: '최근 14일 중복 입고 전표 점검',
+        status: 'danger',
+        summary: `중복 입고 점검 오류: ${err?.message || err}`,
         durationMs: Date.now() - t0,
         findings: [],
       });
