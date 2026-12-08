@@ -1466,7 +1466,21 @@ export const MatOrderDayView: React.FC = () => {
     nowKstMinutes,
   ]);
 
+  const [simScanReady, setSimScanReady] = useState(false);
+  useEffect(() => {
+    if (baseDayRows.length === 0) return;
+    if (showShortageScanModal) {
+      setSimScanReady(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setSimScanReady(true), 200);
+    return () => window.clearTimeout(timer);
+  }, [baseDayRows.length, showShortageScanModal]);
+
   const shortageScanData = useMemo(() => {
+    if (!simScanReady && !showShortageScanModal) {
+      return { entries: [] as ShortageScanEntry[], totalScanned: baseDayRows.length };
+    }
     const entries: ShortageScanEntry[] = [];
     for (const { r } of baseDayRows) {
       if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0)) continue;
@@ -1493,7 +1507,7 @@ export const MatOrderDayView: React.FC = () => {
       return a.sim.minBeforeDeliveryBags - b.sim.minBeforeDeliveryBags;
     });
     return { entries, totalScanned: baseDayRows.length };
-  }, [baseDayRows, getItemWeekSimInputs, simStartDate, weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
+  }, [simScanReady, showShortageScanModal, baseDayRows, getItemWeekSimInputs, simStartDate, weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
 
   const virtual10DayPlans = useMemo(() => {
     if (!showShortageScanModal) return [];

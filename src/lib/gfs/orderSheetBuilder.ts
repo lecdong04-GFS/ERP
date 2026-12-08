@@ -59,29 +59,77 @@ export async function buildOrderSheet(params?: {
   const checkDate = targetDate || todayKst;
   const errors: string[] = [];
 
-  // 1. 활성 원부자재 품목 마스터 + 재고 일괄 조회
-  const products = await prisma.product.findMany({
-    where: {
-      isUsed: true,
-      category: { notIn: ['완성품', '반제품'] },
-    },
-    include: {
-      partner: true,
-      prices: {
-        orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }],
-        take: 10,
-        select: { id: true, effectiveDate: true, purchasePrice: true, deliveryPrice: true },
-      },
-      inventories: true,
-    },
-    orderBy: { productCode: 'asc' },
-  });
+  const histCutoffMs = new Date(`${checkDate}T00:00:00Z`).getTime() - 35 * 24 * 60 * 60 * 1000;
+  const histCutoffDate = Number.isFinite(histCutoffMs)
+    ? new Date(histCutoffMs).toISOString().slice(0, 10)
+    : '';
 
-  // 2. 최신 GS25 완제품 수주량 x BOM 레시피 전개 실시간 일사용량 + 최근 N일 수주·재고조사표 휴면 분석 병렬 실행
-  const [bomOutcome, dormantOutcome] = await Promise.allSettled([
-    getLiveBomUsageMap(targetDate),
-    analyzeDormantMaterials(checkDate, dormantDays),
-  ]);
+  // 1 & 2. 품목 마스터 + 실시간 BOM + 휴면분석 + 기발주 PO + 최근 35일 입고이력 동시 병렬 조회
+  const [productsOutcome, bomOutcome, dormantOutcome, pendingOutcome, recentRcvsOutcome] =
+    await Promise.allSettled([
+      prisma.product.findMany({
+        where: {
+          isUsed: true,
+          category: { notIn: ['완성품', '반제품'] },
+        },
+        include: {
+          partner: true,
+          prices: {
+            orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }],
+            take: 10,
+            select: { id: true, effectiveDate: true, purchasePrice: true, deliveryPrice: true },
+          },
+          inventories: true,
+        },
+        orderBy: { productCode: 'asc' },
+      }),
+      getLiveBomUsageMap(targetDate),
+      analyzeDormantMaterials(checkDate, dormantDays),
+      prisma.purchaseOrderDetail.findMany({
+        where: {
+          remainQty: { gt: 0 },
+          purchaseOrder: {
+            status: { notIn: ['발주취소', '취소', '입고완료'] },
+          },
+        },
+        select: {
+          id: true,
+          purchaseOrderId: true,
+          productId: true,
+          productCode: true,
+          productName: true,
+          unit: true,
+          orderQty: true,
+          receivedQty: true,
+          remainQty: true,
+          purchaseOrder: {
+            select: { orderNo: true, orderDate: true, deliveryDate: true, status: true, remark: true },
+          },
+        },
+      }),
+      prisma.receivingDetail.findMany({
+        where: {
+          receivedQty: { gt: 0 },
+          receiving: {
+            status: { not: '취소' },
+            ...(histCutoffDate ? { receivingDate: { gte: histCutoffDate, lte: checkDate } } : {}),
+          },
+        },
+        select: {
+          productId: true,
+          receivedQty: true,
+          unit: true,
+          boxQty: true,
+          receiving: { select: { receivingDate: true } },
+        },
+      }),
+    ]);
+
+  if (productsOutcome.status !== 'fulfilled') {
+    throw productsOutcome.reason;
+  }
+  const products = productsOutcome.value;
+
   let liveBomUsage: LiveBomUsageMap | null = null;
   if (bomOutcome.status === 'fulfilled') {
     liveBomUsage = bomOutcome.value;
@@ -205,29 +253,8 @@ export async function buildOrderSheet(params?: {
     }
   }
 
-  try {
-    const activePendingDetails = await prisma.purchaseOrderDetail.findMany({
-      where: {
-        remainQty: { gt: 0 },
-        purchaseOrder: {
-          status: { notIn: ['발주취소', '취소', '입고완료'] },
-        },
-      },
-      select: {
-        id: true,
-        purchaseOrderId: true,
-        productId: true,
-        productCode: true,
-        productName: true,
-        unit: true,
-        orderQty: true,
-        receivedQty: true,
-        remainQty: true,
-        purchaseOrder: {
-          select: { orderNo: true, orderDate: true, deliveryDate: true, status: true, remark: true },
-        },
-      },
-    });
+  if (pendingOutcome.status === 'fulfilled') {
+    const activePendingDetails = pendingOutcome.value;
 
     const cutoffMs = new Date(`${checkDate}T00:00:00Z`).getTime() - 7 * 24 * 60 * 60 * 1000;
     const pendingCutoffDate = Number.isFinite(cutoffMs)
@@ -263,33 +290,16 @@ export async function buildOrderSheet(params?: {
         if (norm) addPending(pendingByNorm, norm, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
       }
     }
-  } catch (poErr: any) {
-    errors.push(`DB 기발주 미입고 내역 연동 실패: ${poErr?.message || poErr}`);
+  } else {
+    errors.push(
+      `DB 기발주 미입고 내역 연동 실패: ${pendingOutcome.reason?.message || pendingOutcome.reason}`
+    );
   }
 
   // 3-B. 최근 35일 실제 입고 이력 기반 품목별 1회 입고량(P80/최대) 집계 (분할입고 자동 상한 근거)
   const histRcvByProductId = new Map<number, number[]>();
-  try {
-    const histCutoffMs = new Date(`${checkDate}T00:00:00Z`).getTime() - 35 * 24 * 60 * 60 * 1000;
-    const histCutoffDate = Number.isFinite(histCutoffMs)
-      ? new Date(histCutoffMs).toISOString().slice(0, 10)
-      : '';
-    const recentRcvs = await prisma.receivingDetail.findMany({
-      where: {
-        receivedQty: { gt: 0 },
-        receiving: {
-          status: { not: '취소' },
-          ...(histCutoffDate ? { receivingDate: { gte: histCutoffDate, lte: checkDate } } : {}),
-        },
-      },
-      select: {
-        productId: true,
-        receivedQty: true,
-        unit: true,
-        boxQty: true,
-        receiving: { select: { receivingDate: true } },
-      },
-    });
+  if (recentRcvsOutcome.status === 'fulfilled') {
+    const recentRcvs = recentRcvsOutcome.value;
     // 동일 일자 + 동일 품목은 합산하여 1일 입고 박스 수로 집계
     const dailyProdBoxes = new Map<string, { productId: number; boxes: number }>();
     for (const r of recentRcvs) {
@@ -309,8 +319,10 @@ export async function buildOrderSheet(params?: {
       arr.push(entry.boxes);
       histRcvByProductId.set(entry.productId, arr);
     }
-  } catch (histErr: any) {
-    errors.push(`최근 입고실적 P80 집계 실패: ${histErr?.message || histErr}`);
+  } else {
+    errors.push(
+      `최근 입고실적 P80 집계 실패: ${recentRcvsOutcome.reason?.message || recentRcvsOutcome.reason}`
+    );
   }
 
   const suppliersSet = new Set<string>();

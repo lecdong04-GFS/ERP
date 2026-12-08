@@ -189,8 +189,9 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
     };
   }
 
-  // 2) ReprProduct 매핑 + 활성 BOM 헤더 조회
-  const [reprMappings, headers] = await Promise.all([
+  // 2) ReprProduct 매핑 + 활성 BOM 헤더 + 최근 14일 요일별 수주 이력 병렬 조회
+  const sinceDate14 = /^\d{4}-\d{2}-\d{2}$/.test(date) ? addDaysYmd(date, -14) : '';
+  const [reprMappings, headers, histOrders] = await Promise.all([
     prisma.reprProduct.findMany({
       where: { isUsed: true },
       select: { orderProductId: true, reprProductId: true },
@@ -205,6 +206,22 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
       },
       orderBy: { id: 'asc' },
     }),
+    sinceDate14
+      ? prisma.salesOrder
+          .findMany({
+            where: {
+              orderDate: { gte: sinceDate14, lte: date },
+              status: { not: '취소' },
+            },
+            select: {
+              id: true,
+              orderNo: true,
+              orderDate: true,
+              details: { select: { totalQty: true } },
+            },
+          })
+          .catch(() => [])
+      : Promise.resolve([]),
   ]);
 
   const reprByOrderId = new Map<number, number>();
@@ -389,20 +406,7 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
   let weekdaySampleNote: string | undefined;
   try {
     const refTotalQty = Array.from(demandByKey.values()).reduce((s, d) => s + (Number(d.qty) || 0), 0);
-    if (refTotalQty > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      const sinceDate = addDaysYmd(date, -14);
-      const histOrders = await prisma.salesOrder.findMany({
-        where: {
-          orderDate: { gte: sinceDate, lte: date },
-          status: { not: '취소' },
-        },
-        select: {
-          id: true,
-          orderNo: true,
-          orderDate: true,
-          details: { select: { totalQty: true } },
-        },
-      });
+    if (refTotalQty > 0 && histOrders.length > 0) {
       const byDateMap = new Map<string, typeof histOrders>();
       for (const ho of histOrders) {
         const list = byDateMap.get(ho.orderDate) || [];
