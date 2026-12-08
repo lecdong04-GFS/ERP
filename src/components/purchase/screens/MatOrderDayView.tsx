@@ -5556,12 +5556,14 @@ export const MatOrderDayView: React.FC = () => {
                             </span>
                           </td>
 
-                          {/* 현장 가용재고 (실재고 + 입고예정) */}
+                          {/* 현장 가용재고 (실재고 + 입고예정 - 당일예상소진) */}
                           <td
                             className="py-1.5 px-1.5 text-right bg-slate-50/70 font-mono"
                             title={`실재고 ${r.currentStock.toLocaleString()}봉 + 입고예정 ${r.incoming.toLocaleString()}봉${
-                              (r.pendingBoxes || 0) > 0 ? ` (기발주 ${r.pendingBoxes}box 포함)` : ''
-                            }`}
+                              (Number(r.consumedSinceSnap) || 0) > 0
+                                ? ` - 당일예상소진 ${Math.round(Number(r.consumedSinceSnap)).toLocaleString()}봉`
+                                : ''
+                            }${(r.pendingBoxes || 0) > 0 ? ` (기발주 ${r.pendingBoxes}box 포함)` : ''}`}
                           >
                             <div className="font-black text-slate-900 text-[13.5px] 2xl:text-[14.5px] tabular-nums leading-tight">
                               {m.totalStock.toLocaleString()}
@@ -5569,6 +5571,11 @@ export const MatOrderDayView: React.FC = () => {
                             </div>
                             <div className="text-[11px] 2xl:text-[11.5px] text-slate-500 font-sans font-medium truncate leading-tight mt-0.5">
                               재{r.currentStock.toLocaleString()}+입{r.incoming.toLocaleString()}
+                              {(Number(r.consumedSinceSnap) || 0) > 0 && (
+                                <span className="text-amber-700">
+                                  -소{Math.round(Number(r.consumedSinceSnap)).toLocaleString()}
+                                </span>
+                              )}
                               {(r.pendingBoxes || 0) > 0 && (
                                 <span className="ml-0.5 text-emerald-700 font-bold">[기{r.pendingBoxes}]</span>
                               )}
