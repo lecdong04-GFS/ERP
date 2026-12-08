@@ -226,6 +226,27 @@ function runCoreSimulation(params: {
   };
 }
 
+export function resolveSimOpeningBags(row: SheetRowInput, startDate: string): number {
+  const current = Number(row.currentStock) || 0;
+  const consumed = Math.max(0, Number(row.consumedSinceSnap) || 0);
+  const daily = Math.max(0, Number(row.dailyUsage) || 0);
+  const snapDate = normalizeDateYmd(row.snapAsOfDate || '');
+  const start = normalizeDateYmd(startDate);
+
+  // 전일 저녁 스냅샷(snapAsOfDate >= startDate - 1일)은 당일 아침 기초재고 그대로 사용
+  // (당일 소진분은 시뮬레이션 Day 0에서 1회 차감되므로 이중 차감 방지)
+  let priorConsumed = consumed;
+  if (snapDate && start) {
+    const yesterday = addDaysYmd(start, -1);
+    if (snapDate >= yesterday) {
+      priorConsumed = 0;
+    } else if (daily > 0 && consumed > 0) {
+      priorConsumed = Math.max(0, consumed - daily);
+    }
+  }
+  return Math.max(0, current - priorConsumed);
+}
+
 /**
  * 품목별 10일(기본) 재고·입고 시뮬레이션 실행 및 쇼트 시 자동 보정안 산출
  */
@@ -254,11 +275,8 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     leadDays
   );
 
-  // 기초재고 = 전산 현재고 - 스냅샷 이후 선차감 소진분
-  const openingStartBags = Math.max(
-    0,
-    (Number(row.currentStock) || 0) - (Number(row.consumedSinceSnap) || 0)
-  );
+  // 시뮬레이션 시작일 기초재고 (당일 소진분 이중 차감 방지)
+  const openingStartBags = resolveSimOpeningBags(row, startDate);
 
   const excludedSet = new Set(excludedPoIds);
   const poMap = new Map<string, number>();
@@ -459,10 +477,7 @@ export function simulateVirtualOrderPlan(
     leadDays
   );
 
-  const openingStartBags = Math.max(
-    0,
-    (Number(row.currentStock) || 0) - (Number(row.consumedSinceSnap) || 0)
-  );
+  const openingStartBags = resolveSimOpeningBags(row, startDate);
 
   const excludedSet = new Set(excludedPoIds);
   const poMap = new Map<string, number>();

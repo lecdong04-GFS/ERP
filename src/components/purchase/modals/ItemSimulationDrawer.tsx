@@ -17,6 +17,7 @@ import {
   SheetRowInput,
 } from '@/lib/gfs/orderCalc';
 import {
+  resolveSimOpeningBags,
   SimulationArrivalMode,
   simulateItemInventory,
 } from '@/lib/gfs/itemSimulation';
@@ -86,10 +87,7 @@ export function ItemSimulationDrawer({
     row.orderCycle,
     leadDays
   );
-  const openingBags = Math.max(
-    0,
-    (Number(row.currentStock) || 0) - (Number(row.consumedSinceSnap) || 0)
-  );
+  const openingBags = resolveSimOpeningBags(row, startDate);
   const pendingList = (row.pendingDetails || []).filter((p) => Number(p.remainQty) > 0);
 
   const togglePo = (poId: number) => {
