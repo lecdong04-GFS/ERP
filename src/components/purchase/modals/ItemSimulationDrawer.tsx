@@ -34,6 +34,8 @@ interface ItemSimulationDrawerProps {
   unconfirmedWeekBoxes: number[];
   /** 월(0)~일(6) 기확정 여부 */
   confirmedDayFlags: boolean[];
+  weekdayFactors?: number[];
+  weekdayNote?: string;
   /** 발주표 특정 날짜의 수량을 직접 반영하는 콜백 */
   onApplyDayBoxes: (dateStr: string, productId: number, newBoxes: number) => void;
 }
@@ -46,10 +48,13 @@ export function ItemSimulationDrawer({
   weekDates,
   unconfirmedWeekBoxes,
   confirmedDayFlags,
+  weekdayFactors,
+  weekdayNote,
   onApplyDayBoxes,
 }: ItemSimulationDrawerProps) {
   const [arrivalMode, setArrivalMode] = useState<SimulationArrivalMode>('afternoon');
   const [usageMultiplier, setUsageMultiplier] = useState<number>(1.0);
+  const [useWeekdayPattern, setUseWeekdayPattern] = useState<boolean>(true);
   const [excludedPoIds, setExcludedPoIds] = useState<number[]>([]);
 
   const sim = useMemo(() => {
@@ -62,6 +67,7 @@ export function ItemSimulationDrawer({
       confirmedDayFlags,
       arrivalMode,
       usageMultiplier,
+      weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
       excludedPoIds,
       horizonDays: 10,
     });
@@ -73,6 +79,8 @@ export function ItemSimulationDrawer({
     confirmedDayFlags,
     arrivalMode,
     usageMultiplier,
+    useWeekdayPattern,
+    weekdayFactors,
     excludedPoIds,
   ]);
 
@@ -171,6 +179,20 @@ export function ItemSimulationDrawer({
             <div className="flex items-center gap-1.5">
               <TrendingUp className="h-4 w-4 text-slate-500" />
               <span className="text-xs font-bold text-slate-700 mr-1">물량 가정:</span>
+              {weekdayFactors && weekdayFactors.length === 7 && (
+                <button
+                  type="button"
+                  onClick={() => setUseWeekdayPattern((prev) => !prev)}
+                  title={weekdayNote || '최근 14일 요일별 수주 비중 자동 반영'}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                    useWeekdayPattern
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {useWeekdayPattern ? '요일별 패턴 ON' : '오늘 100% 고정'}
+                </button>
+              )}
               {[
                 { label: '기본 100%', val: 1.0 },
                 { label: '+10% 급증', val: 1.1 },

@@ -18,6 +18,8 @@ export { normalizeForBom };
 export interface LiveBomUsageMap {
   asOfDate: string;
   basisNote?: string;
+  weekdayFactors?: number[];
+  weekdaySampleNote?: string;
   byProductId: Map<number, number>;
   byProductCode: Map<string, number>;
   byNormName: Map<string, number>;
@@ -382,9 +384,67 @@ export async function getLiveBomUsageMap(targetDate?: string): Promise<LiveBomUs
     }
   });
 
+  // 최근 14일 수주 이력 기반 요일별(월~일) 소진 비중 산출 (시뮬레이션용)
+  let weekdayFactors: number[] | undefined;
+  let weekdaySampleNote: string | undefined;
+  try {
+    const refTotalQty = Array.from(demandByKey.values()).reduce((s, d) => s + (Number(d.qty) || 0), 0);
+    if (refTotalQty > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      const sinceDate = addDaysYmd(date, -14);
+      const histOrders = await prisma.salesOrder.findMany({
+        where: {
+          orderDate: { gte: sinceDate, lte: date },
+          status: { not: '취소' },
+        },
+        select: {
+          id: true,
+          orderNo: true,
+          orderDate: true,
+          details: { select: { totalQty: true } },
+        },
+      });
+      const byDateMap = new Map<string, typeof histOrders>();
+      for (const ho of histOrders) {
+        const list = byDateMap.get(ho.orderDate) || [];
+        list.push(ho);
+        byDateMap.set(ho.orderDate, list);
+      }
+      const dowBuckets: number[][] = [[], [], [], [], [], [], []];
+      for (const [od, list] of byDateMap.entries()) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(od)) continue;
+        const deduped = dedupSalesOrders(list as any);
+        const dayTotal = deduped.reduce(
+          (s, o: any) => s + (o.details || []).reduce((ds: number, d: any) => ds + (Number(d.totalQty) || 0), 0),
+          0
+        );
+        if (dayTotal < refTotalQty * 0.25) continue;
+        const mon0 = (new Date(`${od}T00:00:00Z`).getUTCDay() + 6) % 7;
+        dowBuckets[mon0].push(dayTotal);
+      }
+      const hasAnyHist = dowBuckets.some((b) => b.length > 0);
+      if (hasAnyHist) {
+        const overallAvg =
+          dowBuckets.flat().reduce((s, v) => s + v, 0) / Math.max(1, dowBuckets.flat().length);
+        weekdayFactors = dowBuckets.map((b) => {
+          const avg = b.length > 0 ? b.reduce((s, v) => s + v, 0) / b.length : overallAvg;
+          const ratio = avg / refTotalQty;
+          return Math.round(Math.max(0.5, Math.min(1.5, ratio)) * 100) / 100;
+        });
+        const labels = ['월', '화', '수', '목', '금', '토', '일'];
+        weekdaySampleNote = `최근 14일 요일별 비중(${labels
+          .map((lb, idx) => `${lb}${Math.round(weekdayFactors![idx] * 100)}%`)
+          .join('·')})`;
+      }
+    }
+  } catch {
+    // 요일별 가중치 조회 실패 시 기본 1.0 폴백
+  }
+
   return {
     asOfDate: date,
     basisNote: basisNote || undefined,
+    weekdayFactors,
+    weekdaySampleNote,
     byProductId,
     byProductCode,
     byNormName,

@@ -24,6 +24,8 @@ export interface OrderSheetBuildResult {
   rowCount: number;
   liveBomDate: string;
   liveBomBasisNote?: string;
+  liveBomWeekdayFactors?: number[];
+  liveBomWeekdayNote?: string;
   liveBomCount: number;
   dormantDays: number;
   dormantCount: number;
@@ -498,6 +500,8 @@ export async function buildOrderSheet(params?: {
     rowCount: rows.length,
     liveBomDate: liveBomUsage?.asOfDate || '',
     liveBomBasisNote: liveBomUsage?.basisNote || '',
+    liveBomWeekdayFactors: liveBomUsage?.weekdayFactors,
+    liveBomWeekdayNote: liveBomUsage?.weekdaySampleNote || '',
     liveBomCount: liveBomUsage?.rowCount || 0,
     dormantDays,
     dormantCount,

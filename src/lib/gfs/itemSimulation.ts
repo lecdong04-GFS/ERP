@@ -100,6 +100,7 @@ export interface SimulateItemParams {
   confirmedDayFlags?: boolean[];
   arrivalMode?: SimulationArrivalMode;
   usageMultiplier?: number;
+  weekdayFactors?: number[];
   excludedPoIds?: number[];
   horizonDays?: number;
 }
@@ -115,6 +116,7 @@ function runCoreSimulation(params: {
   plannedMap: Map<string, number>;
   arrivalMode: SimulationArrivalMode;
   usageMultiplier: number;
+  weekdayFactors?: number[];
 }): {
   days: ItemSimulationDay[];
   shortageCount: number;
@@ -134,6 +136,7 @@ function runCoreSimulation(params: {
     plannedMap,
     arrivalMode,
     usageMultiplier,
+    weekdayFactors,
   } = params;
 
   const days: ItemSimulationDay[] = [];
@@ -144,12 +147,15 @@ function runCoreSimulation(params: {
   let minClosingBags = Number.POSITIVE_INFINITY;
   let minBeforeDeliveryBags = Number.POSITIVE_INFINITY;
 
-  const expectedUsageBags = Math.max(0, Math.round(dailyUsage * usageMultiplier));
-
   for (let i = 0; i < horizonDays; i++) {
     const date = addDaysYmd(startDate, i);
     const weekday = getWeekdayCharYmd(date);
     const mon0 = getMon0Dow(date);
+    const dayFactor =
+      i > 0 && Array.isArray(weekdayFactors) && weekdayFactors.length === 7
+        ? Number(weekdayFactors[mon0]) || 1.0
+        : 1.0;
+    const expectedUsageBags = Math.max(0, Math.round(dailyUsage * usageMultiplier * dayFactor));
     const isSunday = mon0 === 6;
     const isDeliveryAllowed = Boolean(arrivalMask[mon0]);
 
@@ -259,6 +265,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     confirmedDayFlags = [],
     arrivalMode = 'afternoon',
     usageMultiplier = 1.0,
+    weekdayFactors,
     excludedPoIds = [],
     horizonDays = 10,
   } = params;
@@ -324,6 +331,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     plannedMap,
     arrivalMode,
     usageMultiplier,
+    weekdayFactors,
   });
 
   let recommendedFix: ItemSimulationFix | null = null;
@@ -382,6 +390,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
           plannedMap: testPlanned,
           arrivalMode,
           usageMultiplier,
+          weekdayFactors,
         });
         if (testRes.shortageCount === 0) {
           solvedAdd = add;
@@ -442,6 +451,7 @@ export interface SimulateVirtualOrderPlanParams {
   horizonDays?: number;
   arrivalMode?: SimulationArrivalMode;
   usageMultiplier?: number;
+  weekdayFactors?: number[];
   safetyBufferDays?: number;
   excludedPoIds?: number[];
 }
@@ -459,6 +469,7 @@ export function simulateVirtualOrderPlan(
     horizonDays = 10,
     arrivalMode = 'afternoon',
     usageMultiplier = 1.0,
+    weekdayFactors,
     safetyBufferDays = 0.5,
     excludedPoIds = [],
   } = params;
@@ -543,6 +554,7 @@ export function simulateVirtualOrderPlan(
         plannedMap: virtualPlannedMap,
         arrivalMode,
         usageMultiplier,
+        weekdayFactors,
       });
 
       let minMargin = Number.POSITIVE_INFINITY;
@@ -595,6 +607,7 @@ export function simulateVirtualOrderPlan(
     plannedMap: virtualPlannedMap,
     arrivalMode,
     usageMultiplier,
+    weekdayFactors,
   });
 
   const totalOrderBoxes = orders.reduce((s, o) => s + o.boxes, 0);

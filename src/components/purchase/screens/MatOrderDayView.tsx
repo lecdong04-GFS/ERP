@@ -503,7 +503,13 @@ export const MatOrderDayView: React.FC = () => {
   // ── 기발주 상세 내역 팝업 상태 (녹색 '기발주 Xb' 배지 클릭) ──
   const [pendingDetailTarget, setPendingDetailTarget] = useState<SheetRow | null>(null);
   const [deletingPendingDetailId, setDeletingPendingDetailId] = useState<number | null>(null);
-  const [liveBomMeta, setLiveBomMeta] = useState<{ date: string; basisNote: string }>({ date: '', basisNote: '' });
+  const [liveBomMeta, setLiveBomMeta] = useState<{
+    date: string;
+    basisNote: string;
+    weekdayFactors?: number[];
+    weekdayNote?: string;
+  }>({ date: '', basisNote: '' });
+  const [simUseWeekdayPattern, setSimUseWeekdayPattern] = useState(true);
 
   // 전표 드롭다운 바깥 클릭 시 닫기
   useEffect(() => {
@@ -659,6 +665,10 @@ export const MatOrderDayView: React.FC = () => {
         setLiveBomMeta({
           date: String(json.data.liveBomDate || ''),
           basisNote: String(json.data.liveBomBasisNote || ''),
+          weekdayFactors: Array.isArray(json.data.liveBomWeekdayFactors)
+            ? json.data.liveBomWeekdayFactors
+            : undefined,
+          weekdayNote: String(json.data.liveBomWeekdayNote || ''),
         });
         const loaded: SheetRow[] = json.data.rows.map((r: any) => {
           const pack = r.packUnit || r.packUnitAudit || 0;
@@ -1469,6 +1479,7 @@ export const MatOrderDayView: React.FC = () => {
         confirmedDayFlags,
         arrivalMode: 'afternoon',
         usageMultiplier: 1.0,
+        weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
         horizonDays: 10,
       });
       if (sim.shortageCount > 0) {
@@ -1482,7 +1493,7 @@ export const MatOrderDayView: React.FC = () => {
       return a.sim.minBeforeDeliveryBags - b.sim.minBeforeDeliveryBags;
     });
     return { entries, totalScanned: baseDayRows.length };
-  }, [baseDayRows, getItemWeekSimInputs, simStartDate, weekDates]);
+  }, [baseDayRows, getItemWeekSimInputs, simStartDate, weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
 
   const virtual10DayPlans = useMemo(() => {
     if (!showShortageScanModal) return [];
@@ -1495,12 +1506,13 @@ export const MatOrderDayView: React.FC = () => {
         horizonDays: 10,
         arrivalMode: 'afternoon',
         usageMultiplier: 1.0,
+        weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
         safetyBufferDays: 0.5,
       });
       plans.push({ row: r, plan });
     }
     return plans;
-  }, [showShortageScanModal, baseDayRows, simStartDate]);
+  }, [showShortageScanModal, baseDayRows, simStartDate, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
 
   const cutoffSlotSummary = useMemo(() => {
     const counts: Record<Exclude<CutoffSlotKey, 'all'>, { total: number; pending: number; hasUrgent: boolean; hasOverdue: boolean }> = {
@@ -7525,6 +7537,8 @@ export const MatOrderDayView: React.FC = () => {
             weekDates={weekDates}
             unconfirmedWeekBoxes={simInputs.unconfirmedWeekBoxes}
             confirmedDayFlags={simInputs.confirmedDayFlags}
+            weekdayFactors={liveBomMeta.weekdayFactors}
+            weekdayNote={liveBomMeta.weekdayNote}
             onApplyDayBoxes={handleApplySimDayBoxes}
           />
         );
@@ -7536,6 +7550,9 @@ export const MatOrderDayView: React.FC = () => {
         entries={shortageScanData.entries}
         virtualPlans={virtual10DayPlans}
         totalScanned={shortageScanData.totalScanned}
+        useWeekdayPattern={simUseWeekdayPattern}
+        onToggleWeekdayPattern={setSimUseWeekdayPattern}
+        weekdayNote={liveBomMeta.weekdayNote}
         onOpenItemSim={(rowId) => setSimTargetRowId(rowId)}
         onApplySingleFix={(entry) => {
           const fix = entry.sim.recommendedFix;

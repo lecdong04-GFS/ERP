@@ -22,6 +22,9 @@ interface AllItemsShortageModalProps {
   entries: ShortageScanEntry[];
   virtualPlans?: VirtualPlanEntry[];
   totalScanned: number;
+  useWeekdayPattern?: boolean;
+  onToggleWeekdayPattern?: (val: boolean) => void;
+  weekdayNote?: string;
   onOpenItemSim: (rowId: number) => void;
   onApplySingleFix: (entry: ShortageScanEntry) => void;
   onApplyAllFixable: () => void;
@@ -33,6 +36,9 @@ export function AllItemsShortageModal({
   entries,
   virtualPlans = [],
   totalScanned,
+  useWeekdayPattern = true,
+  onToggleWeekdayPattern,
+  weekdayNote,
   onOpenItemSim,
   onApplySingleFix,
   onApplyAllFixable,
@@ -138,6 +144,20 @@ export function AllItemsShortageModal({
             </div>
           </div>
           <div className="flex items-center gap-2">
+            {onToggleWeekdayPattern && (
+              <button
+                type="button"
+                onClick={() => onToggleWeekdayPattern(!useWeekdayPattern)}
+                title={weekdayNote || '최근 14일 요일별 수주 비중 반영 여부'}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                  useWeekdayPattern
+                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                    : 'bg-slate-700 text-slate-200 hover:bg-slate-600'
+                }`}
+              >
+                {useWeekdayPattern ? '요일별 패턴 ON' : '오늘 100% 고정'}
+              </button>
+            )}
             <div className="inline-flex rounded-lg bg-slate-800 p-0.5 text-xs font-bold">
               <button
                 type="button"
