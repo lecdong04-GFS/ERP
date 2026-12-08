@@ -61,6 +61,10 @@ const rawAliases: Array<[string, string]> = [
   ['바코드60*35(도시락)(청색)', '60*35 청색(도시락) 4000장 (20롤*1박스)'],
   ['[냉동]알찬소시지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['[냉동]실속 소세지전(1kg*6ea) (1봉=43ea)', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['[냉동]실속소시지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['[냉동]실속소세지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['사옹원)실속소시지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['사옹원)실속소세지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['두부구이&김치제육(1000)', '두부김치제육 (1000)'],
   ['제철맞은)여수갓김치참치김밥 500매*12봉', '제철맞은)여수갓김치참치김밥'],
   ['[냉장]간편맛살 1.2KG', '[냉장] 게맛살(1.2kg*10봉)'],
@@ -72,9 +76,15 @@ const ALIAS_MAP = new Map<string, string>(
   rawAliases.map(([from, to]) => [strictNormName(from), strictNormName(to)]),
 );
 
+const ALCHAN_SAUSAGE_JEON_KEY = strictNormName('[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)');
+
 export function canonNormName(s: unknown): string {
   const k = strictNormName(s);
-  return ALIAS_MAP.get(k) || k;
+  if (ALIAS_MAP.has(k)) return ALIAS_MAP.get(k)!;
+  if (k.includes('실속소시지전') || k.includes('실속소세지전')) {
+    return ALCHAN_SAUSAGE_JEON_KEY;
+  }
+  return k;
 }
 
 export function normName(s: unknown): string {
