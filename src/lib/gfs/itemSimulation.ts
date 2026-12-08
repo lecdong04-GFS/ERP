@@ -391,3 +391,214 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     earliestPossibleArrivalDate,
   };
 }
+
+export interface VirtualOrderEvent {
+  orderDate: string;
+  orderWeekday: string;
+  arrivalDate: string;
+  arrivalWeekday: string;
+  boxes: number;
+  bags: number;
+  estAmount: number;
+  coveredUntilDate: string;
+}
+
+export interface VirtualOrderPlanResult {
+  days: ItemSimulationDay[];
+  orders: VirtualOrderEvent[];
+  totalOrderBoxes: number;
+  totalOrderAmount: number;
+  shortageCount: number;
+  warningCount: number;
+  firstShortageDate: string | null;
+  minBeforeDeliveryBags: number;
+  minClosingBags: number;
+  avgRemainingDays: number;
+  maxRemainingDays: number;
+  endRemainingDays: number;
+}
+
+export interface SimulateVirtualOrderPlanParams {
+  row: SheetRowInput;
+  startDate: string;
+  horizonDays?: number;
+  arrivalMode?: SimulationArrivalMode;
+  usageMultiplier?: number;
+  safetyBufferDays?: number;
+  excludedPoIds?: number[];
+}
+
+/**
+ * 10일간 현재 발주 룰(발주요일·납품요일·리드타임·오후입고·365일 소진) 안에서
+ * 쇼트 없이 안전하면서도 과잉 발주하지 않는 가상 최적 발주 시뮬레이션
+ */
+export function simulateVirtualOrderPlan(
+  params: SimulateVirtualOrderPlanParams
+): VirtualOrderPlanResult {
+  const {
+    row,
+    startDate,
+    horizonDays = 10,
+    arrivalMode = 'afternoon',
+    usageMultiplier = 1.0,
+    safetyBufferDays = 0.5,
+    excludedPoIds = [],
+  } = params;
+
+  const packUnit = Math.max(1, Number(row.packUnit) || 1);
+  const dailyUsage = Math.max(0, Number(row.dailyUsage) || 0);
+  const expectedUsageBags = Math.max(0, Math.round(dailyUsage * usageMultiplier));
+  const bagPrice = Math.max(0, Number(row.bagPrice) || 0);
+  const leadDays =
+    row.leadDays && row.leadDays > 0 ? row.leadDays : parseLeadTimeDays(row.orderCycle);
+  const arrivalMask = parseDeliveryDays(row.supplier || '', row.orderDay);
+  const allowedOrderDays = getOrderAllowedDays(
+    row.supplier || '',
+    row.orderDay,
+    row.orderCycle,
+    leadDays
+  );
+
+  const openingStartBags = Math.max(
+    0,
+    (Number(row.currentStock) || 0) - (Number(row.consumedSinceSnap) || 0)
+  );
+
+  const excludedSet = new Set(excludedPoIds);
+  const poMap = new Map<string, number>();
+  for (const po of row.pendingDetails || []) {
+    if (excludedSet.has(po.purchaseOrderId)) continue;
+    const boxes = toPoBoxes(po, packUnit);
+    if (boxes <= 0) continue;
+    const rawDeliv = normalizeDateYmd(po.deliveryDate);
+    const effDate = rawDeliv && rawDeliv >= startDate ? rawDeliv : startDate;
+    poMap.set(effDate, (poMap.get(effDate) || 0) + boxes);
+  }
+
+  const virtualPlannedMap = new Map<string, number>();
+  const orders: VirtualOrderEvent[] = [];
+
+  if (expectedUsageBags > 0) {
+    const safetyFloorBags = Math.round(expectedUsageBags * Math.max(0, safetyBufferDays));
+    const hasAllowedOrderDay = allowedOrderDays.some(Boolean);
+    const orderSlots: Array<{ orderDate: string; arrivalDate: string; dayOffset: number }> = [];
+
+    for (let d = 0; d < horizonDays + 14; d++) {
+      const od = addDaysYmd(startDate, d);
+      const dow = getMon0Dow(od);
+      const isAllowed = hasAllowedOrderDay ? Boolean(allowedOrderDays[dow]) : dow < 5;
+      if (!isAllowed) continue;
+      const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
+      if (arr) {
+        orderSlots.push({ orderDate: od, arrivalDate: arr, dayOffset: d });
+      }
+    }
+
+    for (let idx = 0; idx < orderSlots.length; idx++) {
+      const slot = orderSlots[idx];
+      if (slot.dayOffset >= horizonDays) break;
+
+      // 다음 '서로 다른 입고일'을 갖는 발주 슬롯 탐색
+      let nextArrivalDate = addDaysYmd(slot.arrivalDate, 2);
+      for (let j = idx + 1; j < orderSlots.length; j++) {
+        if (orderSlots[j].arrivalDate > slot.arrivalDate) {
+          nextArrivalDate = orderSlots[j].arrivalDate;
+          break;
+        }
+      }
+
+      // startDate부터 nextArrivalDate까지 시뮬레이션하여 이 구간 최소 여유량 확인
+      const simSpanDays = Math.max(
+        horizonDays,
+        Math.round(
+          (new Date(`${nextArrivalDate}T00:00:00Z`).getTime() -
+            new Date(`${startDate}T00:00:00Z`).getTime()) /
+            86400000
+        ) + 1
+      );
+
+      const probe = runCoreSimulation({
+        openingStartBags,
+        dailyUsage,
+        packUnit,
+        startDate,
+        horizonDays: simSpanDays,
+        arrivalMask,
+        poMap,
+        plannedMap: virtualPlannedMap,
+        arrivalMode,
+        usageMultiplier,
+      });
+
+      let minMargin = Number.POSITIVE_INFINITY;
+      for (const day of probe.days) {
+        if (arrivalMode === 'afternoon') {
+          if (day.date > slot.arrivalDate && day.date <= nextArrivalDate) {
+            const margin = day.beforeDeliveryBags - safetyFloorBags;
+            if (margin < minMargin) minMargin = margin;
+          }
+        } else {
+          if (day.date >= slot.arrivalDate && day.date < nextArrivalDate) {
+            const margin = day.closingBags - safetyFloorBags;
+            if (margin < minMargin) minMargin = margin;
+          }
+        }
+      }
+
+      if (Number.isFinite(minMargin) && minMargin < 0) {
+        const deficitBags = -minMargin;
+        const boxes = Math.ceil(deficitBags / packUnit);
+        if (boxes > 0) {
+          virtualPlannedMap.set(
+            slot.arrivalDate,
+            (virtualPlannedMap.get(slot.arrivalDate) || 0) + boxes
+          );
+          const bags = Math.round(boxes * packUnit);
+          orders.push({
+            orderDate: slot.orderDate,
+            orderWeekday: getWeekdayCharYmd(slot.orderDate),
+            arrivalDate: slot.arrivalDate,
+            arrivalWeekday: getWeekdayCharYmd(slot.arrivalDate),
+            boxes,
+            bags,
+            estAmount: Math.round(bags * bagPrice),
+            coveredUntilDate: nextArrivalDate,
+          });
+        }
+      }
+    }
+  }
+
+  const finalSim = runCoreSimulation({
+    openingStartBags,
+    dailyUsage,
+    packUnit,
+    startDate,
+    horizonDays,
+    arrivalMask,
+    poMap,
+    plannedMap: virtualPlannedMap,
+    arrivalMode,
+    usageMultiplier,
+  });
+
+  const totalOrderBoxes = orders.reduce((s, o) => s + o.boxes, 0);
+  const totalOrderAmount = orders.reduce((s, o) => s + o.estAmount, 0);
+  const remDaysList = finalSim.days.map((d) => d.remainingDays);
+  const avgRemainingDays =
+    remDaysList.length > 0
+      ? Math.round((remDaysList.reduce((s, v) => s + v, 0) / remDaysList.length) * 10) / 10
+      : 0;
+  const maxRemainingDays = remDaysList.length > 0 ? Math.max(...remDaysList) : 0;
+  const endRemainingDays = remDaysList.length > 0 ? remDaysList[remDaysList.length - 1] : 0;
+
+  return {
+    ...finalSim,
+    orders,
+    totalOrderBoxes,
+    totalOrderAmount,
+    avgRemainingDays,
+    maxRemainingDays,
+    endRemainingDays,
+  };
+}

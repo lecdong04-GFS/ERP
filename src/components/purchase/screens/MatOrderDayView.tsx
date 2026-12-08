@@ -83,9 +83,13 @@ import { ItemSimulationDrawer } from '@/components/purchase/modals/ItemSimulatio
 import {
   AllItemsShortageModal,
   type ShortageScanEntry,
+  type VirtualPlanEntry,
 } from '@/components/purchase/modals/AllItemsShortageModal';
 import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
-import { simulateItemInventory } from '@/lib/gfs/itemSimulation';
+import {
+  simulateItemInventory,
+  simulateVirtualOrderPlan,
+} from '@/lib/gfs/itemSimulation';
 import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
   planSplitDeliveries,
@@ -1479,6 +1483,24 @@ export const MatOrderDayView: React.FC = () => {
     });
     return { entries, totalScanned: baseDayRows.length };
   }, [baseDayRows, getItemWeekSimInputs, simStartDate, weekDates]);
+
+  const virtual10DayPlans = useMemo(() => {
+    if (!showShortageScanModal) return [];
+    const plans: VirtualPlanEntry[] = [];
+    for (const { r } of baseDayRows) {
+      if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0)) continue;
+      const plan = simulateVirtualOrderPlan({
+        row: r,
+        startDate: simStartDate,
+        horizonDays: 10,
+        arrivalMode: 'afternoon',
+        usageMultiplier: 1.0,
+        safetyBufferDays: 0.5,
+      });
+      plans.push({ row: r, plan });
+    }
+    return plans;
+  }, [showShortageScanModal, baseDayRows, simStartDate]);
 
   const cutoffSlotSummary = useMemo(() => {
     const counts: Record<Exclude<CutoffSlotKey, 'all'>, { total: number; pending: number; hasUrgent: boolean; hasOverdue: boolean }> = {
@@ -7505,6 +7527,7 @@ export const MatOrderDayView: React.FC = () => {
         open={showShortageScanModal}
         onClose={() => setShowShortageScanModal(false)}
         entries={shortageScanData.entries}
+        virtualPlans={virtual10DayPlans}
         totalScanned={shortageScanData.totalScanned}
         onOpenItemSim={(rowId) => setSimTargetRowId(rowId)}
         onApplySingleFix={(entry) => {
