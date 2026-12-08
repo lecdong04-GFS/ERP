@@ -63,6 +63,8 @@ const rawAliases: Array<[string, string]> = [
   ['[냉동]실속 소세지전(1kg*6ea) (1봉=43ea)', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['[냉동]실속소시지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['[냉동]실속소세지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['[냉동]실속소시전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
+  ['실속소시전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['사옹원)실속소시지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['사옹원)실속소세지전', '[냉동] 알찬소시지전 (1kg(20g*50ea) * 6pk)'],
   ['두부구이&김치제육(1000)', '두부김치제육 (1000)'],
@@ -81,7 +83,12 @@ const ALCHAN_SAUSAGE_JEON_KEY = strictNormName('[냉동] 알찬소시지전 (1kg
 export function canonNormName(s: unknown): string {
   const k = strictNormName(s);
   if (ALIAS_MAP.has(k)) return ALIAS_MAP.get(k)!;
-  if (k.includes('실속소시지전') || k.includes('실속소세지전')) {
+  if (
+    k.includes('실속소시지전') ||
+    k.includes('실속소세지전') ||
+    k.includes('실속소시전') ||
+    k.includes('실속소세전')
+  ) {
     return ALCHAN_SAUSAGE_JEON_KEY;
   }
   return k;
