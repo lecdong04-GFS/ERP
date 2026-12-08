@@ -82,6 +82,9 @@ const rawAliases: Array<[string, string]> = [
   ['가성비,칠리새우뚜껑', '가성비뚜껑 (100ea*4pk/box) [PP]'],
   ['가성비칠리새우뚜껑', '가성비뚜껑 (100ea*4pk/box) [PP]'],
   ['칠리새우뚜껑', '가성비뚜껑 (100ea*4pk/box) [PP]'],
+  ['혜자명불허전용기(600ea)', '혜자)명불허전용기 (150ea*4pk/box)'],
+  ['혜자)명불허전용기(600ea)', '혜자)명불허전용기 (150ea*4pk/box)'],
+  ['혜자명불허전용기', '혜자)명불허전용기 (150ea*4pk/box)'],
 ];
 
 const ALIAS_MAP = new Map<string, string>(
