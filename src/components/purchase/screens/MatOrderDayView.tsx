@@ -3533,17 +3533,17 @@ export const MatOrderDayView: React.FC = () => {
           )}
         </div>
 
-        {/* 우측 상단 액션: 핵심 CTA 2개 + 보조 도구 드롭다운으로 깔끔하게 정리 */}
-        <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
+        {/* 우측 상단 액션: Primary CTA + 바구니 + 통합 유틸리티 그룹 */}
+        <div className="flex flex-wrap items-center gap-2 whitespace-nowrap">
           {mainMode === 'order' ? (
             <>
               <button
                 type="button"
                 onClick={handleSaveDay}
                 disabled={isSaving || (stagedTotals.count === 0 && dayTotals.boxes <= 0)}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[13.5px] font-black shadow-2xs transition cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 h-8.5 px-3.5 rounded-xl text-[13px] font-bold shadow-2xs transition cursor-pointer whitespace-nowrap ${
                   stagedTotals.count > 0 || dayTotals.boxes > 0
-                    ? 'bg-blue-700 hover:bg-blue-800 text-white active:scale-98'
+                    ? 'bg-blue-600 hover:bg-blue-700 text-white active:scale-98'
                     : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                 }`}
                 title={
@@ -3557,9 +3557,9 @@ export const MatOrderDayView: React.FC = () => {
                 }
               >
                 {stagedTotals.count === 0 && dayTotals.boxes <= 0 && confirmedPoList.length > 0 ? (
-                  <CheckCircle2 className="w-4 h-4 stroke-[2.5] text-emerald-500" />
+                  <CheckCircle2 className="w-4 h-4 stroke-[2.2] text-emerald-500" />
                 ) : (
-                  <Save className="w-4 h-4 stroke-[2.5]" />
+                  <Save className="w-4 h-4 stroke-[2.2]" />
                 )}
                 <span>
                   {isSaving
@@ -3577,17 +3577,17 @@ export const MatOrderDayView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowBasketModal(true)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 h-8.5 px-3 rounded-xl border text-[12.5px] font-bold transition cursor-pointer whitespace-nowrap ${
                   stagedTotals.count > 0
                     ? 'bg-slate-900 hover:bg-slate-800 border-slate-900 text-white shadow-2xs'
-                    : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
+                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
                 }`}
                 title="검색·거래처·요일별로 담아둔 발주 목록을 한눈에 확인하고 수량을 최종 검토합니다."
               >
-                <ShoppingCart className="w-4 h-4" />
+                <ShoppingCart className="w-3.5 h-3.5" />
                 <span>바구니</span>
                 <span
-                  className={`px-1.5 py-[1px] rounded-full text-[11.5px] font-mono font-bold ${
+                  className={`px-1.5 py-[1px] rounded-full text-[11px] font-mono font-bold ${
                     stagedTotals.count > 0 ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                   }`}
                 >
@@ -3595,95 +3595,103 @@ export const MatOrderDayView: React.FC = () => {
                 </span>
               </button>
 
-              <div className="relative" ref={printMenuRef}>
+              {/* 통합 보조 유틸리티 바 (쇼트 점검 | 검토표 PDF | 도구) */}
+              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50/70 p-0.5 gap-0.5">
                 <button
                   type="button"
                   onClick={() => setShowShortageScanModal(true)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
-                    shortageScanData.entries.length > 0
-                      ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-800'
-                      : 'bg-slate-50 hover:bg-slate-100 border-slate-300 text-slate-700'
-                  }`}
+                  className="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[12.5px] font-semibold text-slate-700 hover:bg-white hover:text-slate-900 hover:shadow-2xs transition cursor-pointer whitespace-nowrap"
                   title="오후 입고 기준으로 향후 10일간 쇼트 위험이 있는 품목을 일괄 점검합니다."
                 >
-                  <ShieldAlert className="w-4 h-4" />
-                  <span>10일 쇼트 점검</span>
+                  <ShieldAlert
+                    className={`w-3.5 h-3.5 ${
+                      shortageScanData.entries.length > 0 ? 'text-rose-500' : 'text-slate-500'
+                    }`}
+                  />
+                  <span>쇼트 점검</span>
                   {shortageScanData.entries.length > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[11px] font-extrabold">
+                    <span className="px-1.5 py-[0.5px] rounded-full bg-rose-500 text-white text-[10.5px] font-mono font-bold">
                       {shortageScanData.entries.length}
                     </span>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowPrintMenu((v) => !v)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
-                    showPrintMenu
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
-                  }`}
-                  title="마감시간 체크리스트 · 입고일별 D-1/D-2 캘린더 · 거래처 매칭표 · 결재란이 포함된 검토표를 인쇄/PDF 저장합니다."
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>검토표 PDF</span>
-                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showPrintMenu ? 'rotate-180' : ''}`} />
-                </button>
-                {showPrintMenu && (
-                  <div className="absolute right-0 mt-1.5 w-72 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50 text-[13px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPrintMenu(false);
-                        handlePrintReviewSheet('today');
-                      }}
-                      className="w-full px-3 py-2 text-left hover:bg-emerald-50 cursor-pointer"
-                    >
-                      <div className="font-bold text-emerald-800">① 오늘 발주 결재용</div>
-                      <div className="text-[11.5px] text-slate-500 leading-snug">
-                        마감시간 체크리스트 · 입고일별 D-1/D-2 · 거래처 매칭표 · 긴급 결품 · 오늘 발주 품목
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPrintMenu(false);
-                        handlePrintReviewSheet('weekly');
-                      }}
-                      className="w-full px-3 py-2 text-left hover:bg-blue-50 cursor-pointer"
-                    >
-                      <div className="font-bold text-blue-800">② 주간 전품목 검토용</div>
-                      <div className="text-[11.5px] text-slate-500 leading-snug">
-                        위 내용 + 주간 발주 전품목(월~금) + 재고충분·미발주 품목 전수 점검
-                      </div>
-                    </button>
-                    <div className="my-1 border-t border-slate-100" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowPrintMenu(false);
-                        handlePrintOrderReview();
-                      }}
-                      className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-600 text-[12px] cursor-pointer"
-                    >
-                      (기존) 품목별 판단근거 검토표
-                    </button>
-                  </div>
-                )}
-              </div>
-              <div className="relative" ref={moreActionsRef}>
-                <button
-                  type="button"
-                  onClick={() => setShowMoreActions((v) => !v)}
-                  className={`flex items-center gap-1 px-3 py-1.5 rounded-xl border text-[13px] font-bold transition cursor-pointer whitespace-nowrap ${
-                    showMoreActions
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white hover:bg-slate-50 border-slate-300 text-slate-700'
-                  }`}
-                  title="전송·인쇄·엑셀·휴면/복구함·새로고침 등 보조 도구"
-                >
-                  <span>도구</span>
-                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
-                </button>
+
+                <span className="h-4 w-px bg-slate-200" />
+
+                <div className="relative" ref={printMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrintMenu((v) => !v)}
+                    className={`inline-flex items-center gap-1 h-7.5 px-2.5 rounded-lg text-[12.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      showPrintMenu
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-700 hover:bg-white hover:text-slate-900 hover:shadow-2xs'
+                    }`}
+                    title="마감시간 체크리스트 · 입고일별 D-1/D-2 캘린더 · 거래처 매칭표 · 결재란이 포함된 검토표를 인쇄/PDF 저장합니다."
+                  >
+                    <Printer className="w-3.5 h-3.5 text-slate-500" />
+                    <span>검토표 PDF</span>
+                    <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${showPrintMenu ? 'rotate-180' : ''}`} />
+                  </button>
+                  {showPrintMenu && (
+                    <div className="absolute right-0 mt-1.5 w-72 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50 text-[13px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPrintMenu(false);
+                          handlePrintReviewSheet('today');
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-emerald-50 cursor-pointer"
+                      >
+                        <div className="font-bold text-emerald-800">① 오늘 발주 결재용</div>
+                        <div className="text-[11.5px] text-slate-500 leading-snug">
+                          마감시간 체크리스트 · 입고일별 D-1/D-2 · 거래처 매칭표 · 긴급 결품 · 오늘 발주 품목
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPrintMenu(false);
+                          handlePrintReviewSheet('weekly');
+                        }}
+                        className="w-full px-3 py-2 text-left hover:bg-blue-50 cursor-pointer"
+                      >
+                        <div className="font-bold text-blue-800">② 주간 전품목 검토용</div>
+                        <div className="text-[11.5px] text-slate-500 leading-snug">
+                          위 내용 + 주간 발주 전품목(월~금) + 재고충분·미발주 품목 전수 점검
+                        </div>
+                      </button>
+                      <div className="my-1 border-t border-slate-100" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowPrintMenu(false);
+                          handlePrintOrderReview();
+                        }}
+                        className="w-full px-3 py-1.5 text-left hover:bg-slate-50 text-slate-600 text-[12px] cursor-pointer"
+                      >
+                        (기존) 품목별 판단근거 검토표
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <span className="h-4 w-px bg-slate-200" />
+
+                <div className="relative" ref={moreActionsRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowMoreActions((v) => !v)}
+                    className={`inline-flex items-center gap-1 h-7.5 px-2.5 rounded-lg text-[12.5px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                      showMoreActions
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-700 hover:bg-white hover:text-slate-900 hover:shadow-2xs'
+                    }`}
+                    title="전송·엑셀·크게보기·휴면/복구함·새로고침 등 보조 도구"
+                  >
+                    <span>도구</span>
+                    <ChevronDown className={`w-3 h-3 text-slate-400 transition-transform ${showMoreActions ? 'rotate-180' : ''}`} />
+                  </button>
                 {showMoreActions && (
                   <div className="absolute right-0 mt-1.5 w-52 bg-white rounded-xl border border-slate-200 shadow-lg py-1.5 z-50 text-[13px]">
                     <button
@@ -3696,17 +3704,6 @@ export const MatOrderDayView: React.FC = () => {
                     >
                       <Send className="w-3.5 h-3.5 text-slate-500" />
                       <span>발주 전송 모음</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreActions(false);
-                        handlePrintOrderReview();
-                      }}
-                      className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-emerald-50 text-emerald-700 font-bold cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>검토표 PDF 인쇄</span>
                     </button>
                     <button
                       type="button"
@@ -3795,6 +3792,7 @@ export const MatOrderDayView: React.FC = () => {
                     </button>
                   </div>
                 )}
+              </div>
               </div>
             </>
           ) : (
