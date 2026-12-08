@@ -72,6 +72,7 @@ const rawAliases: Array<[string, string]> = [
   ['[냉장]간편맛살 1.2KG', '[냉장] 게맛살(1.2kg*10봉)'],
   ['간편맛살 1.2KG', '[냉장] 게맛살(1.2kg*10봉)'],
   ['[냉장] 우엉채 (3kg×5pk)-반찬단지', '[냉장]김밥용우엉조림(3mm)_리테일'],
+  ['[냉장]건새우복음(냉장)BOX(1KG*10EA)', '[냉장]건새우볶음(냉장)BOX(1kg*10ea)'],
 ];
 
 const ALIAS_MAP = new Map<string, string>(
