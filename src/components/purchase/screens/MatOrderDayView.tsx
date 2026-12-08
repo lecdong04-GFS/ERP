@@ -4953,9 +4953,9 @@ export const MatOrderDayView: React.FC = () => {
                     <col className="w-[2.4%]" />
                     <col className="w-[2.4%]" />
                     <col className="w-[7.5%]" />
-                    <col className="w-[10.5%]" />
-                    <col className="w-[18.5%]" />
-                    <col className="w-[5.5%]" />
+                    <col className="w-[9.0%]" />
+                    <col className="w-[17.0%]" />
+                    <col className="w-[8.5%]" />
                     <col className="w-[7.2%]" />
                     <col className="w-[5.5%]" />
                     <col className="w-[7.0%]" />
@@ -4992,9 +4992,9 @@ export const MatOrderDayView: React.FC = () => {
                       <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">채널·마감시각</span>
                     </th>
                     <th className="py-2.5 px-2">품목명</th>
-                    <th className="py-2.5 px-0.5 text-center">
+                    <th className="py-2.5 px-1 text-center">
                       패턴·창고
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">납품·보관</span>
+                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">납품·입고일</span>
                     </th>
                     <th className="py-2.5 px-1.5 text-right bg-slate-50 text-slate-800">
                       가용재고
@@ -5385,11 +5385,25 @@ export const MatOrderDayView: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* 발주요일 · 입고예정 · 보관창고 */}
-                          <td className="py-1.5 px-1 text-center">
-                            <span className="inline-block px-1.5 py-0.5 rounded-full text-[11.5px] 2xl:text-[12px] font-bold border leading-tight bg-slate-100 text-slate-700 border-slate-200">
-                              {pattern}
-                            </span>
+                          {/* 발주요일 · 보관창고 · 입고예정 */}
+                          <td className="py-2 px-1.5 text-center align-middle">
+                            {/* 1행: 발주패턴 + 보관창고 */}
+                            <div className="inline-flex flex-wrap items-center justify-center gap-1">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold border leading-tight bg-slate-100 text-slate-800 border-slate-200 whitespace-nowrap">
+                                {pattern}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold border leading-tight whitespace-nowrap ${
+                                  (r.warehouse || '').includes('냉동')
+                                    ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                    : (r.warehouse || '').includes('냉장')
+                                      ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                      : 'bg-amber-50/70 text-amber-800 border-amber-200/80'
+                                }`}
+                              >
+                                {r.warehouse || '-'}
+                              </span>
+                            </div>
                             {(() => {
                               const baseYmd = m.targetDayDate || currentDayDate || kstToday();
                               const {
@@ -5412,160 +5426,137 @@ export const MatOrderDayView: React.FC = () => {
                               const dow = getWeekdayCharYmd(activeDelivYmd);
                               const shortIn = mm && dd ? `${Number(mm)}/${Number(dd)}(${dow})` : activeDelivYmd;
                               const nextOrderDow = getWeekdayCharYmd(effectiveOrderYmd);
+                              const sp = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
+                              const hasAutoSplit = Boolean(sp && sp.isSplit && sp.legs.length >= 2);
+                              const stagedForRow = hasAutoSplit
+                                ? getStagedEntriesForRow(stagedOrders, currentDayDate, r.id)
+                                : [];
+                              const isSplitStaged = stagedForRow.length >= 2;
+                              const legsToShow = isSplitStaged
+                                ? stagedForRow.map((e) => ({
+                                    deliveryDate: e.deliveryDate || '',
+                                    weekday: getWeekdayCharYmd(e.deliveryDate || ''),
+                                    qty: e.qty,
+                                  }))
+                                : sp?.legs || [];
                               return (
-                                <>
-                                  <span
-                                    className={`block mt-0.5 px-1 py-[1px] rounded text-[10.5px] font-bold border whitespace-nowrap ${
+                                <div className="mt-1.5 flex flex-col items-center gap-1">
+                                  {/* 2행: 입고예정일 (클릭 시 희망입고일 직접 선택) */}
+                                  <div
+                                    className={`relative inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-bold border whitespace-nowrap transition cursor-pointer ${
                                       isCustomDeliv
-                                        ? 'text-violet-800 bg-violet-50 border-violet-300'
+                                        ? 'text-violet-800 bg-violet-50 border-violet-300 hover:bg-violet-100'
                                         : isNextOrderDay
-                                          ? 'text-amber-800 bg-amber-50 border-amber-200/90'
-                                          : 'text-blue-700 bg-blue-50 border-blue-200/80'
+                                          ? 'text-amber-800 bg-amber-50 border-amber-200 hover:bg-amber-100'
+                                          : 'text-blue-700 bg-blue-50 border-blue-200 hover:bg-blue-100'
                                     }`}
                                     title={
                                       isCustomDeliv
-                                        ? `사용자 지정 입고희망일: ${activeDelivYmd}(${dow}) (기본 리드타임: ${expectedInYmd})`
+                                        ? `사용자 지정 입고희망일: ${activeDelivYmd}(${dow}) (기본: ${expectedInYmd}) — 클릭하여 변경`
                                         : isNextOrderDay
-                                          ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
-                                          : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고예정 (${r.orderCycle || `D+${leadDays}`})`
+                                          ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고 (${r.orderCycle || `D+${leadDays}`}) — 클릭하여 희망일 변경`
+                                          : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고 (${r.orderCycle || `D+${leadDays}`}) — 클릭하여 희망일 변경`
                                     }
                                   >
-                                    {isCustomDeliv
-                                      ? `희망 · ${shortIn} 입고`
-                                      : isNextOrderDay
-                                        ? `${nextOrderDow}발주 · ${shortIn} 입고예정`
-                                        : `${r.orderCycle || `D+${leadDays}`} · ${shortIn} 입고예정`}
-                                  </span>
-                                  <input
-                                    type="date"
-                                    value={activeDelivYmd}
-                                    onChange={(e) => {
-                                      const val = e.target.value;
-                                      handleCustomDeliveryDateChange(
-                                        currentDayDate,
-                                        r.id,
-                                        val && val !== expectedInYmd ? val : ''
-                                      );
-                                    }}
-                                    title="입고희망날짜 직접 지정 (발주서 납기일 및 입고관리대장에 반영됩니다)"
-                                    className={`mt-0.5 w-[108px] px-1 py-[1px] rounded text-[10px] font-mono font-bold border text-center cursor-pointer focus:outline-none focus:ring-1 focus:ring-violet-400 ${
-                                      isCustomDeliv
-                                        ? 'bg-violet-50 text-violet-900 border-violet-300'
-                                        : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300'
-                                    }`}
-                                  />
-                                  {(() => {
-                                    const sp = splitConfig.enabled ? splitPlanResult.itemPlans[r.id] : undefined;
-                                    if (!sp || !sp.isSplit || sp.legs.length < 2) return null;
-                                    const stagedForRow = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
-                                    const isSplitStaged = stagedForRow.length >= 2;
-                                    const legsToShow = isSplitStaged
-                                      ? stagedForRow.map((e) => ({
-                                          deliveryDate: e.deliveryDate || '',
-                                          weekday: getWeekdayCharYmd(e.deliveryDate || ''),
-                                          qty: e.qty,
-                                        }))
-                                      : sp.legs;
-                                    return (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          isSplitStaged
-                                            ? handleMergeSingleSplit(r.id)
-                                            : handleStageSingleSplit(r.id)
-                                        }
-                                        title={
-                                          isSplitStaged
-                                            ? `${sp.reason}\n✅ 자동 분할 적용됨 (${legsToShow
-                                                .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
-                                                .join(' / ')})\n클릭하면 1회 입고로 합칩니다.`
-                                            : `${sp.reason}\n클릭하면 ${sp.legs
-                                                .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
-                                                .join(' / ')} 로 발주 바구니에 분할 담기됩니다.`
-                                        }
-                                        className={`mt-1 w-full px-1.5 py-0.5 rounded border text-[10px] font-bold text-left leading-tight cursor-pointer transition ${
-                                          isSplitStaged
-                                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-400'
-                                            : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
-                                        }`}
-                                      >
-                                        <div className="flex items-center justify-between gap-1">
-                                          <span className="font-black">
-                                            {isSplitStaged ? `✓ 분할 ${legsToShow.length}회` : `분할 ${sp.legs.length}회`}
-                                          </span>
-                                          <span
-                                            className={`text-[9.5px] font-black ${
-                                              isSplitStaged ? 'text-slate-600' : 'text-emerald-700'
-                                            }`}
-                                          >
-                                            {isSplitStaged ? '1회합치기' : '+담기'}
-                                          </span>
-                                        </div>
-                                        <div
-                                          className={`font-mono text-[9.5px] truncate ${
-                                            isSplitStaged ? 'text-emerald-900' : 'text-indigo-900'
-                                          }`}
-                                        >
-                                          {legsToShow
-                                            .map((l) => {
-                                              const [, lm, ld] = l.deliveryDate.split('-');
-                                              return `${Number(lm)}/${Number(ld)} ${l.qty}b`;
-                                            })
-                                            .join(' · ')}
-                                        </div>
-                                      </button>
-                                    );
-                                  })()}
-                                  {!m.isPastScheduledDeletion && (
+                                    <span>
+                                      {isCustomDeliv
+                                        ? `희망 ${shortIn}`
+                                        : isNextOrderDay
+                                          ? `${nextOrderDow}발주·${shortIn}`
+                                          : `${r.orderCycle || `D+${leadDays}`}·${shortIn}`}
+                                    </span>
+                                    <input
+                                      type="date"
+                                      value={activeDelivYmd}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        handleCustomDeliveryDateChange(
+                                          currentDayDate,
+                                          r.id,
+                                          val && val !== expectedInYmd ? val : ''
+                                        );
+                                      }}
+                                      aria-label={`${r.name} 입고희망일 지정`}
+                                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                    />
+                                  </div>
+
+                                  {/* 자동 분할입고 추천 배지 (해당 시에만) */}
+                                  {hasAutoSplit && sp && (
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        setManualSplitTarget({
-                                          rowId: r.id,
-                                          productId: r.productId,
-                                          name: r.name,
-                                          supplier: r.supplier,
-                                          packUnit: m.pack || r.packUnit || 1,
-                                          boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
-                                          baseDeliveryDate: activeDelivYmd || currentDayDate || kstToday(),
-                                          currentQty: Number(m.dayQty) || 0,
-                                          existingLegs:
-                                            rowStagedList.length >= 2
-                                              ? rowStagedList.map((e) => ({
-                                                  deliveryDate: e.deliveryDate || activeDelivYmd,
-                                                  qty: e.qty,
-                                                }))
-                                              : undefined,
-                                        })
+                                        isSplitStaged
+                                          ? handleMergeSingleSplit(r.id)
+                                          : handleStageSingleSplit(r.id)
                                       }
-                                      title="서로 다른 입고일로 나눠서 발주 입력 (예: 12/08 2박스 + 12/09 2박스)"
-                                      className={`mt-1 w-full px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
-                                        rowStagedList.length >= 2
-                                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
-                                          : 'bg-white hover:bg-slate-50 text-slate-500 hover:text-indigo-700 border-slate-200 hover:border-indigo-300'
+                                      title={
+                                        isSplitStaged
+                                          ? `${sp.reason}\n✅ 자동 분할 적용됨 (${legsToShow
+                                              .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
+                                              .join(' / ')})\n클릭하면 1회 입고로 합칩니다.`
+                                          : `${sp.reason}\n클릭하면 ${sp.legs
+                                              .map((l) => `${l.deliveryDate}(${l.weekday}) ${l.qty}b`)
+                                              .join(' / ')} 로 발주 바구니에 분할 담기됩니다.`
+                                      }
+                                      className={`w-full max-w-[136px] px-2 py-0.5 rounded-md border text-[11px] font-bold text-center leading-tight cursor-pointer transition ${
+                                        isSplitStaged
+                                          ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-400'
+                                          : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-300'
                                       }`}
                                     >
-                                      {rowStagedList.length >= 2
-                                        ? `분할 ${rowStagedList.length}건 담김 (${rowStagedList.reduce((s, e) => s + e.qty, 0)}b)`
-                                        : '+ 분할입고'}
+                                      {isSplitStaged ? `✓ 분할 ${legsToShow.length}회` : `분할추천 ${sp.legs.length}회`}
                                     </button>
                                   )}
+
+                                  {/* 3행: 분할입고 · 10일 시뮬 나란히 */}
                                   {!m.isPastScheduledDeletion && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setSimTargetRowId(r.id)}
-                                      title="오후 입고 기준으로 향후 10일 재고·쇼트 시뮬레이션을 확인합니다."
-                                      className="mt-1 w-full px-1.5 py-0.5 rounded text-[10px] font-bold border bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border-slate-200 hover:border-blue-300 transition cursor-pointer"
-                                    >
-                                      📊 10일 시뮬
-                                    </button>
+                                    <div className="inline-flex items-center justify-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setManualSplitTarget({
+                                            rowId: r.id,
+                                            productId: r.productId,
+                                            name: r.name,
+                                            supplier: r.supplier,
+                                            packUnit: m.pack || r.packUnit || 1,
+                                            boxPrice: m.boxPrice || calcBoxPrice(r.bagPrice, m.pack || r.packUnit || 1),
+                                            baseDeliveryDate: activeDelivYmd || currentDayDate || kstToday(),
+                                            currentQty: Number(m.dayQty) || 0,
+                                            existingLegs:
+                                              rowStagedList.length >= 2
+                                                ? rowStagedList.map((e) => ({
+                                                    deliveryDate: e.deliveryDate || activeDelivYmd,
+                                                    qty: e.qty,
+                                                  }))
+                                                : undefined,
+                                          })
+                                        }
+                                        title="서로 다른 입고일로 나눠서 발주 입력 (예: 12/08 2박스 + 12/09 2박스)"
+                                        className={`px-2 py-0.5 rounded-md text-[11.5px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                                          rowStagedList.length >= 2
+                                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                                            : 'bg-white hover:bg-slate-50 text-slate-600 hover:text-indigo-700 border-slate-200 hover:border-indigo-300'
+                                        }`}
+                                      >
+                                        {rowStagedList.length >= 2
+                                          ? `분할(${rowStagedList.length})`
+                                          : '분할'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSimTargetRowId(r.id)}
+                                        title="오후 입고 기준으로 향후 10일 재고·쇼트 시뮬레이션을 확인합니다."
+                                        className="px-2 py-0.5 rounded-md text-[11.5px] font-semibold border bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border-slate-200 hover:border-blue-300 transition cursor-pointer whitespace-nowrap"
+                                      >
+                                        시뮬
+                                      </button>
+                                    </div>
                                   )}
-                                </>
+                                </div>
                               );
                             })()}
-                            <span className="inline-block mt-0.5 px-1.5 py-[1px] rounded text-[11px] 2xl:text-[11.5px] font-semibold text-slate-500 bg-slate-50 border border-slate-200/80">
-                              {r.warehouse || '-'}
-                            </span>
                           </td>
 
                           {/* 현장 가용재고 (실재고 + 입고예정 - 당일예상소진) */}
