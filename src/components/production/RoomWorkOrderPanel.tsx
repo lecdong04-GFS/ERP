@@ -71,6 +71,14 @@ function fmtNum(n: number): string {
   return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+function getCondensedStyle(text: string): React.CSSProperties {
+  const len = (text || '').length;
+  if (len <= 13) return { whiteSpace: 'nowrap' };
+  if (len <= 16) return { whiteSpace: 'nowrap', letterSpacing: '-0.05em', transform: 'scaleX(0.92)', transformOrigin: 'left center', display: 'inline-block' };
+  if (len <= 20) return { whiteSpace: 'nowrap', letterSpacing: '-0.06em', transform: 'scaleX(0.84)', transformOrigin: 'left center', display: 'inline-block' };
+  return { whiteSpace: 'nowrap', letterSpacing: '-0.07em', transform: 'scaleX(0.75)', transformOrigin: 'left center', display: 'inline-block' };
+}
+
 export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [data, setData] = useState<RoomWorkOrderResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -532,8 +540,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .ing-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #94a3b8; }
     .ing-row:first-child { padding-top: 0; }
     .ing-row:last-child { padding-bottom: 0; border-bottom: none; }
-    .ing-left { min-width: 0; }
-    .ing-name { font-size: 13.5px; font-weight: 800; color: #000000; }
+    .ing-left { min-width: 0; flex: 1; overflow: hidden; }
+    .ing-name { font-size: 13.5px; font-weight: 800; color: #000000; white-space: nowrap; display: inline-block; transform-origin: left center; letter-spacing: -0.04em; }
     .ing-qty { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
     .ing-qty b { font-size: 14.5px; font-weight: 900; color: #000000; }
     .ing-unit { font-size: 12px; font-weight: 700; color: #1e293b; }
@@ -559,7 +567,21 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     </div>
   </div>
   ${bodyHtml.replace('<table>', '<table class="main-table">')}
-  <script>window.onload = function(){ window.print(); };</script>
+  <script>
+    window.onload = function(){
+      document.querySelectorAll('.ing-name').forEach(function(el){
+        var parent = el.parentElement;
+        if (!parent) return;
+        var avail = parent.clientWidth;
+        var sw = el.scrollWidth;
+        if (avail > 0 && sw > avail) {
+          var ratio = Math.max(0.65, (avail / sw) * 0.98);
+          el.style.transform = 'scaleX(' + ratio.toFixed(3) + ')';
+        }
+      });
+      window.print();
+    };
+  </script>
 </body>
 </html>`;
 
@@ -1418,9 +1440,11 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                         key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`}
                                         className="flex items-baseline justify-between gap-2 py-1 first:pt-0 last:pb-0"
                                       >
-                                        <div className="min-w-0">
-                                          <div className="text-[13.5px] font-extrabold text-black">{ing.name}</div>
-                                          <div className="text-[11.5px] font-semibold text-slate-600">
+                                        <div className="min-w-0 flex-1 overflow-hidden">
+                                          <div className="text-[13.5px] font-extrabold text-black" style={getCondensedStyle(ing.name)}>
+                                            {ing.name}
+                                          </div>
+                                          <div className="text-[11.5px] font-semibold text-slate-600 whitespace-nowrap">
                                             └ {ing.fromGyeName}
                                           </div>
                                         </div>
