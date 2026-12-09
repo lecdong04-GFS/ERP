@@ -305,42 +305,51 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
   const handlePrint = () => {
     if (!data) return;
+    const isSingleRoom = !isWarehouseMode && !isGlobalSearch && selectedGyeKey !== 'ALL';
+    const isSingleWh = isWarehouseMode && selectedWhKey !== 'ALL';
+
     const titleSuffix = isWarehouseMode
-      ? selectedWhKey === 'ALL'
-        ? '보관고별 원재료 불출지시서'
-        : `${selectedWhKey.split('::')[1]} 불출지시서`
+      ? isSingleWh
+        ? `${selectedWhKey.split('::')[1]} 불출지시서`
+        : '보관고별 원재료 불출지시서'
       : isGlobalSearch
         ? `전체 실 검색 결과 ("${search.trim()}")`
-        : selectedGyeKey === 'ALL'
-          ? `${selectedGroup} 실별 작업지시서`
-          : `${selectedGyeKey.split('::')[1]} 작업지시서`;
+        : isSingleRoom
+          ? `${selectedGyeKey.split('::')[1]} 작업지시서`
+          : `${selectedGroup} 작업지시서`;
 
     const bodyHtml = isWarehouseMode
       ? `<table>
           <thead>
             <tr>
-              <th style="width:5%">순번</th>
-              <th style="width:13%">출고 보관고</th>
-              <th style="width:14%">불출 대상 실</th>
-              <th style="width:24%">원재료명</th>
-              <th style="width:8%">2편</th>
-              <th style="width:8%">1편</th>
-              <th style="width:10%">총 불출량</th>
-              <th style="width:18%">불출시간 / 확인 (수기)</th>
+              <th style="width:6%">순번</th>
+              ${isSingleWh ? '' : '<th style="width:14%">출고 보관고</th>'}
+              <th style="width:${isSingleWh ? '18%' : '15%'}">불출 대상 실</th>
+              <th style="width:${isSingleWh ? '32%' : '26%'}">원재료명</th>
+              <th style="width:9%">2편</th>
+              <th style="width:9%">1편</th>
+              <th style="width:12%">총 불출량</th>
+              <th style="width:${isSingleWh ? '14%' : '14%'}">불출확인 (수기)</th>
             </tr>
           </thead>
           <tbody>
             ${filteredWarehouseIssues
               .map(
                 (w, i) => `<tr>
-                  <td style="text-align:center;font-weight:700">${i + 1}</td>
-                  <td>${escapeHtml(w.warehouseCode ? `${w.warehouseCode} : ${w.warehouseName}` : w.warehouseName)}</td>
-                  <td>${escapeHtml(w.targetGyeName)}</td>
-                  <td style="text-align:left;font-weight:600">${escapeHtml(w.name)}</td>
-                  <td style="text-align:right">${fmtNum(w.shift2Qty)}</td>
-                  <td style="text-align:right">${fmtNum(w.shift1Qty)}</td>
-                  <td style="text-align:right;font-weight:700">${fmtNum(w.totalQty)} ${escapeHtml(w.unit)}</td>
-                  <td style="height:24px;color:#94a3b8;font-size:10px">시각: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; / 확인:</td>
+                  <td class="seq">${i + 1}</td>
+                  ${isSingleWh ? '' : `<td class="room-cell">${escapeHtml(w.warehouseName)}</td>`}
+                  <td class="room-cell">${escapeHtml(w.targetGyeName)}</td>
+                  <td class="item-cell">
+                    <div class="item-name">${escapeHtml(w.name)}</div>
+                  </td>
+                  <td class="num">${fmtNum(w.shift2Qty)}</td>
+                  <td class="num">${fmtNum(w.shift1Qty)}</td>
+                  <td class="qty-total">${fmtNum(w.totalQty)} <span class="unit">${escapeHtml(w.unit)}</span></td>
+                  <td class="handwrite">
+                    <div>□ 완료</div>
+                    <div>시각: ___:___</div>
+                    <div>확인: _______</div>
+                  </td>
                 </tr>`
               )
               .join('')}
@@ -349,51 +358,58 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       : `<table>
           <thead>
             <tr>
-              <th style="width:4%">순번</th>
-              <th style="width:13%">작업실 (계명칭)</th>
-              <th style="width:20%">작업 품목 (반제품/완성품)</th>
-              <th style="width:7%">2편</th>
-              <th style="width:7%">1편</th>
-              <th style="width:9%">총 소요량</th>
-              <th style="width:24%">하위 투입재료 (배합 내역)</th>
-              <th style="width:16%">작업시간 / 담당자 (수기)</th>
+              <th style="width:5%">순번</th>
+              ${isSingleRoom ? '' : '<th style="width:13%">작업실</th>'}
+              <th style="width:${isSingleRoom ? '24%' : '20%'}">작업 품목</th>
+              <th style="width:8%">2편</th>
+              <th style="width:8%">1편</th>
+              <th style="width:12%">총 소요량</th>
+              <th style="width:${isSingleRoom ? '25%' : '19%'}">투입재료 (배합)</th>
+              <th style="width:${isSingleRoom ? '18%' : '15%'}">작업시간 / 담당 (수기)</th>
             </tr>
           </thead>
           <tbody>
             ${filteredTasks
               .map((t, i) => {
                 const manualNote = (manualTimeMap[t.id] || '').trim();
+                const showStart0930 = t.roomGroup === '성형장' && i === 0;
                 return `<tr>
-                  <td style="text-align:center;font-weight:800;font-size:12px">${i + 1}</td>
-                  <td><b>${escapeHtml(t.gyeName)}</b><br/><span style="color:#64748b;font-size:10px">${escapeHtml(t.roomGroup)}</span></td>
-                  <td style="text-align:left">
-                    <b>${escapeHtml(t.name)}</b>
-                    ${t.riceColorBadge ? ` <span style="font-size:10px;padding:1px 4px;border:1px solid #cbd5e1;border-radius:3px">${escapeHtml(t.riceColorBadge)}</span>` : ''}
-                    ${t.batchCount ? `<div style="font-size:10px;color:#0f766e">기준 ${t.baseQty}${escapeHtml(t.unit)} × ${t.batchCount}배치</div>` : ''}
-                    <div style="font-size:10px;color:#64748b">${escapeHtml(t.usedInProducts.slice(0, 3).map((u) => u.productName).join(', '))}${t.usedInProducts.length > 3 ? ` 외 ${t.usedInProducts.length - 3}종` : ''}</div>
+                  <td class="seq">${i + 1}</td>
+                  ${isSingleRoom ? '' : `<td class="room-cell">${escapeHtml(t.gyeName)}</td>`}
+                  <td class="item-cell">
+                    <div class="item-name">
+                      ${escapeHtml(t.name)}
+                      ${t.riceColorBadge ? `<span class="badge">${escapeHtml(t.riceColorBadge)}</span>` : ''}
+                    </div>
+                    ${t.batchCount ? `<div class="batch-line">★ ${t.baseQty}${escapeHtml(t.unit)} × ${t.batchCount}배치</div>` : ''}
+                    ${
+                      t.usedInProducts.length > 0 && t.category !== '완성품'
+                        ? `<div class="sub-line">${escapeHtml(t.usedInProducts.slice(0, 2).map((u) => u.productName).join(', '))}${t.usedInProducts.length > 2 ? ` 외 ${t.usedInProducts.length - 2}종` : ''}</div>`
+                        : ''
+                    }
                   </td>
-                  <td style="text-align:right">${fmtNum(t.shift2Qty)}</td>
-                  <td style="text-align:right">${fmtNum(t.shift1Qty)}</td>
-                  <td style="text-align:right;font-weight:700">${fmtNum(t.totalQty)} ${escapeHtml(t.unit)}</td>
-                  <td style="text-align:left;font-size:10px;line-height:1.4">
+                  <td class="num">${fmtNum(t.shift2Qty)}</td>
+                  <td class="num">${fmtNum(t.shift1Qty)}</td>
+                  <td class="qty-total">${fmtNum(t.totalQty)}<br/><span class="unit">${escapeHtml(t.unit)}</span></td>
+                  <td class="ing-cell">
                     ${
                       t.ingredients.length > 0
                         ? t.ingredients
                             .map(
                               (ing) =>
-                                `• ${escapeHtml(ing.name)}: <b>${fmtNum(ing.qty)} ${escapeHtml(ing.unit)}</b> <span style="color:#64748b">(${escapeHtml(ing.fromGyeName)})</span>`
+                                `<div class="ing-row">• ${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b> <span class="from">(${escapeHtml(ing.fromGyeName)})</span></div>`
                             )
-                            .join('<br/>')
-                        : '-'
+                            .join('')
+                        : '<span class="muted">-</span>'
                     }
                   </td>
-                  <td style="text-align:left;vertical-align:middle;min-height:36px">
+                  <td class="handwrite">
                     ${
                       manualNote
-                        ? `<div style="font-weight:700;color:#0f172a">${escapeHtml(manualNote)}</div>`
-                        : t.roomGroup === '성형장' && i === 0
-                          ? `<div style="color:#0f172a;font-size:10px;line-height:1.9"><b>시작: 09 : 30</b><br/><span style="color:#94a3b8">종료: _____ : _____<br/>담당: _____________</span></div>`
-                          : `<div style="color:#94a3b8;font-size:10px;line-height:1.9">시작: _____ : _____<br/>종료: _____ : _____<br/>담당: _____________</div>`
+                        ? `<div class="manual-filled">${escapeHtml(manualNote)}</div>`
+                        : showStart0930
+                          ? `<div class="start-fixed">시작: 09 : 30</div><div>종료: ___ : ___</div><div>담당: _________</div>`
+                          : `<div>시작: ___ : ___</div><div>종료: ___ : ___</div><div>담당: _________</div>`
                     }
                   </td>
                 </tr>`;
@@ -408,24 +424,60 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   <meta charset="utf-8" />
   <title>${escapeHtml(titleSuffix)} (${escapeHtml(data.workDate)})</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #0f172a; font-size: 11px; margin: 0; }
-    .header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #0f172a; padding-bottom:6px; margin-bottom:10px; }
-    h1 { margin:0; font-size:17px; }
-    .meta { font-size:11px; color:#475569; }
-    table { width:100%; border-collapse:collapse; }
-    th, td { border:1px solid #cbd5e1; padding:5px 6px; vertical-align:top; }
-    th { background:#f1f5f9; font-weight:700; text-align:center; }
-    tr { page-break-inside: avoid; }
+    @page { size: A4 landscape; margin: 9mm 8mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      color: #000000;
+      font-size: 15px;
+      margin: 0;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      border-bottom: 3px solid #000000;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 4px 0; font-size: 24px; font-weight: 900; letter-spacing: -0.3px; }
+    .meta { font-size: 14px; font-weight: 700; color: #111827; }
+    .meta-right { text-align: right; font-size: 14px; font-weight: 800; color: #000000; border: 2px solid #000000; padding: 4px 10px; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; }
+    thead { display: table-header-group; }
+    th, td { border: 1.5px solid #1e293b; padding: 8px 7px; vertical-align: middle; }
+    th { background: #e2e8f0; font-size: 14.5px; font-weight: 900; text-align: center; color: #000000; }
+    tbody tr:nth-child(even) { background: #f8fafc; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+    .seq { text-align: center; font-size: 18px; font-weight: 900; color: #000000; }
+    .room-cell { text-align: center; font-size: 15px; font-weight: 800; color: #000000; }
+    .item-cell { text-align: left; }
+    .item-name { font-size: 17px; font-weight: 900; color: #000000; line-height: 1.35; }
+    .badge { display: inline-block; margin-left: 5px; font-size: 12.5px; font-weight: 800; padding: 1px 6px; border: 1.5px solid #000000; border-radius: 4px; background: #ffffff; }
+    .batch-line { margin-top: 3px; font-size: 13.5px; font-weight: 800; color: #000000; }
+    .sub-line { margin-top: 3px; font-size: 12.5px; font-weight: 600; color: #334155; }
+    .num { text-align: right; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; color: #111827; }
+    .qty-total { text-align: right; font-size: 18px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.2; }
+    .unit { font-size: 13.5px; font-weight: 800; color: #111827; }
+    .ing-cell { text-align: left; font-size: 13.5px; line-height: 1.55; color: #000000; }
+    .ing-row { margin-bottom: 2px; }
+    .ing-row b { font-size: 14.5px; font-weight: 900; }
+    .from { font-size: 12px; font-weight: 600; color: #334155; }
+    .handwrite { text-align: left; font-size: 14px; font-weight: 700; line-height: 2.05; color: #111827; min-height: 64px; white-space: nowrap; }
+    .start-fixed { font-size: 15px; font-weight: 900; color: #000000; }
+    .manual-filled { font-size: 15px; font-weight: 900; color: #000000; white-space: normal; }
+    .muted { color: #64748b; }
   </style>
 </head>
 <body>
   <div class="header">
     <div>
       <h1>${escapeHtml(titleSuffix)}</h1>
-      <div class="meta">작업일: ${escapeHtml(data.workDate)} | 수주기준일: ${escapeHtml(data.orderSourceDate)} | 편: ${escapeHtml(shiftFilter)} | 성형장 개시: <b>09:30</b> | 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
+      <div class="meta">작업일: ${escapeHtml(data.workDate)} &nbsp;|&nbsp; 편: ${escapeHtml(shiftFilter)} &nbsp;|&nbsp; 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
     </div>
-    <div class="meta">레시피 마스터 정본 기반 · 성형장 09:30 개시 (전처리·조리·취반 선행 준비)</div>
+    <div class="meta-right">성형장 개시 09:30</div>
   </div>
   ${bodyHtml}
   <script>window.onload = function(){ window.print(); };</script>
