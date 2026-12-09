@@ -34,14 +34,13 @@ interface Props {
   onWorkDateChange?: (nextDate: string) => void;
 }
 
-const ROOM_GROUPS: Array<{ key: 'ALL' | RoomGroupKey; label: string }> = [
-  { key: 'ALL', label: '전체 작업실' },
+const ROOM_GROUPS: Array<{ key: RoomGroupKey; label: string }> = [
+  { key: '성형장', label: '성형장' },
   { key: '취반·로터리', label: '취반·로터리' },
   { key: '조리·튀김·오븐', label: '조리·튀김·오븐' },
   { key: '커팅·채소', label: '커팅·채소' },
   { key: '샐러드실', label: '샐러드실' },
   { key: '계량·선별·전실', label: '계량·선별·전실' },
-  { key: '성형장', label: '성형장' },
   { key: '보관고', label: '보관고 불출' },
 ];
 
@@ -80,7 +79,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [shiftFilter, setShiftFilter] = useState<'전체' | '2편' | '1편'>('전체');
-  const [selectedGroup, setSelectedGroup] = useState<'ALL' | RoomGroupKey>('ALL');
+  const [selectedGroup, setSelectedGroup] = useState<RoomGroupKey>('성형장');
   const [selectedGyeKey, setSelectedGyeKey] = useState<string>('ALL');
   const [selectedWhKey, setSelectedWhKey] = useState<string>('ALL');
   const [search, setSearch] = useState('');
@@ -216,7 +215,6 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
   const visibleRoomSummaries = useMemo(() => {
     if (!data) return [];
-    if (selectedGroup === 'ALL') return data.roomSummaries;
     return data.roomSummaries.filter((r) => r.roomGroup === selectedGroup);
   }, [data, selectedGroup]);
 
@@ -234,13 +232,17 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   }, [data]);
 
+  const isGlobalSearch = search.trim().length > 0 && !isWarehouseMode;
+
   const filteredTasks = useMemo<RoomTaskRow[]>(() => {
     if (!data || isWarehouseMode) return [];
     const q = search.trim().toLowerCase();
     const base = data.roomTasks.filter((t) => {
-      if (selectedGroup !== 'ALL' && t.roomGroup !== selectedGroup) return false;
-      if (selectedGyeKey !== 'ALL' && `${t.gyeCode}::${t.gyeName}` !== selectedGyeKey) return false;
-      if (!q) return true;
+      if (!q) {
+        if (t.roomGroup !== selectedGroup) return false;
+        if (selectedGyeKey !== 'ALL' && `${t.gyeCode}::${t.gyeName}` !== selectedGyeKey) return false;
+        return true;
+      }
       return (
         t.name.toLowerCase().includes(q) ||
         t.gyeName.toLowerCase().includes(q) ||
@@ -307,11 +309,11 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       ? selectedWhKey === 'ALL'
         ? '보관고별 원재료 불출지시서'
         : `${selectedWhKey.split('::')[1]} 불출지시서`
-      : selectedGyeKey === 'ALL'
-        ? selectedGroup === 'ALL'
-          ? '전체 실별 작업지시서'
-          : `${selectedGroup} 실별 작업지시서`
-        : `${selectedGyeKey.split('::')[1]} 작업지시서`;
+      : isGlobalSearch
+        ? `전체 실 검색 결과 ("${search.trim()}")`
+        : selectedGyeKey === 'ALL'
+          ? `${selectedGroup} 실별 작업지시서`
+          : `${selectedGyeKey.split('::')[1]} 작업지시서`;
 
     const bodyHtml = isWarehouseMode
       ? `<table>
@@ -616,19 +618,20 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       {/* 실 그룹 필터 탭 */}
       <div className="flex flex-wrap items-center gap-1.5">
         {ROOM_GROUPS.map((g) => {
-          const active = selectedGroup === g.key;
+          const active = selectedGroup === g.key && !isGlobalSearch;
           const count = !data
             ? 0
-            : g.key === 'ALL'
-              ? data.roomTasks.length
-              : g.key === '보관고'
-                ? data.warehouseIssues.length
-                : data.roomTasks.filter((t) => t.roomGroup === g.key).length;
+            : g.key === '보관고'
+              ? data.warehouseIssues.length
+              : data.roomTasks.filter((t) => t.roomGroup === g.key).length;
           return (
             <button
               key={g.key}
               type="button"
-              onClick={() => setSelectedGroup(g.key)}
+              onClick={() => {
+                if (search) setSearch('');
+                setSelectedGroup(g.key);
+              }}
               className={`px-3 py-1.5 rounded-lg text-[12.5px] font-bold border transition cursor-pointer flex items-center gap-1.5 ${
                 active
                   ? g.key === '보관고'
@@ -650,11 +653,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           );
         })}
 
-        {!isWarehouseMode && (
+        {isGlobalSearch ? (
+          <span className="ml-auto text-[11.5px] font-bold text-teal-800 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg">
+            전체 실 통합 검색 결과: {filteredTasks.length}건
+          </span>
+        ) : !isWarehouseMode ? (
           <span className="ml-auto text-[11.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
             드래그 또는 ↑↓ 버튼으로 작업순서 자유 변경 가능
           </span>
-        )}
+        ) : null}
       </div>
 
       {/* 세부 계명칭(실 / 보관고) 선택 칩 */}
