@@ -389,7 +389,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     ${
                       manualNote
                         ? `<div style="font-weight:700;color:#0f172a">${escapeHtml(manualNote)}</div>`
-                        : `<div style="color:#94a3b8;font-size:10px;line-height:1.9">시작: _____ : _____<br/>종료: _____ : _____<br/>담당: _____________</div>`
+                        : t.roomGroup === '성형장' && i === 0
+                          ? `<div style="color:#0f172a;font-size:10px;line-height:1.9"><b>시작: 09 : 30</b><br/><span style="color:#94a3b8">종료: _____ : _____<br/>담당: _____________</span></div>`
+                          : `<div style="color:#94a3b8;font-size:10px;line-height:1.9">시작: _____ : _____<br/>종료: _____ : _____<br/>담당: _____________</div>`
                     }
                   </td>
                 </tr>`;
@@ -419,9 +421,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   <div class="header">
     <div>
       <h1>${escapeHtml(titleSuffix)}</h1>
-      <div class="meta">작업일: ${escapeHtml(data.workDate)} | 수주기준일: ${escapeHtml(data.orderSourceDate)} | 편: ${escapeHtml(shiftFilter)} | 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
+      <div class="meta">작업일: ${escapeHtml(data.workDate)} | 수주기준일: ${escapeHtml(data.orderSourceDate)} | 편: ${escapeHtml(shiftFilter)} | 성형장 개시: <b>09:30</b> | 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
     </div>
-    <div class="meta">레시피 마스터 정본 기반 · 작업순서/소요시간 현장 기록용</div>
+    <div class="meta">레시피 마스터 정본 기반 · 성형장 09:30 개시 (전처리·조리·취반 선행 준비)</div>
   </div>
   ${bodyHtml}
   <script>window.onload = function(){ window.print(); };</script>
@@ -476,6 +478,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
               </span>
               <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-semibold">
                 {data.summary.roomCount}개 작업실 · {data.summary.taskCount}건 작업
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-900 border border-amber-300 font-bold">
+                성형장 개시 09:30
               </span>
               {data.isFallbackDate && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
@@ -876,7 +881,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                             type="text"
                             value={manualTimeMap[t.id] || ''}
                             onChange={(e) => updateManualTime(t.id, e.target.value)}
-                            placeholder="수기 기입 (인쇄시 공란)"
+                            placeholder={t.roomGroup === '성형장' && idx === 0 ? '09:30 ~ (종료 수기)' : '수기 기입 (인쇄시 공란)'}
                             className="w-full px-2 py-1 text-[11.5px] border border-dashed border-slate-300 rounded-md bg-slate-50/60 focus:bg-white focus:border-teal-500 focus:outline-none text-slate-800 placeholder:text-slate-400"
                           />
                         </td>
