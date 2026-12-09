@@ -318,15 +318,17 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           ? `${selectedGyeKey.split('::')[1]} 작업지시서`
           : `${selectedGroup} 작업지시서`;
 
+    const hasAnyIngredients = filteredTasks.some((t) => t.ingredients.length > 0);
+
     const bodyHtml = isWarehouseMode
       ? `<table>
           <thead>
             <tr>
-              <th style="width:7%">순번</th>
-              <th style="width:22%">${isSingleWh ? '불출 대상 실' : '보관고 → 대상 실'}</th>
-              <th style="width:32%">원재료명</th>
-              <th style="width:19%">불출량</th>
-              <th style="width:20%">불출확인 (수기)</th>
+              <th class="col-seq">순번</th>
+              <th class="col-room">${isSingleWh ? '불출 대상 실' : '보관고 → 대상 실'}</th>
+              <th class="col-item">원재료명</th>
+              <th class="col-qty">불출수량</th>
+              <th class="col-hw">불출확인 (수기)</th>
             </tr>
           </thead>
           <tbody>
@@ -358,11 +360,11 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       : `<table>
           <thead>
             <tr>
-              <th style="width:7%">순번</th>
-              <th style="width:30%">작업 품목</th>
-              <th style="width:17%">소요량</th>
-              <th style="width:26%">투입재료 (배합)</th>
-              <th style="width:20%">시간 / 담당 (수기)</th>
+              <th class="col-seq">순번</th>
+              <th class="col-item">작업 품목</th>
+              <th class="col-qty">지시수량</th>
+              ${hasAnyIngredients ? '<th class="col-ing">투입재료 (배합)</th>' : ''}
+              <th class="col-hw">시간 / 담당 (수기)</th>
             </tr>
           </thead>
           <tbody>
@@ -390,18 +392,22 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     <div class="shift-sub">2편 ${fmtNum(t.shift2Qty)}</div>
                     <div class="shift-sub">1편 ${fmtNum(t.shift1Qty)}</div>
                   </td>
-                  <td class="ing-cell">
+                  ${
+                    hasAnyIngredients
+                      ? `<td class="ing-cell">
                     ${
                       t.ingredients.length > 0
                         ? t.ingredients
                             .map(
                               (ing) =>
-                                `<div class="ing-row">• ${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b> <span class="from">(${escapeHtml(ing.fromGyeName)})</span></div>`
+                                `<div class="ing-row">${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b> <span class="from">(${escapeHtml(ing.fromGyeName)})</span></div>`
                             )
                             .join('')
                         : '<span class="muted">-</span>'
                     }
-                  </td>
+                  </td>`
+                      : ''
+                  }
                   <td class="handwrite">
                     ${
                       manualNote
@@ -445,31 +451,34 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     h1 { margin: 0 0 4px 0; font-size: 22px; font-weight: 900; letter-spacing: -0.3px; }
     .meta { font-size: 13px; font-weight: 700; color: #111827; line-height: 1.45; }
     .meta-right { text-align: center; font-size: 13.5px; font-weight: 900; color: #000000; border: 2px solid #000000; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
-    table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    table { width: 100%; border-collapse: collapse; table-layout: auto; }
     thead { display: table-header-group; }
-    th, td { border: 1.5px solid #1e293b; padding: 7px 5px; vertical-align: middle; word-break: keep-all; overflow-wrap: break-word; }
-    th { background: #e2e8f0; font-size: 14px; font-weight: 900; text-align: center; color: #000000; }
+    th, td { border: 1.5px solid #1e293b; padding: 7px 6px; vertical-align: middle; text-align: center; word-break: keep-all; overflow-wrap: break-word; }
+    th { background: #e2e8f0; font-size: 14px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .col-seq { width: 1%; white-space: nowrap; }
+    .col-qty { width: 1%; min-width: 88px; white-space: nowrap; }
+    .col-hw { width: 1%; min-width: 108px; white-space: nowrap; }
     tbody tr:nth-child(even) { background: #f8fafc; }
     tr { page-break-inside: avoid; break-inside: avoid; }
-    .seq { text-align: center; font-size: 17px; font-weight: 900; color: #000000; }
-    .room-cell { text-align: center; font-size: 14px; font-weight: 800; color: #000000; line-height: 1.35; }
+    .seq { font-size: 17px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .room-cell { font-size: 14px; font-weight: 800; color: #000000; line-height: 1.35; }
     .from-wh { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 2px; }
-    .room-tag { display: inline-block; font-size: 12px; font-weight: 800; background: #e2e8f0; color: #000000; padding: 1px 5px; border-radius: 3px; margin-bottom: 3px; }
-    .item-cell { text-align: left; }
+    .room-tag { display: inline-block; font-size: 12px; font-weight: 800; background: #e2e8f0; color: #000000; padding: 1px 6px; border-radius: 3px; margin-bottom: 3px; }
+    .item-cell { text-align: center; }
     .item-name { font-size: 16px; font-weight: 900; color: #000000; line-height: 1.35; }
     .badge { display: inline-block; margin-left: 4px; font-size: 12px; font-weight: 800; padding: 1px 5px; border: 1.5px solid #000000; border-radius: 4px; background: #ffffff; }
     .batch-line { margin-top: 3px; font-size: 13px; font-weight: 800; color: #000000; }
     .sub-line { margin-top: 3px; font-size: 12px; font-weight: 600; color: #334155; }
-    .qty-total { text-align: right; font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.3; }
+    .qty-total { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.3; white-space: nowrap; }
     .unit { font-size: 13px; font-weight: 800; color: #111827; }
-    .shift-sub { font-size: 12.5px; font-weight: 700; color: #1f2937; margin-top: 2px; }
-    .ing-cell { text-align: left; font-size: 13px; line-height: 1.5; color: #000000; }
+    .shift-sub { font-size: 12.5px; font-weight: 700; color: #1f2937; margin-top: 2px; white-space: nowrap; }
+    .ing-cell { text-align: center; font-size: 13px; line-height: 1.5; color: #000000; }
     .ing-row { margin-bottom: 2px; }
     .ing-row b { font-size: 14px; font-weight: 900; }
     .from { font-size: 11.5px; font-weight: 600; color: #334155; }
-    .handwrite { text-align: left; font-size: 13.5px; font-weight: 700; line-height: 2.0; color: #111827; min-height: 62px; }
+    .handwrite { text-align: center; font-size: 13.5px; font-weight: 700; line-height: 2.0; color: #111827; min-height: 62px; white-space: nowrap; }
     .start-fixed { font-size: 14.5px; font-weight: 900; color: #000000; }
-    .manual-filled { font-size: 14px; font-weight: 900; color: #000000; }
+    .manual-filled { font-size: 14px; font-weight: 900; color: #000000; white-space: normal; }
     .muted { color: #64748b; }
   </style>
 </head>
@@ -812,7 +821,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 <th className="py-2 px-2.5 text-left">작업 품목 (반제품 / 완성품)</th>
                 <th className="py-2 px-2.5 text-right w-20">2편</th>
                 <th className="py-2 px-2.5 text-right w-20">1편</th>
-                <th className="py-2 px-2.5 text-right w-28">총 소요량</th>
+                <th className="py-2 px-2.5 text-right w-28">지시수량</th>
                 <th className="py-2 px-2.5 text-center w-40">작업시간 / 담당 (수기)</th>
                 <th className="py-2 px-2.5 text-left w-52">사용 완제품</th>
               </tr>
@@ -1007,7 +1016,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 <th className="py-2 px-3 text-left">원재료명</th>
                 <th className="py-2 px-3 text-right w-24">2편(오전)</th>
                 <th className="py-2 px-3 text-right w-24">1편(오후)</th>
-                <th className="py-2 px-3 text-right w-28">총 불출량</th>
+                <th className="py-2 px-3 text-right w-28">불출수량</th>
                 <th className="py-2 px-3 text-left w-60">투입 대상 공정</th>
               </tr>
             </thead>
