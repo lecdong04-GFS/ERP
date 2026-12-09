@@ -38,22 +38,28 @@ interface Props {
 
 const ROOM_GROUPS: Array<{ key: RoomGroupKey; label: string }> = [
   { key: '성형장', label: '성형장' },
-  { key: '취반·로터리', label: '취반·로터리' },
-  { key: '조리·튀김·오븐', label: '조리·튀김·오븐' },
-  { key: '커팅·채소', label: '커팅·채소' },
+  { key: '취반실', label: '취반실' },
+  { key: '조리실', label: '조리실' },
+  { key: '튀김실', label: '튀김실' },
   { key: '샐러드실', label: '샐러드실' },
-  { key: '계량·선별·전실', label: '계량·선별·전실' },
+  { key: '커팅실', label: '커팅실' },
+  { key: '채소작업실', label: '채소작업실' },
+  { key: '계량·선별실', label: '계량·선별실' },
+  { key: '부자재전실', label: '부자재전실' },
   { key: '보관고', label: '보관고 불출' },
 ];
 
 const GROUP_BADGE_CLASS: Record<RoomGroupKey, string> = {
-  '취반·로터리': 'bg-amber-100 text-amber-800 border-amber-300',
-  '조리·튀김·오븐': 'bg-rose-100 text-rose-800 border-rose-300',
-  '커팅·채소': 'bg-emerald-100 text-emerald-800 border-emerald-300',
-  '샐러드실': 'bg-teal-100 text-teal-800 border-teal-300',
-  '계량·선별·전실': 'bg-indigo-100 text-indigo-800 border-indigo-300',
-  '성형장': 'bg-blue-100 text-blue-800 border-blue-300',
-  '보관고': 'bg-slate-200 text-slate-800 border-slate-300',
+  성형장: 'bg-blue-100 text-blue-800 border-blue-300',
+  취반실: 'bg-amber-100 text-amber-800 border-amber-300',
+  조리실: 'bg-rose-100 text-rose-800 border-rose-300',
+  튀김실: 'bg-orange-100 text-orange-800 border-orange-300',
+  샐러드실: 'bg-teal-100 text-teal-800 border-teal-300',
+  커팅실: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  채소작업실: 'bg-lime-100 text-lime-800 border-lime-300',
+  '계량·선별실': 'bg-indigo-100 text-indigo-800 border-indigo-300',
+  부자재전실: 'bg-purple-100 text-purple-800 border-purple-300',
+  보관고: 'bg-slate-200 text-slate-800 border-slate-300',
 };
 
 const RICE_COLOR_BADGE_CLASS: Record<string, string> = {

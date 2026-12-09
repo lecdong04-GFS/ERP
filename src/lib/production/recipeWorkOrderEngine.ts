@@ -30,12 +30,15 @@ export interface RecipeEntry {
 }
 
 export type RoomGroupKey =
-  | '취반·로터리'
-  | '조리·튀김·오븐'
-  | '커팅·채소'
-  | '샐러드실'
-  | '계량·선별·전실'
   | '성형장'
+  | '취반실'
+  | '조리실'
+  | '튀김실'
+  | '샐러드실'
+  | '커팅실'
+  | '채소작업실'
+  | '계량·선별실'
+  | '부자재전실'
   | '보관고';
 
 export interface RoomOrderInput {
@@ -134,23 +137,61 @@ function formatDisplayGyeName(gyeCode: string, gyeName: string): string {
 
 export function classifyRoomGroup(gyeCode: string, gyeName: string): RoomGroupKey {
   if (WAREHOUSE_CODES.has(gyeCode) || /보관고|냉동고|냉장고/.test(gyeName)) return '보관고';
-  if (['151', '152', '36'].includes(gyeCode) || /취반|로터리/.test(gyeName)) return '취반·로터리';
-  if (['501', '502', '503', '551', '552', '553'].includes(gyeCode) || /조리실|튀김실|오븐/.test(gyeName)) return '조리·튀김·오븐';
-  if (['11', '12', '401', '30', '31', '32'].includes(gyeCode) || /커팅실|채소작업실/.test(gyeName)) return '커팅·채소';
+  if (['151', '152', '36'].includes(gyeCode) || /취반|로터리/.test(gyeName)) return '취반실';
+  if (['551', '552', '553'].includes(gyeCode) || /조리실/.test(gyeName)) return '조리실';
+  if (['501', '502', '503'].includes(gyeCode) || /튀김실|오븐/.test(gyeName)) return '튀김실';
   if (['100', '101', '102', '103'].includes(gyeCode) || /샐러드/.test(gyeName)) return '샐러드실';
-  if (['23', '24', '25', '45', '46', '27', '28', '29', '554'].includes(gyeCode) || /계량실|선별실|부자재전실/.test(gyeName)) return '계량·선별·전실';
+  if (['11', '12', '401'].includes(gyeCode) || /커팅실/.test(gyeName)) return '커팅실';
+  if (['30', '31', '32'].includes(gyeCode) || /채소작업실/.test(gyeName)) return '채소작업실';
+  if (gyeCode === '554' || /부자재전실/.test(gyeName)) return '부자재전실';
+  if (['23', '24', '25', '45', '46', '27', '28', '29'].includes(gyeCode) || /계량실|선별실/.test(gyeName)) return '계량·선별실';
   return '성형장';
 }
 
 const ROOM_GROUP_ORDER: Record<RoomGroupKey, number> = {
-  '취반·로터리': 1,
-  '조리·튀김·오븐': 2,
-  '커팅·채소': 3,
-  '샐러드실': 4,
-  '계량·선별·전실': 5,
-  '성형장': 6,
-  '보관고': 7,
+  성형장: 1,
+  취반실: 2,
+  조리실: 3,
+  튀김실: 4,
+  샐러드실: 5,
+  커팅실: 6,
+  채소작업실: 7,
+  '계량·선별실': 8,
+  부자재전실: 9,
+  보관고: 10,
 };
+
+// 현장 타임테이블 기준 실 내부 세부 공정 우선순위
+const SUB_GYE_ORDER: Record<string, number> = {
+  // 성형장
+  '4': 1, '6': 2, '5': 3, '7': 4, '8': 5, '3': 6, '2': 7, '49': 8,
+  // 취반실: 미반류 -> 로터리 -> 계량
+  '152': 1, '36': 2, '151': 3,
+  // 조리실: 데침/삶기 -> 볶음 -> 면 믹싱
+  '551': 1, '552': 2, '553': 3,
+  // 튀김실: 튀김 -> 제트오븐 -> 콤비오븐
+  '501': 1, '502': 2, '503': 3,
+  // 샐러드실: 믹싱 -> 계량 -> 개봉 -> 외장소독
+  '101': 1, '100': 2, '102': 3, '103': 4,
+  // 커팅실: 커팅 -> 탈수 -> 개봉
+  '11': 1, '401': 2, '12': 3,
+  // 채소작업실: 세척 -> 커팅 -> 계량
+  '30': 1, '31': 2, '32': 3,
+  // 계량·선별실: 냉동해동 -> 계량 -> 양념/소스/분말 -> 선별
+  '45': 1, '46': 2, '23': 3, '24': 4, '25': 5, '27': 6, '28': 7, '29': 8,
+};
+
+function getRicePrepOrder(name: string): number {
+  const n = (name || '').toLowerCase();
+  if (/도시락밥/.test(n)) return 1;
+  if (/삼각/.test(n) && /조미|백미/.test(n)) return 2;
+  if (/김밥조미/.test(n)) return 3;
+  if (/김밥밥/.test(n)) return 4;
+  if (/파프리카/.test(n)) return 5;
+  if (/흑미/.test(n)) return 6;
+  if (/옥수수/.test(n)) return 7;
+  return 9;
+}
 
 // 수주 품목명 -> 레시피 마스터 파일명/완성품명 별칭 사전
 const RECIPE_NAME_ALIAS: Record<string, string> = {
@@ -590,8 +631,14 @@ export function buildRoomWorkOrder(params: {
   const roomTasks: RoomTaskRow[] = rawRoomTasks.sort((a, b) => {
       const gDiff = ROOM_GROUP_ORDER[a.roomGroup] - ROOM_GROUP_ORDER[b.roomGroup];
       if (gDiff !== 0) return gDiff;
+      const subDiff = (SUB_GYE_ORDER[a.gyeCode] ?? 99) - (SUB_GYE_ORDER[b.gyeCode] ?? 99);
+      if (subDiff !== 0) return subDiff;
       const cDiff = a.gyeName.localeCompare(b.gyeName, 'ko');
       if (cDiff !== 0) return cDiff;
+      if (a.gyeCode === '152' && b.gyeCode === '152') {
+        const riceDiff = getRicePrepOrder(a.name) - getRicePrepOrder(b.name);
+        if (riceDiff !== 0) return riceDiff;
+      }
       if (a.roomGroup === '성형장' && b.roomGroup === '성형장') {
         const rDiff = (a.riceColorRank || 9) - (b.riceColorRank || 9);
         if (rDiff !== 0) return rDiff;
@@ -654,6 +701,8 @@ export function buildRoomWorkOrder(params: {
   const roomSummaries = Array.from(roomSummaryMap.values()).sort((a, b) => {
     const gDiff = ROOM_GROUP_ORDER[a.roomGroup] - ROOM_GROUP_ORDER[b.roomGroup];
     if (gDiff !== 0) return gDiff;
+    const subDiff = (SUB_GYE_ORDER[a.gyeCode] ?? 99) - (SUB_GYE_ORDER[b.gyeCode] ?? 99);
+    if (subDiff !== 0) return subDiff;
     return a.gyeName.localeCompare(b.gyeName, 'ko');
   });
 
