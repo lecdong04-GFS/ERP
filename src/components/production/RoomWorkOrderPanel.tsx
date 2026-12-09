@@ -18,6 +18,8 @@ import {
   ArrowDown,
   GripVertical,
   RotateCcw,
+  Eye,
+  X,
 } from 'lucide-react';
 import { escapeHtml } from '@/lib/sanitize';
 import { kstToday } from '@/lib/kst';
@@ -90,6 +92,16 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [manualTimeMap, setManualTimeMap] = useState<Record<string, string>>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isPreviewOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsPreviewOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isPreviewOpen]);
 
   const orderScopeKey = `${workDate}::${selectedGroup}::${selectedGyeKey}`;
 
@@ -659,12 +671,12 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
           <button
             type="button"
-            onClick={handlePrint}
+            onClick={() => setIsPreviewOpen(true)}
             disabled={!data}
-            className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[12.5px] font-bold flex items-center gap-1.5 hover:bg-teal-700 cursor-pointer disabled:opacity-50"
+            className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[12.5px] font-bold flex items-center gap-1.5 hover:bg-teal-700 cursor-pointer disabled:opacity-50 shadow-2xs"
           >
-            <Printer size={14} />
-            <span>인쇄</span>
+            <Eye size={14} />
+            <span>A4 미리보기 · 인쇄</span>
           </button>
         </div>
       </div>
@@ -1072,6 +1084,287 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           </table>
         )}
       </div>
+
+      {/* A4 인쇄 미리보기 & 순서 조정 모달 */}
+      {isPreviewOpen && data && (() => {
+        const isSingleRoom = !isWarehouseMode && !isGlobalSearch && selectedGyeKey !== 'ALL';
+        const isSingleWh = isWarehouseMode && selectedWhKey !== 'ALL';
+        const hasAnyIngredients = filteredTasks.some((t) => t.ingredients.length > 0);
+        const previewTitle = isWarehouseMode
+          ? isSingleWh
+            ? `${selectedWhKey.split('::')[1]} 불출지시서`
+            : '보관고별 원재료 불출지시서'
+          : isGlobalSearch
+            ? `전체 실 검색 결과 ("${search.trim()}")`
+            : isSingleRoom
+              ? `${selectedGyeKey.split('::')[1]} 작업지시서`
+              : `${selectedGroup} 작업지시서`;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-[1px] flex flex-col"
+            onClick={() => setIsPreviewOpen(false)}
+          >
+            {/* 미리보기 상단 툴바 */}
+            <div
+              className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="font-extrabold text-[15px] flex items-center gap-2">
+                  <Printer size={17} className="text-teal-400" />
+                  <span>A4 세로 인쇄 미리보기</span>
+                </div>
+                {!isWarehouseMode && (
+                  <span className="text-[12.5px] text-amber-300 font-semibold bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
+                    이 화면에서 행 드래그 또는 ↑↓ 버튼으로 순서를 바꾼 뒤 바로 인쇄할 수 있습니다
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {!isWarehouseMode && customOrderIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => persistCustomOrder([])}
+                    className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 text-[12.5px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw size={13} />
+                    <span>순서 초기화</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="px-4 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[13px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-md"
+                >
+                  <Printer size={15} />
+                  <span>이대로 A4 인쇄</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPreviewOpen(false)}
+                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                  title="닫기 (ESC)"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            {/* A4 용지 영역 */}
+            <div className="flex-1 overflow-y-auto py-6 px-4 flex justify-center">
+              <div
+                className="w-[210mm] max-w-full bg-white text-black shadow-2xl rounded-sm p-7 h-fit"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* A4 헤더 */}
+                <div className="flex justify-between items-end border-b-[3px] border-black pb-2 mb-3 gap-2">
+                  <div>
+                    <h2 className="text-[22px] font-black tracking-tight text-black leading-tight mb-1">
+                      {previewTitle}
+                    </h2>
+                    <div className="text-[13px] font-bold text-slate-900 leading-snug">
+                      작업일: {data.workDate} | 편: {shiftFilter}
+                      <br />
+                      총 수주: {data.summary.totalOrderEa.toLocaleString()}개 (2편 {data.summary.shift2Ea.toLocaleString()} / 1편 {data.summary.shift1Ea.toLocaleString()})
+                    </div>
+                  </div>
+                  <div className="text-center text-[13.5px] font-black text-black border-2 border-black px-2.5 py-1 rounded-md whitespace-nowrap">
+                    성형장 개시
+                    <br />
+                    09:30
+                  </div>
+                </div>
+
+                {/* A4 본문 표 */}
+                {isWarehouseMode ? (
+                  <table className="w-full border-collapse text-center">
+                    <thead>
+                      <tr className="bg-slate-200 text-black font-black text-[14px]">
+                        <th className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap w-[1%]">순번</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2">{isSingleWh ? '불출 대상 실' : '보관고 → 대상 실'}</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2">원재료명 / 불출시각</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">불출수량</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">확인 (서명)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredWarehouseIssues.map((w, i) => (
+                        <tr key={w.id} className={i % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
+                          <td className="border-[1.5px] border-slate-800 py-2 px-1.5 text-[17px] font-black">{i + 1}</td>
+                          <td className="border-[1.5px] border-slate-800 py-2 px-2 text-[14px] font-extrabold">
+                            {!isSingleWh && <div className="text-[12px] font-bold text-slate-600">{w.warehouseName}</div>}
+                            <div>{w.targetGyeName}</div>
+                          </td>
+                          <td className="border-[1.5px] border-slate-800 py-2 px-2">
+                            <div className="text-[16px] font-black">{w.name}</div>
+                            <div className="mt-1.5 inline-block px-2.5 py-1 border-[1.5px] border-dashed border-slate-500 rounded text-[13px] font-bold text-slate-800 bg-white">
+                              불출시각 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
+                            </div>
+                          </td>
+                          <td className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap">
+                            <div className="text-[17px] font-black">
+                              {fmtNum(w.totalQty)} <span className="text-[13px] font-extrabold">{w.unit}</span>
+                            </div>
+                            <div className="text-[12px] font-bold text-slate-700">
+                              2편 {fmtNum(w.shift2Qty)} / 1편 {fmtNum(w.shift1Qty)}
+                            </div>
+                          </td>
+                          <td className="border-[1.5px] border-slate-800 py-2 px-2 min-w-[82px]">
+                            <div className="min-h-[48px]" />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full border-collapse text-center">
+                    <thead>
+                      <tr className="bg-slate-200 text-black font-black text-[14px]">
+                        <th className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap w-[1%]">순번</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2">작업 품목 / 작업시간</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">지시수량</th>
+                        {hasAnyIngredients && (
+                          <th className="border-[1.5px] border-slate-800 py-2 px-2">투입재료 (배합)</th>
+                        )}
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">담당자 (서명)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredTasks.map((t, i) => {
+                        const manualNote = (manualTimeMap[t.id] || '').trim();
+                        const showStart0930 = t.roomGroup === '성형장' && i === 0;
+                        const isDragOver = dragOverIndex === i && dragIndex !== null && dragIndex !== i;
+                        return (
+                          <tr
+                            key={t.id}
+                            draggable
+                            onDragStart={() => setDragIndex(i)}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              if (dragOverIndex !== i) setDragOverIndex(i);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              if (dragIndex !== null && dragIndex !== i) {
+                                moveTask(dragIndex, i);
+                              }
+                              setDragIndex(null);
+                              setDragOverIndex(null);
+                            }}
+                            onDragEnd={() => {
+                              setDragIndex(null);
+                              setDragOverIndex(null);
+                            }}
+                            className={`${i % 2 === 1 ? 'bg-slate-50' : 'bg-white'} ${
+                              isDragOver ? 'ring-2 ring-teal-500 bg-teal-50' : ''
+                            } hover:bg-teal-50/40 transition`}
+                          >
+                            <td className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <span
+                                  className="text-slate-400 hover:text-slate-700 cursor-grab active:cursor-grabbing"
+                                  title="드래그하여 순서 변경"
+                                >
+                                  <GripVertical size={15} />
+                                </span>
+                                <span className="text-[17px] font-black text-black w-6 text-center">{i + 1}</span>
+                                <div className="inline-flex flex-col gap-0.5">
+                                  <button
+                                    type="button"
+                                    disabled={i === 0}
+                                    onClick={() => moveTask(i, i - 1)}
+                                    className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
+                                    title="위로 이동"
+                                  >
+                                    <ArrowUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={i === filteredTasks.length - 1}
+                                    onClick={() => moveTask(i, i + 1)}
+                                    className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
+                                    title="아래로 이동"
+                                  >
+                                    <ArrowDown size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="border-[1.5px] border-slate-800 py-2 px-2">
+                              {!isSingleRoom && (
+                                <div className="inline-block text-[12px] font-extrabold bg-slate-200 text-black px-1.5 py-0.5 rounded mb-1">
+                                  {t.gyeName}
+                                </div>
+                              )}
+                              <div className="text-[16.5px] font-black text-black leading-snug">
+                                {t.name}
+                                {t.riceColorBadge && (
+                                  <span className="ml-1.5 inline-block text-[12px] font-extrabold px-1.5 py-0.5 border-[1.5px] border-black rounded bg-white">
+                                    {t.riceColorBadge}
+                                  </span>
+                                )}
+                              </div>
+                              {t.batchCount && (
+                                <div className="mt-0.5 text-[13px] font-extrabold text-black">
+                                  ★ {t.baseQty}{t.unit} × {t.batchCount}배치
+                                </div>
+                              )}
+                              {t.usedInProducts.length > 0 && t.category !== '완성품' && (
+                                <div className="mt-0.5 text-[12px] font-semibold text-slate-600">
+                                  {t.usedInProducts.slice(0, 2).map((u) => u.productName).join(', ')}
+                                  {t.usedInProducts.length > 2 ? ` 외 ${t.usedInProducts.length - 2}종` : ''}
+                                </div>
+                              )}
+                              <div className="mt-1.5 inline-block px-2.5 py-1 border-[1.5px] border-dashed border-slate-500 rounded text-[13.5px] font-bold text-slate-900 bg-white whitespace-nowrap">
+                                {manualNote ? (
+                                  <span className="font-black text-black">시간 : {manualNote}</span>
+                                ) : showStart0930 ? (
+                                  <>
+                                    <b>시작 09:30</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
+                                  </>
+                                ) : (
+                                  <>
+                                    시작 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp; &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                            <td className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap">
+                              <div className="text-[17px] font-black text-black">
+                                {fmtNum(t.totalQty)} <span className="text-[13px] font-extrabold">{t.unit}</span>
+                              </div>
+                              <div className="text-[12.5px] font-bold text-slate-800">2편 {fmtNum(t.shift2Qty)}</div>
+                              <div className="text-[12.5px] font-bold text-slate-800">1편 {fmtNum(t.shift1Qty)}</div>
+                            </td>
+                            {hasAnyIngredients && (
+                              <td className="border-[1.5px] border-slate-800 py-2 px-2 text-[13px] leading-snug text-black">
+                                {t.ingredients.length > 0 ? (
+                                  t.ingredients.map((ing) => (
+                                    <div key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`} className="mb-0.5">
+                                      {ing.name} <b className="text-[14px] font-black">{fmtNum(ing.qty)}{ing.unit}</b>{' '}
+                                      <span className="text-[11.5px] text-slate-600">({ing.fromGyeName})</span>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+                            )}
+                            <td className="border-[1.5px] border-slate-800 py-2 px-2 min-w-[84px]">
+                              <div className="min-h-[52px]" />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
