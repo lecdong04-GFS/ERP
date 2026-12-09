@@ -636,6 +636,7 @@ export function generateRiceWorkOrder(params: {
     const materials = master.bomMaterials;
     for (let idx = 0; idx < materials.length; idx++) {
       const mat = materials[idx];
+      if ((mat.warehouse || '').includes('부자재')) continue; // 포장지/용기 등 부자재는 전처리·조리 지시에서 제외
       const unitWeightG = toGramWeight(mat.unitQty, mat.unit);
       if (unitWeightG <= 0) continue; // g/kg 중량 환산 대상만 전처리 지시서에 표시
       const yieldFactor = 100 / Math.max(1, Number(mat.yieldRate) || 100);

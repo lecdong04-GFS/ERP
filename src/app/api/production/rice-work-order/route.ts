@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { kstToday } from '@/lib/kst';
-import { menuKey } from '@/lib/gfs/bomMatch';
+import { isDummyBomDetail, menuKey } from '@/lib/gfs/bomMatch';
 import {
   generateRiceWorkOrder,
   normalizeBaseProductName,
@@ -39,6 +39,7 @@ async function loadBomByNormName(): Promise<Map<string, BomMaterialInput[]>> {
     const out: BomMaterialInput[] = [];
     for (const d of details) {
       if (!d.childProduct?.name) continue;
+      if (isDummyBomDetail(d.unit, d.unitQty)) continue;
       const yf = 100 / Math.max(1, Number(d.yieldRate) || 100);
       const subHeader = d.childProductId ? headerByParentId.get(d.childProductId) : undefined;
       if (subHeader && !visited.has(d.childProductId) && subHeader.details.length > 0) {

@@ -817,6 +817,17 @@ export async function GET(req: NextRequest) {
       orderBy: { id: 'asc' },
     });
 
+    // 정본(g/매/장) BOM 헤더를 .xls 다단계 더미 포함 헤더보다 우선 배치
+    bomHeaders.sort((a, b) => {
+      const aDummy = a.details.some((d) => isDummyBomDetail(d.unit, d.unitQty));
+      const bDummy = b.details.some((d) => isDummyBomDetail(d.unit, d.unitQty));
+      if (aDummy !== bDummy) return aDummy ? 1 : -1;
+      const aCat = a.parentProduct?.category === '완성품' ? 0 : 1;
+      const bCat = b.parentProduct?.category === '완성품' ? 0 : 1;
+      if (aCat !== bCat) return aCat - bCat;
+      return a.id - b.id;
+    });
+
     // 정밀 BOM 매핑 사전 (menuKey + 완전 일치 우선 -> 수식어/접두어 제외 일치)
     const bomLookupExact = new Map<string, (typeof bomHeaders)[0]>();
     const bomLookupBase = new Map<string, (typeof bomHeaders)[0]>();
