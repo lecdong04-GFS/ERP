@@ -437,7 +437,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         ? t.ingredients
                             .map(
                               (ing) =>
-                                `<div class="ing-row">${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b> <span class="from">(${escapeHtml(ing.fromGyeName)})</span></div>`
+                                `<div class="ing-row"><div>${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b></div><div class="from">(${escapeHtml(ing.fromGyeName)})</div></div>`
                             )
                             .join('')
                         : '<span class="muted">-</span>'
@@ -521,8 +521,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .qty-total { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.3; white-space: nowrap; }
     .unit { font-size: 13px; font-weight: 800; color: #111827; }
     .shift-sub { font-size: 12.5px; font-weight: 700; color: #1f2937; margin-top: 2px; white-space: nowrap; }
-    .ing-cell { text-align: center; font-size: 13px; line-height: 1.5; color: #000000; }
-    .ing-row { margin-bottom: 2px; }
+    .ing-cell { text-align: center; font-size: 13px; line-height: 1.4; color: #000000; }
+    .ing-row { margin-bottom: 5px; }
+    .ing-row:last-child { margin-bottom: 0; }
     .ing-row b { font-size: 14px; font-weight: 900; }
     .from { font-size: 11.5px; font-weight: 600; color: #334155; }
     .done-cell { vertical-align: top; text-align: center; padding-top: 8px; }
@@ -1403,9 +1404,11 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               <td className="border-[1.5px] border-slate-800 py-2 px-2 text-[13px] leading-snug text-black">
                                 {t.ingredients.length > 0 ? (
                                   t.ingredients.map((ing) => (
-                                    <div key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`} className="mb-0.5">
-                                      {ing.name} <b className="text-[14px] font-black">{fmtNum(ing.qty)}{ing.unit}</b>{' '}
-                                      <span className="text-[11.5px] text-slate-600">({ing.fromGyeName})</span>
+                                    <div key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`} className="mb-1.5 last:mb-0">
+                                      <div>
+                                        {ing.name} <b className="text-[14px] font-black">{fmtNum(ing.qty)}{ing.unit}</b>
+                                      </div>
+                                      <div className="text-[11.5px] text-slate-600">({ing.fromGyeName})</div>
                                     </div>
                                   ))
                                 ) : (
