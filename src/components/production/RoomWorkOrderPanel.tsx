@@ -861,13 +861,13 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
       {/* 세부 계명칭(실 / 보관고) 선택 칩 */}
       {data && (
-        <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2 max-h-24 overflow-y-auto">
+        <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5 max-h-28 overflow-y-auto">
           {!isWarehouseMode ? (
             <>
               <button
                 type="button"
                 onClick={() => setSelectedGyeKey('ALL')}
-                className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md text-[13.5px] font-bold cursor-pointer ${
                   selectedGyeKey === 'ALL'
                     ? 'bg-slate-900 text-white'
                     : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
@@ -883,7 +883,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     key={k}
                     type="button"
                     onClick={() => setSelectedGyeKey(k)}
-                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer border transition ${
+                    className={`px-3 py-1.5 rounded-md text-[13.5px] font-bold cursor-pointer border transition ${
                       active
                         ? 'bg-teal-700 text-white border-teal-700'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
@@ -891,7 +891,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   >
                     <span className="opacity-70 mr-1">{r.gyeCode}</span>
                     {r.gyeName}
-                    <span className={`ml-1 text-[11px] ${active ? 'text-teal-100' : 'text-slate-400'}`}>
+                    <span className={`ml-1 text-[12px] ${active ? 'text-teal-100' : 'text-slate-400'}`}>
                       ({r.taskCount})
                     </span>
                   </button>
@@ -903,7 +903,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
               <button
                 type="button"
                 onClick={() => setSelectedWhKey('ALL')}
-                className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md text-[13.5px] font-bold cursor-pointer ${
                   selectedWhKey === 'ALL'
                     ? 'bg-slate-900 text-white'
                     : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
@@ -918,7 +918,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     key={w.key}
                     type="button"
                     onClick={() => setSelectedWhKey(w.key)}
-                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer border transition ${
+                    className={`px-3 py-1.5 rounded-md text-[13.5px] font-bold cursor-pointer border transition ${
                       active
                         ? 'bg-slate-800 text-white border-slate-800'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
@@ -926,7 +926,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   >
                     <span className="opacity-70 mr-1">{w.code}</span>
                     {w.name}
-                    <span className={`ml-1 text-[11px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                    <span className={`ml-1 text-[12px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
                       ({w.count})
                     </span>
                   </button>
@@ -940,28 +940,28 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       {/* 메인 테이블 */}
       <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl overflow-auto shadow-2xs">
         {loading && !data ? (
-          <div className="p-10 text-center text-slate-500 text-[13px]">실별 작업지시서를 계산하는 중입니다...</div>
+          <div className="p-10 text-center text-slate-500 text-[15px]">실별 작업지시서를 계산하는 중입니다...</div>
         ) : error ? (
-          <div className="p-10 text-center text-rose-600 text-[13px] font-semibold">{error}</div>
+          <div className="p-10 text-center text-rose-600 text-[15px] font-semibold">{error}</div>
         ) : !isWarehouseMode ? (
-          <table className="w-full text-[12.5px] border-collapse">
-            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-700">
+          <table className="w-full text-[14.5px] border-collapse">
+            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-800 text-[14px]">
               <tr>
-                <th className="py-2 px-2 text-center w-24">작업순서</th>
-                <th className="py-2 px-1 text-center w-7"></th>
-                <th className="py-2 px-2.5 text-left w-40">작업실 (계명칭)</th>
-                <th className="py-2 px-2.5 text-left">작업 품목 (반제품 / 완성품)</th>
-                <th className="py-2 px-2.5 text-right w-20">2편</th>
-                <th className="py-2 px-2.5 text-right w-20">1편</th>
-                <th className="py-2 px-2.5 text-right w-28">지시수량</th>
-                <th className="py-2 px-2.5 text-center w-40">작업시간 / 담당 (수기)</th>
-                <th className="py-2 px-2.5 text-left w-52">사용 완제품</th>
+                <th className="py-3 px-2 text-center w-24">작업순서</th>
+                <th className="py-3 px-1 text-center w-8"></th>
+                <th className="py-3 px-3 text-left w-44">작업실</th>
+                <th className="py-3 px-3 text-left">작업 품목 (반제품 / 완성품)</th>
+                <th className="py-3 px-3 text-right w-24">2편</th>
+                <th className="py-3 px-3 text-right w-24">1편</th>
+                <th className="py-3 px-3 text-right w-32">지시수량</th>
+                <th className="py-3 px-3 text-center w-44">작업시간 (수기)</th>
+                <th className="py-3 px-3 text-left w-56">사용 완제품</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {filteredTasks.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-10 text-center text-slate-400">
+                  <td colSpan={9} className="py-12 text-center text-slate-400 text-[15px]">
                     표시할 작업지시 항목이 없습니다.
                   </td>
                 </tr>
@@ -996,7 +996,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         } ${isDragOver ? 'border-t-2 border-t-teal-600 bg-teal-50/70' : ''}`}
                       >
                         <td
-                          className="py-2 px-1.5 text-center"
+                          className="py-3 px-1.5 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="inline-flex items-center gap-1">
@@ -1004,9 +1004,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               className="text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing"
                               title="드래그하여 순서 변경"
                             >
-                              <GripVertical size={13} />
+                              <GripVertical size={15} />
                             </span>
-                            <span className="w-6 text-center font-extrabold text-slate-800 tabular-nums text-[12px]">
+                            <span className="w-7 text-center font-black text-slate-900 tabular-nums text-[15.5px]">
                               {idx + 1}
                             </span>
                             <div className="inline-flex flex-col gap-0.5">
@@ -1014,43 +1014,43 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                 type="button"
                                 disabled={idx === 0}
                                 onClick={() => moveTask(idx, idx - 1)}
-                                className="p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                                className="p-0.5 rounded hover:bg-slate-200 text-slate-600 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
                                 title="위로 이동"
                               >
-                                <ArrowUp size={11} />
+                                <ArrowUp size={13} />
                               </button>
                               <button
                                 type="button"
                                 disabled={idx === filteredTasks.length - 1}
                                 onClick={() => moveTask(idx, idx + 1)}
-                                className="p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                                className="p-0.5 rounded hover:bg-slate-200 text-slate-600 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
                                 title="아래로 이동"
                               >
-                                <ArrowDown size={11} />
+                                <ArrowDown size={13} />
                               </button>
                             </div>
                           </div>
                         </td>
-                        <td className="py-2 px-1 text-center text-slate-400">
+                        <td className="py-3 px-1 text-center text-slate-400">
                           {t.ingredients.length > 0 ? (
-                            isOpen ? <ChevronDown size={14} className="text-teal-600" /> : <ChevronRight size={14} />
+                            isOpen ? <ChevronDown size={17} className="text-teal-600" /> : <ChevronRight size={17} />
                           ) : null}
                         </td>
-                        <td className="py-2 px-2.5">
-                          <div className="font-bold text-slate-800">{t.gyeName}</div>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 text-[14.5px]">{t.gyeName}</div>
                           <span
-                            className={`inline-block mt-0.5 px-1.5 py-0.2 text-[10.5px] font-semibold rounded border ${GROUP_BADGE_CLASS[t.roomGroup]}`}
+                            className={`inline-block mt-1 px-2 py-0.5 text-[12px] font-bold rounded border ${GROUP_BADGE_CLASS[t.roomGroup]}`}
                           >
                             {t.gyeCode ? `${t.gyeCode} · ` : ''}
                             {t.roomGroup}
                           </span>
                         </td>
-                        <td className="py-2 px-2.5">
-                          <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
+                        <td className="py-3 px-3">
+                          <div className="font-extrabold text-slate-950 text-[16px] flex flex-wrap items-center gap-2 leading-snug">
                             <span>{t.name}</span>
                             {t.riceColorBadge && (
                               <span
-                                className={`text-[10.5px] px-1.5 py-0.2 rounded border font-bold ${
+                                className={`text-[12px] px-2 py-0.5 rounded border font-bold ${
                                   RICE_COLOR_BADGE_CLASS[t.riceColorBadge] || 'bg-slate-100 text-slate-700'
                                 }`}
                               >
@@ -1058,25 +1058,25 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               </span>
                             )}
                             {t.batchCount && (
-                              <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                              <span className="text-[12px] px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-300 font-bold">
                                 {t.batchCount}배치 ({t.baseQty}{t.unit})
                               </span>
                             )}
                             {t.ingredients.length > 0 && (
-                              <span className="text-[10.5px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-500 font-medium">
+                              <span className="text-[12px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
                                 재료 {t.ingredients.length}종
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-400">{t.code} · {t.category}</div>
+                          <div className="text-[12.5px] text-slate-500 mt-0.5">{t.code} · {t.category}</div>
                         </td>
-                        <td className="py-2 px-2.5 text-right tabular-nums text-slate-700">{fmtNum(t.shift2Qty)}</td>
-                        <td className="py-2 px-2.5 text-right tabular-nums text-slate-700">{fmtNum(t.shift1Qty)}</td>
-                        <td className="py-2 px-2.5 text-right tabular-nums font-extrabold text-teal-800">
-                          {fmtNum(t.totalQty)} <span className="text-[11px] font-semibold text-slate-500">{t.unit}</span>
+                        <td className="py-3 px-3 text-right tabular-nums text-[15px] font-semibold text-slate-800">{fmtNum(t.shift2Qty)}</td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[15px] font-semibold text-slate-800">{fmtNum(t.shift1Qty)}</td>
+                        <td className="py-3 px-3 text-right tabular-nums text-[16.5px] font-black text-teal-800 whitespace-nowrap">
+                          {fmtNum(t.totalQty)} <span className="text-[13px] font-bold text-slate-600">{t.unit}</span>
                         </td>
                         <td
-                          className="py-2 px-2 text-center"
+                          className="py-3 px-2.5 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <input
@@ -1084,46 +1084,45 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                             value={manualTimeMap[t.id] || ''}
                             onChange={(e) => updateManualTime(t.id, e.target.value)}
                             placeholder={t.roomGroup === '성형장' && idx === 0 ? (t.gyeCode === '5' ? '09:50 ~ (종료 수기)' : '09:30 ~ (종료 수기)') : '수기 기입 (인쇄시 공란)'}
-                            className="w-full px-2 py-1 text-[11.5px] border border-dashed border-slate-300 rounded-md bg-slate-50/60 focus:bg-white focus:border-teal-500 focus:outline-none text-slate-800 placeholder:text-slate-400"
+                            className="w-full px-2.5 py-1.5 text-[13.5px] border border-dashed border-slate-300 rounded-md bg-slate-50/60 focus:bg-white focus:border-teal-500 focus:outline-none text-slate-900 placeholder:text-slate-400"
                           />
                         </td>
-                        <td className="py-2 px-2.5 text-[11.5px] text-slate-600">
+                        <td className="py-3 px-3 text-[13px] text-slate-700 leading-snug">
                           {t.usedInProducts.slice(0, 2).map((u) => (
-                            <div key={u.productName} className="truncate max-w-[200px]">
-                              {u.productName} <span className="text-slate-400">({fmtNum(u.qty)}{t.unit})</span>
+                            <div key={u.productName} className="truncate max-w-[220px]">
+                              {u.productName} <span className="text-slate-500">({fmtNum(u.qty)}{t.unit})</span>
                             </div>
                           ))}
                           {t.usedInProducts.length > 2 && (
-                            <div className="text-[11px] text-teal-700 font-semibold">
+                            <div className="text-[12.5px] text-teal-700 font-bold mt-0.5">
                               외 {t.usedInProducts.length - 2}개 완제품 합산
                             </div>
                           )}
                         </td>
                       </tr>
                       {isOpen && t.ingredients.length > 0 && (
-                        <tr className="bg-slate-50/80">
-                          <td colSpan={9} className="px-6 py-2.5 border-b border-slate-200">
-                            <div className="text-[11.5px] font-bold text-slate-700 mb-1.5">
+                        <tr className="bg-slate-50/90">
+                          <td colSpan={9} className="px-6 py-3.5 border-b border-slate-200">
+                            <div className="text-[13.5px] font-extrabold text-slate-800 mb-2">
                               하위 투입재료 / 선행공정 배합 내역 ({t.name})
                             </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                               {t.ingredients.map((ing) => (
                                 <div
                                   key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`}
-                                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+                                  className="bg-white border border-slate-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-[14px]"
                                 >
                                   <div className="min-w-0">
-                                    <div className="font-semibold text-slate-800 truncate">{ing.name}</div>
-                                    <div className="text-[10.5px] text-slate-500">
-                                      ← {ing.fromGyeCode ? `${ing.fromGyeCode} : ` : ''}
-                                      {ing.fromGyeName} ({ing.category})
+                                    <div className="font-bold text-slate-900 truncate">{ing.name}</div>
+                                    <div className="text-[12px] text-slate-600 mt-0.5">
+                                      └ {ing.fromGyeName} ({ing.category})
                                     </div>
                                   </div>
                                   <div className="text-right shrink-0">
-                                    <div className="font-bold text-slate-900 tabular-nums">
+                                    <div className="font-black text-slate-950 text-[15px] tabular-nums">
                                       {fmtNum(ing.qty)} {ing.unit}
                                     </div>
-                                    <div className="text-[10px] text-slate-400 tabular-nums">
+                                    <div className="text-[12px] text-slate-500 tabular-nums">
                                       2편 {fmtNum(ing.shift2Qty)} / 1편 {fmtNum(ing.shift1Qty)}
                                     </div>
                                   </div>
@@ -1140,49 +1139,49 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
             </tbody>
           </table>
         ) : (
-          <table className="w-full text-[12.5px] border-collapse">
-            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-700">
+          <table className="w-full text-[14.5px] border-collapse">
+            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-800 text-[14px]">
               <tr>
-                <th className="py-2 px-3 text-left w-40">출고 보관고</th>
-                <th className="py-2 px-3 text-left w-44">불출 대상 실</th>
-                <th className="py-2 px-3 text-left">원재료명</th>
-                <th className="py-2 px-3 text-right w-24">2편(오전)</th>
-                <th className="py-2 px-3 text-right w-24">1편(오후)</th>
-                <th className="py-2 px-3 text-right w-28">불출수량</th>
-                <th className="py-2 px-3 text-left w-60">투입 대상 공정</th>
+                <th className="py-3 px-3 text-left w-44">출고 보관고</th>
+                <th className="py-3 px-3 text-left w-48">불출 대상 실</th>
+                <th className="py-3 px-3 text-left">원재료명</th>
+                <th className="py-3 px-3 text-right w-24">2편(오전)</th>
+                <th className="py-3 px-3 text-right w-24">1편(오후)</th>
+                <th className="py-3 px-3 text-right w-32">불출수량</th>
+                <th className="py-3 px-3 text-left w-64">투입 대상 공정</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-200">
               {filteredWarehouseIssues.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                  <td colSpan={7} className="py-12 text-center text-slate-400 text-[15px]">
                     표시할 보관고 불출 내역이 없습니다.
                   </td>
                 </tr>
               ) : (
                 filteredWarehouseIssues.map((w) => (
                   <tr key={w.id} className="hover:bg-slate-50">
-                    <td className="py-2 px-3 font-bold text-slate-800">
+                    <td className="py-3 px-3 font-bold text-slate-900 text-[14.5px]">
                       <span className="text-slate-400 mr-1">{w.warehouseCode}</span>
                       {w.warehouseName}
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-3 px-3">
                       <span
-                        className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${GROUP_BADGE_CLASS[w.targetRoomGroup]}`}
+                        className={`inline-block px-2.5 py-0.5 text-[13px] font-bold rounded border ${GROUP_BADGE_CLASS[w.targetRoomGroup]}`}
                       >
                         {w.targetGyeName}
                       </span>
                     </td>
-                    <td className="py-2 px-3">
-                      <div className="font-bold text-slate-900">{w.name}</div>
-                      <div className="text-[11px] text-slate-400">{w.code}</div>
+                    <td className="py-3 px-3">
+                      <div className="font-extrabold text-slate-950 text-[15.5px]">{w.name}</div>
+                      <div className="text-[12.5px] text-slate-500">{w.code}</div>
                     </td>
-                    <td className="py-2 px-3 text-right tabular-nums text-slate-700">{fmtNum(w.shift2Qty)}</td>
-                    <td className="py-2 px-3 text-right tabular-nums text-slate-700">{fmtNum(w.shift1Qty)}</td>
-                    <td className="py-2 px-3 text-right tabular-nums font-extrabold text-slate-900">
-                      {fmtNum(w.totalQty)} <span className="text-[11px] font-semibold text-slate-500">{w.unit}</span>
+                    <td className="py-3 px-3 text-right tabular-nums text-[15px] font-semibold text-slate-800">{fmtNum(w.shift2Qty)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums text-[15px] font-semibold text-slate-800">{fmtNum(w.shift1Qty)}</td>
+                    <td className="py-3 px-3 text-right tabular-nums text-[16.5px] font-black text-slate-950 whitespace-nowrap">
+                      {fmtNum(w.totalQty)} <span className="text-[13px] font-bold text-slate-600">{w.unit}</span>
                     </td>
-                    <td className="py-2 px-3 text-[11.5px] text-slate-600">
+                    <td className="py-3 px-3 text-[13px] text-slate-700">
                       {w.usedInTasks.slice(0, 2).join(', ')}
                       {w.usedInTasks.length > 2 ? ` 외 ${w.usedInTasks.length - 2}건` : ''}
                     </td>
