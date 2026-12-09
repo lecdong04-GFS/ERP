@@ -380,7 +380,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </td>
                   <td class="item-cell">
                     <div class="item-name">${escapeHtml(w.name)}</div>
-                    <div class="time-box">불출시각 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>
+                    <div class="time-grid">
+                      <div class="time-row"><span class="time-lbl">불출</span><span class="time-val">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+                    </div>
                   </td>
                   <td class="qty-total">
                     <div>${fmtNum(w.totalQty)} <span class="unit">${escapeHtml(w.unit)}</span></div>
@@ -413,9 +415,10 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 const startTimeStr = t.gyeCode === '5' ? '09:50' : '09:30';
                 const timeLineHtml = manualNote
                   ? `<div class="time-box time-filled">시간 : ${escapeHtml(manualNote)}</div>`
-                  : isFirstForming
-                    ? `<div class="time-box"><b>시작 ${startTimeStr}</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`
-                    : `<div class="time-box">시작 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp; &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`;
+                  : `<div class="time-grid">
+                      <div class="time-row"><span class="time-lbl">시작</span><span class="time-val">${isFirstForming ? `<b>${startTimeStr}</b>` : '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;'}</span></div>
+                      <div class="time-row"><span class="time-lbl">종료</span><span class="time-val">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</span></div>
+                    </div>`;
                 return `<tr>
                   <td class="seq">${i + 1}</td>
                   <td class="item-cell">
@@ -522,17 +525,50 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .sub-line { margin-top: 3px; font-size: 12px; font-weight: 600; color: #334155; }
     .time-box {
       margin-top: 7px;
-      padding: 4px 8px;
-      border: 1.5px dashed #475569;
+      padding: 5px 10px;
+      border: 1.5px solid #000000;
       border-radius: 5px;
       background: #ffffff;
-      font-size: 13.5px;
-      font-weight: 700;
-      color: #111827;
+      font-size: 14px;
+      font-weight: 900;
+      color: #000000;
       display: inline-block;
-      white-space: nowrap;
     }
-    .time-filled { border-style: solid; border-color: #000000; font-weight: 900; color: #000000; }
+    .time-grid {
+      margin-top: 8px;
+      width: 100%;
+      border: 1.5px solid #334155;
+      border-radius: 5px;
+      background: #ffffff;
+      overflow: hidden;
+    }
+    .time-row {
+      display: flex;
+      align-items: center;
+      min-height: 30px;
+      border-bottom: 1px dashed #64748b;
+    }
+    .time-row:last-child { border-bottom: none; }
+    .time-lbl {
+      width: 44px;
+      flex-shrink: 0;
+      background: #f1f5f9;
+      border-right: 1px solid #94a3b8;
+      font-size: 13.5px;
+      font-weight: 900;
+      color: #000000;
+      text-align: center;
+      line-height: 30px;
+    }
+    .time-val {
+      flex: 1;
+      font-size: 15px;
+      font-weight: 800;
+      color: #111827;
+      text-align: center;
+      padding: 2px 6px;
+      letter-spacing: 0.04em;
+    }
     .qty-total { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.3; white-space: nowrap; }
     .unit { font-size: 13px; font-weight: 800; color: #111827; }
     .shift-sub { font-size: 12.5px; font-weight: 700; color: #1f2937; margin-top: 2px; white-space: nowrap; }
@@ -1293,8 +1329,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                           </td>
                           <td className="border-[1.5px] border-slate-800 py-2 px-2">
                             <div className="text-[16px] font-black">{w.name}</div>
-                            <div className="mt-1.5 inline-block px-2.5 py-1 border-[1.5px] border-dashed border-slate-500 rounded text-[13px] font-bold text-slate-800 bg-white">
-                              불출시각 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
+                            <div className="mt-2 w-full border-[1.5px] border-slate-700 rounded overflow-hidden bg-white">
+                              <div className="flex items-center min-h-[30px]">
+                                <span className="w-11 shrink-0 bg-slate-100 border-r border-slate-400 text-[13.5px] font-black text-black leading-[30px]">
+                                  불출
+                                </span>
+                                <span className="flex-1 text-[15px] font-extrabold text-slate-900 px-2">
+                                  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+                                </span>
+                              </div>
                             </div>
                           </td>
                           <td className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap">
@@ -1410,19 +1453,34 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                   {t.usedInProducts.length > 2 ? ` 외 ${t.usedInProducts.length - 2}종` : ''}
                                 </div>
                               )}
-                              <div className="mt-1.5 inline-block px-2.5 py-1 border-[1.5px] border-dashed border-slate-500 rounded text-[13.5px] font-bold text-slate-900 bg-white whitespace-nowrap">
-                                {manualNote ? (
-                                  <span className="font-black text-black">시간 : {manualNote}</span>
-                                ) : isFirstForming ? (
-                                  <>
-                                    <b>시작 {startTimeStr}</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
-                                  </>
-                                ) : (
-                                  <>
-                                    시작 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp; &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
-                                  </>
-                                )}
-                              </div>
+                              {manualNote ? (
+                                <div className="mt-2 inline-block px-2.5 py-1 border-[1.5px] border-black rounded text-[14px] font-black text-black bg-white">
+                                  시간 : {manualNote}
+                                </div>
+                              ) : (
+                                <div className="mt-2 w-full border-[1.5px] border-slate-700 rounded overflow-hidden bg-white">
+                                  <div className="flex items-center min-h-[30px] border-b border-dashed border-slate-400">
+                                    <span className="w-11 shrink-0 bg-slate-100 border-r border-slate-400 text-[13.5px] font-black text-black leading-[30px]">
+                                      시작
+                                    </span>
+                                    <span className="flex-1 text-[15px] font-extrabold text-slate-900 px-2">
+                                      {isFirstForming ? (
+                                        <b className="text-black">{startTimeStr}</b>
+                                      ) : (
+                                        <>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</>
+                                      )}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center min-h-[30px]">
+                                    <span className="w-11 shrink-0 bg-slate-100 border-r border-slate-400 text-[13.5px] font-black text-black leading-[30px]">
+                                      종료
+                                    </span>
+                                    <span className="flex-1 text-[15px] font-extrabold text-slate-900 px-2">
+                                      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
                             </td>
                             <td className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap">
                               <div className="text-[17px] font-black text-black">
