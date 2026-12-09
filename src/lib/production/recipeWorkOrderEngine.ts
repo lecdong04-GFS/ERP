@@ -381,8 +381,16 @@ export function buildRoomWorkOrder(params: {
       }
 
       const tot = s2 + s1;
-      const dispGyeName = formatDisplayGyeName(node.gyeCode, node.gyeName);
-      const roomGroup = classifyRoomGroup(node.gyeCode, dispGyeName);
+      // 레시피 원본에서 '시장꼬마김밥(성형)' 등 (성형) 반제품이 5번(김밥포장)으로 잘못 들어간 경우 6번(김밥성형)으로 보정
+      const effGyeCode =
+        node.gyeCode === '5' && node.category === '반제품' && node.name.includes('(성형)')
+          ? '6'
+          : node.gyeCode;
+      const dispGyeName =
+        effGyeCode === '6' && node.gyeCode === '5'
+          ? '성형장(김밥성형)'
+          : formatDisplayGyeName(effGyeCode, node.gyeName);
+      const roomGroup = classifyRoomGroup(effGyeCode, dispGyeName);
       const isWarehouse = roomGroup === '보관고';
       const unit = node.unit || (node.depth === 0 ? '개' : 'Kg');
 
@@ -392,7 +400,7 @@ export function buildRoomWorkOrder(params: {
       if (parentEntry?.taskKey) {
         const pTask = taskMap.get(parentEntry.taskKey);
         if (pTask && tot > 0) {
-          const ingKey = `${node.code}::${node.name}::${unit}::${node.gyeCode}`;
+          const ingKey = `${node.code}::${node.name}::${unit}::${effGyeCode}`;
           const prevIng = pTask.ingMap.get(ingKey);
           if (prevIng) {
             prevIng.qty += tot;
@@ -406,7 +414,7 @@ export function buildRoomWorkOrder(params: {
               qty: tot,
               shift2Qty: s2,
               shift1Qty: s1,
-              fromGyeCode: node.gyeCode,
+              fromGyeCode: effGyeCode,
               fromGyeName: dispGyeName,
               category: node.category,
             });
@@ -417,9 +425,18 @@ export function buildRoomWorkOrder(params: {
       // 2) 보관고(원재료) -> 불출 지시서 집계 / 작업실(완성품·반제품) -> 실별 작업지시서 집계
       if (isWarehouse) {
         if (tot > 0 && parentEntry) {
-          const parentDispGye = formatDisplayGyeName(parentEntry.node.gyeCode, parentEntry.node.gyeName);
-          const tGroup = classifyRoomGroup(parentEntry.node.gyeCode, parentDispGye);
-          const whKey = `${node.gyeCode}::${parentEntry.node.gyeCode}::${node.code}::${node.name}::${unit}`;
+          const parentEffGyeCode =
+            parentEntry.node.gyeCode === '5' &&
+            parentEntry.node.category === '반제품' &&
+            parentEntry.node.name.includes('(성형)')
+              ? '6'
+              : parentEntry.node.gyeCode;
+          const parentDispGye =
+            parentEffGyeCode === '6' && parentEntry.node.gyeCode === '5'
+              ? '성형장(김밥성형)'
+              : formatDisplayGyeName(parentEffGyeCode, parentEntry.node.gyeName);
+          const tGroup = classifyRoomGroup(parentEffGyeCode, parentDispGye);
+          const whKey = `${effGyeCode}::${parentEffGyeCode}::${node.code}::${node.name}::${unit}`;
           const prevWh = whMap.get(whKey);
           if (prevWh) {
             prevWh.totalQty += tot;
@@ -428,9 +445,9 @@ export function buildRoomWorkOrder(params: {
             prevWh.usedInTasks.add(parentEntry.node.name);
           } else {
             whMap.set(whKey, {
-              warehouseCode: node.gyeCode,
+              warehouseCode: effGyeCode,
               warehouseName: dispGyeName,
-              targetGyeCode: parentEntry.node.gyeCode,
+              targetGyeCode: parentEffGyeCode,
               targetGyeName: parentDispGye,
               targetRoomGroup: tGroup,
               code: node.code,
@@ -444,7 +461,7 @@ export function buildRoomWorkOrder(params: {
           }
         }
       } else {
-        currentTaskKey = `${node.gyeCode}::${node.code}::${node.name}::${unit}`;
+        currentTaskKey = `${effGyeCode}::${node.code}::${node.name}::${unit}`;
         const prevTask = taskMap.get(currentTaskKey);
         if (prevTask) {
           prevTask.totalQty += tot;
@@ -469,7 +486,7 @@ export function buildRoomWorkOrder(params: {
             eaQty: eaTotal,
           });
           taskMap.set(currentTaskKey, {
-            gyeCode: node.gyeCode,
+            gyeCode: effGyeCode,
             gyeName: dispGyeName,
             roomGroup,
             code: node.code,
@@ -492,7 +509,7 @@ export function buildRoomWorkOrder(params: {
   }
 
   // 결과 정렬 및 반올림 (개·장·매는 정수 올림 처리, 2편+1편 합 일치)
-  const roomTasks: RoomTaskRow[] = Array.from(taskMap.entries())
+  const rawRoomTasks: RoomTaskRow[] = Array.from(taskMap.entries())
     .map(([id, t]) => {
       const isIntUnit = INTEGER_UNITS.has((t.unit || '').trim());
       const shift2Qty = roundByUnit(t.shift2Qty, t.unit);
@@ -548,8 +565,29 @@ export function buildRoomWorkOrder(params: {
         ingredients,
       };
     })
-    .filter((t) => t.totalQty > 0)
-    .sort((a, b) => {
+    .filter((t) => t.totalQty > 0);
+
+  // 김밥포장(5)은 하위 김밥성형(6)의 밥 색상·순위를 그대로 상속하여 100% 동일 순서 보장
+  const gimbapFormingColorByProduct = new Map<string, { badge: '흰밥' | '흑미밥' | '복합' | '빨간밥'; rank: number }>();
+  for (const t of rawRoomTasks) {
+    if (t.gyeCode === '6' && t.riceColorBadge && t.riceColorRank) {
+      for (const u of t.usedInProducts) {
+        gimbapFormingColorByProduct.set(u.productName, { badge: t.riceColorBadge, rank: t.riceColorRank });
+      }
+    }
+  }
+  for (const t of rawRoomTasks) {
+    if (t.gyeCode === '5') {
+      const pName = t.usedInProducts[0]?.productName;
+      const inherited = pName ? gimbapFormingColorByProduct.get(pName) : undefined;
+      if (inherited) {
+        t.riceColorBadge = inherited.badge;
+        t.riceColorRank = inherited.rank;
+      }
+    }
+  }
+
+  const roomTasks: RoomTaskRow[] = rawRoomTasks.sort((a, b) => {
       const gDiff = ROOM_GROUP_ORDER[a.roomGroup] - ROOM_GROUP_ORDER[b.roomGroup];
       if (gDiff !== 0) return gDiff;
       const cDiff = a.gyeName.localeCompare(b.gyeName, 'ko');
