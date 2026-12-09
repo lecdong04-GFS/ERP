@@ -46,6 +46,7 @@ import {
   loadProductionConfig,
 } from '@/components/production/modals/ProductionConfigModal';
 import { RiceWorkOrderTabsPanel } from '@/components/production/RiceWorkOrderTabsPanel';
+import { RoomWorkOrderPanel } from '@/components/production/RoomWorkOrderPanel';
 import { GFS_SALES_ORDER_CHANGED_EVENT } from '@/lib/gfs/orderSyncEvent';
 import { buildMasterWorkOrderPrintHtml } from '@/lib/production/printMasterWorkOrder';
 import { applyWorkersOverride } from '@/lib/production/riceScheduleEngine';
@@ -310,17 +311,17 @@ export const WorkOrderStatusView: React.FC = () => {
   const [isLineDropdownOpen, setIsLineDropdownOpen] = useState(false);
   const lineDropdownRef = useRef<HTMLDivElement>(null);
   const [searchTerm, setSearchTerm] = useState('');
-  const [activeTab, setActiveTab] = useState<'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR'>('TIMETABLE');
+  const [activeTab, setActiveTab] = useState<'ROOM_RECIPE' | 'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR'>('TIMETABLE');
   const [isSimpleFieldView, setIsSimpleFieldView] = useState<boolean>(false);
   const [materialWhFilter, setMaterialWhFilter] = useState<string>('전체');
 
   // 큰 팝업 모달 상태
   const [isLargeModalOpen, setIsLargeModalOpen] = useState(false);
   const [modalFontSize, setModalFontSize] = useState<'normal' | 'large' | 'xlarge'>('normal');
-  const [modalActiveTab, setModalActiveTab] = useState<'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR'>('TIMETABLE');
+  const [modalActiveTab, setModalActiveTab] = useState<'ROOM_RECIPE' | 'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR'>('TIMETABLE');
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
 
-  const openLargeModal = (tab?: 'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR') => {
+  const openLargeModal = (tab?: 'ROOM_RECIPE' | 'AUTO_5TAB' | 'GANTT' | 'TIMETABLE' | 'MATERIALS' | 'SIMULATOR') => {
     setModalActiveTab(tab || activeTab);
     setIsLargeModalOpen(true);
   };
@@ -3676,6 +3677,27 @@ export const WorkOrderStatusView: React.FC = () => {
             <span>실별·시간대별 자동지시서 (5시트)</span>
           </button>
 
+          {/* 탭 2-B: 레시피 마스터 실별 작업지시서 */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('ROOM_RECIPE')}
+            className={`px-3.5 py-2 rounded-t-lg font-bold text-[13.5px] flex items-center gap-1.5 transition-all cursor-pointer border-t-2 ${
+              activeTab === 'ROOM_RECIPE'
+                ? 'bg-white text-teal-900 border-teal-600 shadow-2xs'
+                : 'bg-slate-200/70 text-slate-600 hover:bg-slate-200 border-transparent'
+            }`}
+          >
+            <PackageCheck size={15} className={activeTab === 'ROOM_RECIPE' ? 'text-teal-600' : 'text-slate-400'} />
+            <span>실별 작업지시서 (레시피 마스터)</span>
+            <span
+              className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
+                activeTab === 'ROOM_RECIPE' ? 'bg-teal-100 text-teal-800' : 'bg-slate-300 text-slate-700'
+              }`}
+            >
+              NEW
+            </span>
+          </button>
+
           {/* 탭 3: 10분 단위 타임테이블 간트 */}
           <button
             type="button"
@@ -3797,6 +3819,13 @@ export const WorkOrderStatusView: React.FC = () => {
           {activeTab === 'AUTO_5TAB' && (
             <div className="flex-1 min-h-0 p-3 bg-slate-50/40 overflow-hidden">
               <RiceWorkOrderTabsPanel workDate={workDate} />
+            </div>
+          )}
+
+          {/* 레시피 마스터 실별 작업지시서 */}
+          {activeTab === 'ROOM_RECIPE' && (
+            <div className="flex-1 min-h-0 p-3 bg-slate-50/40 overflow-hidden flex flex-col">
+              <RoomWorkOrderPanel workDate={workDate} />
             </div>
           )}
 
@@ -4055,6 +4084,19 @@ export const WorkOrderStatusView: React.FC = () => {
                   <Gauge size={16} className={modalActiveTab === 'SIMULATOR' ? 'text-purple-600' : 'text-slate-400'} />
                   <span>⚡ 생산속도 시뮬레이터</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setModalActiveTab('ROOM_RECIPE')}
+                  className={`px-4 py-2 rounded-t-xl font-black text-sm flex items-center gap-2 transition-all cursor-pointer border-t-2 ${
+                    modalActiveTab === 'ROOM_RECIPE'
+                      ? 'bg-white text-teal-900 border-teal-600 shadow-xs'
+                      : 'bg-slate-200/80 text-slate-600 hover:bg-slate-200 border-transparent'
+                  }`}
+                >
+                  <PackageCheck size={16} className={modalActiveTab === 'ROOM_RECIPE' ? 'text-teal-600' : 'text-slate-400'} />
+                  <span>실별 작업지시서 (레시피 마스터)</span>
+                </button>
               </div>
 
               {/* 탭 우측 추가 필터 / 카운트 */}
@@ -4099,6 +4141,11 @@ export const WorkOrderStatusView: React.FC = () => {
               {modalActiveTab === 'AUTO_5TAB' && (
                 <div className="flex-1 min-h-0 p-3 bg-slate-50/40 overflow-hidden flex flex-col">
                   <RiceWorkOrderTabsPanel workDate={workDate} />
+                </div>
+              )}
+              {modalActiveTab === 'ROOM_RECIPE' && (
+                <div className="flex-1 min-h-0 p-3 bg-slate-50/40 overflow-hidden flex flex-col">
+                  <RoomWorkOrderPanel workDate={workDate} />
                 </div>
               )}
               {modalActiveTab === 'MATERIALS' && renderMaterialsContent(true)}

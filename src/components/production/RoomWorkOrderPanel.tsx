@@ -1,0 +1,694 @@
+'use client';
+
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  Printer,
+  Search,
+  RefreshCw,
+  ChevronDown,
+  ChevronRight,
+  Package,
+  Factory,
+  Warehouse,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
+import { escapeHtml } from '@/lib/sanitize';
+import { GFS_SALES_ORDER_CHANGED_EVENT } from '@/lib/gfs/orderSyncEvent';
+import type {
+  RoomGroupKey,
+  RoomWorkOrderResult,
+  RoomTaskRow,
+  WarehouseIssueRow,
+} from '@/lib/production/recipeWorkOrderEngine';
+
+interface Props {
+  workDate: string;
+}
+
+const ROOM_GROUPS: Array<{ key: 'ALL' | RoomGroupKey; label: string }> = [
+  { key: 'ALL', label: '전체 작업실' },
+  { key: '취반·로터리', label: '취반·로터리' },
+  { key: '조리·튀김·오븐', label: '조리·튀김·오븐' },
+  { key: '커팅·채소', label: '커팅·채소' },
+  { key: '샐러드실', label: '샐러드실' },
+  { key: '계량·선별·전실', label: '계량·선별·전실' },
+  { key: '성형장', label: '성형장' },
+  { key: '보관고', label: '보관고 불출' },
+];
+
+const GROUP_BADGE_CLASS: Record<RoomGroupKey, string> = {
+  '취반·로터리': 'bg-amber-100 text-amber-800 border-amber-300',
+  '조리·튀김·오븐': 'bg-rose-100 text-rose-800 border-rose-300',
+  '커팅·채소': 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  '샐러드실': 'bg-teal-100 text-teal-800 border-teal-300',
+  '계량·선별·전실': 'bg-indigo-100 text-indigo-800 border-indigo-300',
+  '성형장': 'bg-blue-100 text-blue-800 border-blue-300',
+  '보관고': 'bg-slate-200 text-slate-800 border-slate-300',
+};
+
+function fmtNum(n: number): string {
+  if (!Number.isFinite(n) || n === 0) return '-';
+  return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+export function RoomWorkOrderPanel({ workDate }: Props) {
+  const [data, setData] = useState<RoomWorkOrderResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [shiftFilter, setShiftFilter] = useState<'전체' | '2편' | '1편'>('전체');
+  const [selectedGroup, setSelectedGroup] = useState<'ALL' | RoomGroupKey>('ALL');
+  const [selectedGyeKey, setSelectedGyeKey] = useState<string>('ALL');
+  const [selectedWhKey, setSelectedWhKey] = useState<string>('ALL');
+  const [search, setSearch] = useState('');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const qs = new URLSearchParams({ date: workDate, shift: shiftFilter });
+      const res = await fetch(`/api/production/room-work-order?${qs.toString()}`);
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '실별 작업지시서를 불러오지 못했습니다.');
+      }
+      setData(json.data);
+    } catch (e: any) {
+      setError(e?.message || '데이터 로드 오류');
+    } finally {
+      setLoading(false);
+    }
+  }, [workDate, shiftFilter]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  useEffect(() => {
+    const onChanged = () => fetchData();
+    window.addEventListener(GFS_SALES_ORDER_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(GFS_SALES_ORDER_CHANGED_EVENT, onChanged);
+  }, [fetchData]);
+
+  // 그룹 변경 시 하위 실 선택 초기화
+  useEffect(() => {
+    setSelectedGyeKey('ALL');
+    setSelectedWhKey('ALL');
+  }, [selectedGroup]);
+
+  const isWarehouseMode = selectedGroup === '보관고';
+
+  const visibleRoomSummaries = useMemo(() => {
+    if (!data) return [];
+    if (selectedGroup === 'ALL') return data.roomSummaries;
+    return data.roomSummaries.filter((r) => r.roomGroup === selectedGroup);
+  }, [data, selectedGroup]);
+
+  const warehouseList = useMemo(() => {
+    if (!data) return [];
+    const map = new Map<string, { code: string; name: string; count: number }>();
+    for (const w of data.warehouseIssues) {
+      const k = `${w.warehouseCode}::${w.warehouseName}`;
+      const cur = map.get(k) || { code: w.warehouseCode, name: w.warehouseName, count: 0 };
+      cur.count++;
+      map.set(k, cur);
+    }
+    return Array.from(map.entries())
+      .map(([key, v]) => ({ key, ...v }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }, [data]);
+
+  const filteredTasks = useMemo<RoomTaskRow[]>(() => {
+    if (!data || isWarehouseMode) return [];
+    const q = search.trim().toLowerCase();
+    return data.roomTasks.filter((t) => {
+      if (selectedGroup !== 'ALL' && t.roomGroup !== selectedGroup) return false;
+      if (selectedGyeKey !== 'ALL' && `${t.gyeCode}::${t.gyeName}` !== selectedGyeKey) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.gyeName.toLowerCase().includes(q) ||
+        t.code.toLowerCase().includes(q) ||
+        t.usedInProducts.some((u) => u.productName.toLowerCase().includes(q)) ||
+        t.ingredients.some((i) => i.name.toLowerCase().includes(q))
+      );
+    });
+  }, [data, isWarehouseMode, selectedGroup, selectedGyeKey, search]);
+
+  const filteredWarehouseIssues = useMemo<WarehouseIssueRow[]>(() => {
+    if (!data || !isWarehouseMode) return [];
+    const q = search.trim().toLowerCase();
+    return data.warehouseIssues.filter((w) => {
+      if (selectedWhKey !== 'ALL' && `${w.warehouseCode}::${w.warehouseName}` !== selectedWhKey) return false;
+      if (!q) return true;
+      return (
+        w.name.toLowerCase().includes(q) ||
+        w.warehouseName.toLowerCase().includes(q) ||
+        w.targetGyeName.toLowerCase().includes(q) ||
+        w.usedInTasks.some((u) => u.toLowerCase().includes(q))
+      );
+    });
+  }, [data, isWarehouseMode, selectedWhKey, search]);
+
+  const toggleExpand = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleExpandAll = () => {
+    if (expandedIds.size > 0) {
+      setExpandedIds(new Set());
+    } else {
+      setExpandedIds(new Set(filteredTasks.map((t) => t.id)));
+    }
+  };
+
+  const handlePrint = () => {
+    if (!data) return;
+    const titleSuffix = isWarehouseMode
+      ? selectedWhKey === 'ALL'
+        ? '보관고별 원재료 불출지시서'
+        : `${selectedWhKey.split('::')[1]} 불출지시서`
+      : selectedGyeKey === 'ALL'
+        ? selectedGroup === 'ALL'
+          ? '전체 실별 작업지시서'
+          : `${selectedGroup} 실별 작업지시서`
+        : `${selectedGyeKey.split('::')[1]} 작업지시서`;
+
+    const bodyHtml = isWarehouseMode
+      ? `<table>
+          <thead>
+            <tr>
+              <th style="width:14%">출고 보관고</th>
+              <th style="width:16%">불출 대상 실</th>
+              <th style="width:28%">원재료명</th>
+              <th style="width:9%">2편</th>
+              <th style="width:9%">1편</th>
+              <th style="width:10%">총 불출량</th>
+              <th style="width:14%">사용 공정</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredWarehouseIssues
+              .map(
+                (w) => `<tr>
+                  <td>${escapeHtml(w.warehouseCode ? `${w.warehouseCode} : ${w.warehouseName}` : w.warehouseName)}</td>
+                  <td>${escapeHtml(w.targetGyeName)}</td>
+                  <td style="text-align:left;font-weight:600">${escapeHtml(w.name)}</td>
+                  <td style="text-align:right">${fmtNum(w.shift2Qty)}</td>
+                  <td style="text-align:right">${fmtNum(w.shift1Qty)}</td>
+                  <td style="text-align:right;font-weight:700">${fmtNum(w.totalQty)} ${escapeHtml(w.unit)}</td>
+                  <td style="text-align:left;font-size:10px">${escapeHtml(w.usedInTasks.slice(0, 3).join(', '))}${w.usedInTasks.length > 3 ? ` 외 ${w.usedInTasks.length - 3}` : ''}</td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>`
+      : `<table>
+          <thead>
+            <tr>
+              <th style="width:15%">작업실 (계명칭)</th>
+              <th style="width:24%">작업 품목 (반제품/완성품)</th>
+              <th style="width:8%">2편</th>
+              <th style="width:8%">1편</th>
+              <th style="width:11%">총 소요량</th>
+              <th style="width:34%">하위 투입재료 (배합 내역)</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredTasks
+              .map(
+                (t) => `<tr>
+                  <td><b>${escapeHtml(t.gyeName)}</b><br/><span style="color:#64748b;font-size:10px">${escapeHtml(t.roomGroup)}</span></td>
+                  <td style="text-align:left">
+                    <b>${escapeHtml(t.name)}</b>
+                    ${t.batchCount ? `<div style="font-size:10px;color:#0f766e">기준 ${t.baseQty}${escapeHtml(t.unit)} × ${t.batchCount}배치</div>` : ''}
+                    <div style="font-size:10px;color:#64748b">${escapeHtml(t.usedInProducts.slice(0, 3).map((u) => u.productName).join(', '))}${t.usedInProducts.length > 3 ? ` 외 ${t.usedInProducts.length - 3}종` : ''}</div>
+                  </td>
+                  <td style="text-align:right">${fmtNum(t.shift2Qty)}</td>
+                  <td style="text-align:right">${fmtNum(t.shift1Qty)}</td>
+                  <td style="text-align:right;font-weight:700">${fmtNum(t.totalQty)} ${escapeHtml(t.unit)}</td>
+                  <td style="text-align:left;font-size:10.5px;line-height:1.4">
+                    ${
+                      t.ingredients.length > 0
+                        ? t.ingredients
+                            .map(
+                              (ing) =>
+                                `• ${escapeHtml(ing.name)}: <b>${fmtNum(ing.qty)} ${escapeHtml(ing.unit)}</b> <span style="color:#64748b">(${escapeHtml(ing.fromGyeName)})</span>`
+                            )
+                            .join('<br/>')
+                        : '-'
+                    }
+                  </td>
+                </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>`;
+
+    const html = `<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(titleSuffix)} (${escapeHtml(data.workDate)})</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; color: #0f172a; font-size: 11px; margin: 0; }
+    .header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #0f172a; padding-bottom:6px; margin-bottom:10px; }
+    h1 { margin:0; font-size:17px; }
+    .meta { font-size:11px; color:#475569; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { border:1px solid #cbd5e1; padding:5px 6px; vertical-align:top; }
+    th { background:#f1f5f9; font-weight:700; text-align:center; }
+    tr { page-break-inside: avoid; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>${escapeHtml(titleSuffix)}</h1>
+      <div class="meta">작업일: ${escapeHtml(data.workDate)} | 수주기준일: ${escapeHtml(data.orderSourceDate)} | 편: ${escapeHtml(shiftFilter)} | 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
+    </div>
+    <div class="meta">레시피 마스터 정본 기반 자동 산출</div>
+  </div>
+  ${bodyHtml}
+  <script>window.onload = function(){ window.print(); };</script>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=1200,height=850');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full min-h-0 gap-2.5">
+      {/* 상단 요약 & 컨트롤 바 */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5 text-slate-900 font-bold text-[14px]">
+            <Factory size={16} className="text-teal-600" />
+            <span>레시피 마스터 실별 작업지시서</span>
+          </div>
+          {data && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-semibold flex items-center gap-1">
+                <CheckCircle2 size={12} />
+                매칭 {data.summary.matchedProductCount}/{data.summary.orderedProductCount}종
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                총 {data.summary.totalOrderEa.toLocaleString()}개 (2편 {data.summary.shift2Ea.toLocaleString()} · 1편 {data.summary.shift1Ea.toLocaleString()})
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 border border-blue-200 font-semibold">
+                {data.summary.roomCount}개 작업실 · {data.summary.taskCount}건 작업
+              </span>
+              {data.isFallbackDate && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                  직전 수주({data.orderSourceDate}) 기준
+                </span>
+              )}
+              {data.summary.unmatchedProducts.length > 0 && (
+                <span
+                  title={data.summary.unmatchedProducts.map((u) => `${u.productName}(${u.eaQty})`).join(', ')}
+                  className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold flex items-center gap-1"
+                >
+                  <AlertTriangle size={12} />
+                  레시피 미매칭 {data.summary.unmatchedProducts.length}건
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 편 필터 */}
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[12px]">
+            {(['전체', '2편', '1편'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => setShiftFilter(s)}
+                className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
+                  shiftFilter === s ? 'bg-slate-900 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {s === '전체' ? '전체' : s === '2편' ? '2편(오전)' : '1편(오후)'}
+              </button>
+            ))}
+          </div>
+
+          {/* 검색 */}
+          <div className="relative">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="품목·작업실·재료 검색"
+              className="pl-7 pr-2.5 py-1.5 text-[12.5px] border border-slate-200 rounded-lg w-44 focus:outline-none focus:border-teal-500"
+            />
+          </div>
+
+          {!isWarehouseMode && (
+            <button
+              type="button"
+              onClick={toggleExpandAll}
+              className="px-2.5 py-1.5 text-[12px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              {expandedIds.size > 0 ? '배합 전체접기' : '배합 전체펼치기'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={fetchData}
+            disabled={loading}
+            className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer"
+            title="새로고침"
+          >
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrint}
+            disabled={!data}
+            className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[12.5px] font-bold flex items-center gap-1.5 hover:bg-teal-700 cursor-pointer disabled:opacity-50"
+          >
+            <Printer size={14} />
+            <span>인쇄</span>
+          </button>
+        </div>
+      </div>
+
+      {/* 실 그룹 필터 탭 */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {ROOM_GROUPS.map((g) => {
+          const active = selectedGroup === g.key;
+          const count = !data
+            ? 0
+            : g.key === 'ALL'
+              ? data.roomTasks.length
+              : g.key === '보관고'
+                ? data.warehouseIssues.length
+                : data.roomTasks.filter((t) => t.roomGroup === g.key).length;
+          return (
+            <button
+              key={g.key}
+              type="button"
+              onClick={() => setSelectedGroup(g.key)}
+              className={`px-3 py-1.5 rounded-lg text-[12.5px] font-bold border transition cursor-pointer flex items-center gap-1.5 ${
+                active
+                  ? g.key === '보관고'
+                    ? 'bg-slate-800 text-white border-slate-800'
+                    : 'bg-teal-600 text-white border-teal-600 shadow-2xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {g.key === '보관고' ? <Warehouse size={13} /> : <Package size={13} />}
+              <span>{g.label}</span>
+              <span
+                className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                  active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 세부 계명칭(실 / 보관고) 선택 칩 */}
+      {data && (
+        <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2 max-h-24 overflow-y-auto">
+          {!isWarehouseMode ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedGyeKey('ALL')}
+                className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer ${
+                  selectedGyeKey === 'ALL'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                전체 ({filteredTasks.length})
+              </button>
+              {visibleRoomSummaries.map((r) => {
+                const k = `${r.gyeCode}::${r.gyeName}`;
+                const active = selectedGyeKey === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSelectedGyeKey(k)}
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer border transition ${
+                      active
+                        ? 'bg-teal-700 text-white border-teal-700'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400'
+                    }`}
+                  >
+                    <span className="opacity-70 mr-1">{r.gyeCode}</span>
+                    {r.gyeName}
+                    <span className={`ml-1 text-[11px] ${active ? 'text-teal-100' : 'text-slate-400'}`}>
+                      ({r.taskCount})
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedWhKey('ALL')}
+                className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer ${
+                  selectedWhKey === 'ALL'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                전체 보관고 ({data.warehouseIssues.length})
+              </button>
+              {warehouseList.map((w) => {
+                const active = selectedWhKey === w.key;
+                return (
+                  <button
+                    key={w.key}
+                    type="button"
+                    onClick={() => setSelectedWhKey(w.key)}
+                    className={`px-2.5 py-1 rounded-md text-[12px] font-semibold cursor-pointer border transition ${
+                      active
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
+                    }`}
+                  >
+                    <span className="opacity-70 mr-1">{w.code}</span>
+                    {w.name}
+                    <span className={`ml-1 text-[11px] ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                      ({w.count})
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* 메인 테이블 */}
+      <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl overflow-auto shadow-2xs">
+        {loading && !data ? (
+          <div className="p-10 text-center text-slate-500 text-[13px]">실별 작업지시서를 계산하는 중입니다...</div>
+        ) : error ? (
+          <div className="p-10 text-center text-rose-600 text-[13px] font-semibold">{error}</div>
+        ) : !isWarehouseMode ? (
+          <table className="w-full text-[12.5px] border-collapse">
+            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-700">
+              <tr>
+                <th className="py-2 px-2.5 text-left w-8"></th>
+                <th className="py-2 px-2.5 text-left w-44">작업실 (계명칭)</th>
+                <th className="py-2 px-2.5 text-left">작업 품목 (반제품 / 완성품)</th>
+                <th className="py-2 px-2.5 text-right w-24">2편(오전)</th>
+                <th className="py-2 px-2.5 text-right w-24">1편(오후)</th>
+                <th className="py-2 px-2.5 text-right w-28">총 소요량</th>
+                <th className="py-2 px-2.5 text-center w-28">배치 (기준량)</th>
+                <th className="py-2 px-2.5 text-left w-56">사용 완제품</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredTasks.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
+                    표시할 작업지시 항목이 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                filteredTasks.map((t) => {
+                  const isOpen = expandedIds.has(t.id);
+                  return (
+                    <React.Fragment key={t.id}>
+                      <tr
+                        onClick={() => t.ingredients.length > 0 && toggleExpand(t.id)}
+                        className={`hover:bg-teal-50/40 transition ${t.ingredients.length > 0 ? 'cursor-pointer' : ''} ${
+                          isOpen ? 'bg-teal-50/50' : ''
+                        }`}
+                      >
+                        <td className="py-2 px-2 text-center text-slate-400">
+                          {t.ingredients.length > 0 ? (
+                            isOpen ? <ChevronDown size={14} className="text-teal-600" /> : <ChevronRight size={14} />
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <div className="font-bold text-slate-800">{t.gyeName}</div>
+                          <span
+                            className={`inline-block mt-0.5 px-1.5 py-0.2 text-[10.5px] font-semibold rounded border ${GROUP_BADGE_CLASS[t.roomGroup]}`}
+                          >
+                            {t.gyeCode ? `${t.gyeCode} · ` : ''}
+                            {t.roomGroup}
+                          </span>
+                        </td>
+                        <td className="py-2 px-2.5">
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                            <span>{t.name}</span>
+                            {t.ingredients.length > 0 && (
+                              <span className="text-[10.5px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-500 font-medium">
+                                재료 {t.ingredients.length}종
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400">{t.code} · {t.category}</div>
+                        </td>
+                        <td className="py-2 px-2.5 text-right tabular-nums text-slate-700">{fmtNum(t.shift2Qty)}</td>
+                        <td className="py-2 px-2.5 text-right tabular-nums text-slate-700">{fmtNum(t.shift1Qty)}</td>
+                        <td className="py-2 px-2.5 text-right tabular-nums font-extrabold text-teal-800">
+                          {fmtNum(t.totalQty)} <span className="text-[11px] font-semibold text-slate-500">{t.unit}</span>
+                        </td>
+                        <td className="py-2 px-2.5 text-center text-[11.5px] text-slate-600">
+                          {t.batchCount ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                              {t.batchCount}배치 ({t.baseQty}{t.unit})
+                            </span>
+                          ) : (
+                            '-'
+                          )}
+                        </td>
+                        <td className="py-2 px-2.5 text-[11.5px] text-slate-600">
+                          {t.usedInProducts.slice(0, 2).map((u) => (
+                            <div key={u.productName} className="truncate max-w-[220px]">
+                              {u.productName} <span className="text-slate-400">({fmtNum(u.qty)}{t.unit})</span>
+                            </div>
+                          ))}
+                          {t.usedInProducts.length > 2 && (
+                            <div className="text-[11px] text-teal-700 font-semibold">
+                              외 {t.usedInProducts.length - 2}개 완제품 합산
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                      {isOpen && t.ingredients.length > 0 && (
+                        <tr className="bg-slate-50/80">
+                          <td colSpan={8} className="px-6 py-2.5 border-b border-slate-200">
+                            <div className="text-[11.5px] font-bold text-slate-700 mb-1.5">
+                              하위 투입재료 / 선행공정 배합 내역 ({t.name})
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                              {t.ingredients.map((ing) => (
+                                <div
+                                  key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`}
+                                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-slate-800 truncate">{ing.name}</div>
+                                    <div className="text-[10.5px] text-slate-500">
+                                      ← {ing.fromGyeCode ? `${ing.fromGyeCode} : ` : ''}
+                                      {ing.fromGyeName} ({ing.category})
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <div className="font-bold text-slate-900 tabular-nums">
+                                      {fmtNum(ing.qty)} {ing.unit}
+                                    </div>
+                                    <div className="text-[10px] text-slate-400 tabular-nums">
+                                      2편 {fmtNum(ing.shift2Qty)} / 1편 {fmtNum(ing.shift1Qty)}
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        ) : (
+          <table className="w-full text-[12.5px] border-collapse">
+            <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-700">
+              <tr>
+                <th className="py-2 px-3 text-left w-40">출고 보관고</th>
+                <th className="py-2 px-3 text-left w-44">불출 대상 실</th>
+                <th className="py-2 px-3 text-left">원재료명</th>
+                <th className="py-2 px-3 text-right w-24">2편(오전)</th>
+                <th className="py-2 px-3 text-right w-24">1편(오후)</th>
+                <th className="py-2 px-3 text-right w-28">총 불출량</th>
+                <th className="py-2 px-3 text-left w-60">투입 대상 공정</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredWarehouseIssues.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-slate-400">
+                    표시할 보관고 불출 내역이 없습니다.
+                  </td>
+                </tr>
+              ) : (
+                filteredWarehouseIssues.map((w) => (
+                  <tr key={w.id} className="hover:bg-slate-50">
+                    <td className="py-2 px-3 font-bold text-slate-800">
+                      <span className="text-slate-400 mr-1">{w.warehouseCode}</span>
+                      {w.warehouseName}
+                    </td>
+                    <td className="py-2 px-3">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-[11px] font-semibold rounded border ${GROUP_BADGE_CLASS[w.targetRoomGroup]}`}
+                      >
+                        {w.targetGyeName}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3">
+                      <div className="font-bold text-slate-900">{w.name}</div>
+                      <div className="text-[11px] text-slate-400">{w.code}</div>
+                    </td>
+                    <td className="py-2 px-3 text-right tabular-nums text-slate-700">{fmtNum(w.shift2Qty)}</td>
+                    <td className="py-2 px-3 text-right tabular-nums text-slate-700">{fmtNum(w.shift1Qty)}</td>
+                    <td className="py-2 px-3 text-right tabular-nums font-extrabold text-slate-900">
+                      {fmtNum(w.totalQty)} <span className="text-[11px] font-semibold text-slate-500">{w.unit}</span>
+                    </td>
+                    <td className="py-2 px-3 text-[11.5px] text-slate-600">
+                      {w.usedInTasks.slice(0, 2).join(', ')}
+                      {w.usedInTasks.length > 2 ? ` 외 ${w.usedInTasks.length - 2}건` : ''}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

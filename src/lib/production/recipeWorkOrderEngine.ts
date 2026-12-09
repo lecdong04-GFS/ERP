@@ -1,0 +1,551 @@
+import recipeMasterData from '@/data/recipeMaster.json';
+import { normName } from '@/lib/gfs/norm';
+import { menuKey } from '@/lib/gfs/bomMatch';
+
+export interface RecipeNode {
+  seq: number;
+  depth: number;
+  code: string;
+  name: string;
+  name2?: string;
+  gyeCode: string;
+  gyeName: string;
+  gyeRaw: string;
+  category: string;
+  baseQty: number;
+  inputQty: number;
+  unit: string;
+  ratio: number;
+  masterYield: number;
+  recipeYield: number;
+}
+
+export interface RecipeEntry {
+  fileName: string;
+  productCode: string;
+  productName: string;
+  gyeCode: string;
+  gyeName: string;
+  nodes: RecipeNode[];
+}
+
+export type RoomGroupKey =
+  | '취반·로터리'
+  | '조리·튀김·오븐'
+  | '커팅·채소'
+  | '샐러드실'
+  | '계량·선별·전실'
+  | '성형장'
+  | '보관고';
+
+export interface RoomOrderInput {
+  productName: string;
+  shiftType: '1편' | '2편';
+  eaQty: number;
+}
+
+export interface TaskIngredientRow {
+  code: string;
+  name: string;
+  unit: string;
+  qty: number;
+  shift2Qty: number;
+  shift1Qty: number;
+  fromGyeCode: string;
+  fromGyeName: string;
+  category: string;
+}
+
+export interface RoomTaskRow {
+  id: string;
+  gyeCode: string;
+  gyeName: string;
+  roomGroup: RoomGroupKey;
+  code: string;
+  name: string;
+  category: string;
+  unit: string;
+  baseQty: number;
+  totalQty: number;
+  shift2Qty: number;
+  shift1Qty: number;
+  batchCount: number | null;
+  minDepth: number;
+  usedInProducts: Array<{ productName: string; qty: number; eaQty: number }>;
+  ingredients: TaskIngredientRow[];
+}
+
+export interface WarehouseIssueRow {
+  id: string;
+  warehouseCode: string;
+  warehouseName: string;
+  targetGyeCode: string;
+  targetGyeName: string;
+  targetRoomGroup: RoomGroupKey;
+  code: string;
+  name: string;
+  unit: string;
+  totalQty: number;
+  shift2Qty: number;
+  shift1Qty: number;
+  usedInTasks: string[];
+}
+
+export interface RoomSummaryRow {
+  gyeCode: string;
+  gyeName: string;
+  roomGroup: RoomGroupKey;
+  taskCount: number;
+  totalKg: number;
+  totalEa: number;
+}
+
+export interface RoomWorkOrderResult {
+  workDate: string;
+  orderSourceDate: string;
+  isFallbackDate: boolean;
+  shiftFilter: string;
+  summary: {
+    totalOrderEa: number;
+    shift2Ea: number;
+    shift1Ea: number;
+    orderedProductCount: number;
+    matchedProductCount: number;
+    unmatchedProducts: Array<{ productName: string; eaQty: number }>;
+    roomCount: number;
+    taskCount: number;
+    warehouseIssueCount: number;
+  };
+  roomSummaries: RoomSummaryRow[];
+  roomTasks: RoomTaskRow[];
+  warehouseIssues: WarehouseIssueRow[];
+}
+
+const WAREHOUSE_CODES = new Set(['17', '19', '20', '21', '22']);
+
+export function classifyRoomGroup(gyeCode: string, gyeName: string): RoomGroupKey {
+  if (WAREHOUSE_CODES.has(gyeCode) || /보관고|냉동고|냉장고/.test(gyeName)) return '보관고';
+  if (['151', '152', '36'].includes(gyeCode) || /취반|로터리/.test(gyeName)) return '취반·로터리';
+  if (['501', '502', '503', '551', '552', '553'].includes(gyeCode) || /조리실|튀김실|오븐/.test(gyeName)) return '조리·튀김·오븐';
+  if (['11', '12', '401', '30', '31', '32'].includes(gyeCode) || /커팅실|채소작업실/.test(gyeName)) return '커팅·채소';
+  if (['100', '101', '102', '103'].includes(gyeCode) || /샐러드/.test(gyeName)) return '샐러드실';
+  if (['23', '24', '25', '45', '46', '27', '28', '29', '554'].includes(gyeCode) || /계량실|선별실|부자재전실/.test(gyeName)) return '계량·선별·전실';
+  return '성형장';
+}
+
+const ROOM_GROUP_ORDER: Record<RoomGroupKey, number> = {
+  '취반·로터리': 1,
+  '조리·튀김·오븐': 2,
+  '커팅·채소': 3,
+  '샐러드실': 4,
+  '계량·선별·전실': 5,
+  '성형장': 6,
+  '보관고': 7,
+};
+
+// 수주 품목명 -> 레시피 마스터 파일명/완성품명 별칭 사전
+const RECIPE_NAME_ALIAS: Record<string, string> = {
+  [normName('참치마요꼬마김밥')]: '디핑)참치마요꼬마김밥',
+  [normName('혜자)백설갈비양념제육')]: '혜자)갈비양념제육',
+  [normName('이달의도시락11월')]: '이달의도시락11월(K세일편)',
+  [normName('에드워드)치킨스테이크&계란장조림버터')]: '에드워드리)치킨스테이크',
+  [normName('이벤트)에드)BBQ치킨도시락')]: '에드워드리)치킨스테이크',
+  [normName('착한1900핫도그(오리지널)')]: '슈퍼)착한1900핫도그(오리지널)',
+  [normName('착한1900핫도그(사라다)')]: '슈퍼)착한1900핫도그(사라다)',
+  [normName('삼각)전주비빔')]: '삼각)전주비빔',
+  [normName('제철)여수갓김치참치김밥2')]: '제철)여수갓김치참치김밥',
+  [normName('혜자)두부구이&김치제육2')]: '혜자)두부구이&김치제육',
+};
+
+const ALL_RECIPES: RecipeEntry[] = (recipeMasterData as any).recipes || [];
+
+function buildRecipeLookup() {
+  const byExact = new Map<string, RecipeEntry>();
+  const byFile = new Map<string, RecipeEntry>();
+  const byMenuKey = new Map<string, RecipeEntry>();
+
+  for (const r of ALL_RECIPES) {
+    const nn = normName(r.productName);
+    if (nn && !byExact.has(nn)) byExact.set(nn, r);
+
+    const fnBase = normName(r.fileName.replace(/\.xls$/i, ''));
+    if (fnBase && !byFile.has(fnBase)) byFile.set(fnBase, r);
+
+    const mk = menuKey(r.productName);
+    if (mk && !byMenuKey.has(mk)) byMenuKey.set(mk, r);
+    const fnMk = menuKey(r.fileName.replace(/\.xls$/i, ''));
+    if (fnMk && !byMenuKey.has(fnMk)) byMenuKey.set(fnMk, r);
+  }
+
+  return (rawName: string): RecipeEntry | null => {
+    const clean = (rawName || '').replace(/^\(주문\)\s*/, '').trim();
+    const nn = normName(clean);
+    if (byExact.has(nn)) return byExact.get(nn)!;
+    if (byFile.has(nn)) return byFile.get(nn)!;
+
+    const aliasTarget = RECIPE_NAME_ALIAS[nn];
+    if (aliasTarget) {
+      const ann = normName(aliasTarget);
+      if (byExact.has(ann)) return byExact.get(ann)!;
+      if (byFile.has(ann)) return byFile.get(ann)!;
+      const amk = menuKey(aliasTarget);
+      if (amk && byMenuKey.has(amk)) return byMenuKey.get(amk)!;
+    }
+
+    const mk = menuKey(clean);
+    if (mk && byMenuKey.has(mk)) return byMenuKey.get(mk)!;
+
+    // 2편/1편/끝숫자 제거 재시도
+    const stripped = clean.replace(/[12]편$/, '').replace(/[12]$/, '').trim();
+    const snn = normName(stripped);
+    if (byExact.has(snn)) return byExact.get(snn)!;
+    if (byFile.has(snn)) return byFile.get(snn)!;
+    const smk = menuKey(stripped);
+    if (smk && byMenuKey.has(smk)) return byMenuKey.get(smk)!;
+
+    // 부분 포함 폴백 (예: 에드워드 치킨스테이크)
+    if (snn.length >= 4) {
+      for (const r of ALL_RECIPES) {
+        const rn = normName(r.productName);
+        if (rn.length >= 4 && (snn.includes(rn) || rn.includes(snn))) return r;
+      }
+    }
+    return null;
+  };
+}
+
+const findRecipe = buildRecipeLookup();
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+export function buildRoomWorkOrder(params: {
+  workDate: string;
+  orderSourceDate: string;
+  isFallbackDate: boolean;
+  shiftFilter: string;
+  orders: RoomOrderInput[];
+}): RoomWorkOrderResult {
+  const { workDate, orderSourceDate, isFallbackDate, shiftFilter, orders } = params;
+
+  const filteredOrders = orders.filter((o) => {
+    if (!(o.eaQty > 0)) return false;
+    if (shiftFilter === '1편' && o.shiftType !== '1편') return false;
+    if (shiftFilter === '2편' && o.shiftType !== '2편') return false;
+    return true;
+  });
+
+  // 완제품별 수주 집계
+  const productDemand = new Map<string, { productName: string; shift2Ea: number; shift1Ea: number }>();
+  for (const o of filteredOrders) {
+    const key = o.productName.trim();
+    const cur = productDemand.get(key) || { productName: key, shift2Ea: 0, shift1Ea: 0 };
+    if (o.shiftType === '2편') cur.shift2Ea += o.eaQty;
+    else cur.shift1Ea += o.eaQty;
+    productDemand.set(key, cur);
+  }
+
+  let totalOrderEa = 0;
+  let shift2Ea = 0;
+  let shift1Ea = 0;
+  let matchedProductCount = 0;
+  const unmatchedProducts: Array<{ productName: string; eaQty: number }> = [];
+
+  // 실별 작업 집계 맵
+  const taskMap = new Map<
+    string,
+    {
+      gyeCode: string;
+      gyeName: string;
+      roomGroup: RoomGroupKey;
+      code: string;
+      name: string;
+      category: string;
+      unit: string;
+      baseQty: number;
+      totalQty: number;
+      shift2Qty: number;
+      shift1Qty: number;
+      minDepth: number;
+      usedInMap: Map<string, { productName: string; qty: number; eaQty: number }>;
+      ingMap: Map<string, TaskIngredientRow>;
+    }
+  >();
+
+  // 보관고별 불출 집계 맵
+  const whMap = new Map<
+    string,
+    {
+      warehouseCode: string;
+      warehouseName: string;
+      targetGyeCode: string;
+      targetGyeName: string;
+      targetRoomGroup: RoomGroupKey;
+      code: string;
+      name: string;
+      unit: string;
+      totalQty: number;
+      shift2Qty: number;
+      shift1Qty: number;
+      usedInTasks: Set<string>;
+    }
+  >();
+
+  for (const dem of productDemand.values()) {
+    const eaTotal = dem.shift2Ea + dem.shift1Ea;
+    totalOrderEa += eaTotal;
+    shift2Ea += dem.shift2Ea;
+    shift1Ea += dem.shift1Ea;
+
+    const recipe = findRecipe(dem.productName);
+    if (!recipe) {
+      unmatchedProducts.push({ productName: dem.productName, eaQty: eaTotal });
+      continue;
+    }
+    matchedProductCount++;
+
+    // depth 스택으로 트리 순회하며 각 노드의 필요 수량(1편/2편) 역산
+    const stack: Array<{ node: RecipeNode; s2: number; s1: number; taskKey?: string }> = [];
+
+    for (const node of recipe.nodes) {
+      while (stack.length > 0 && stack[stack.length - 1].node.depth >= node.depth) {
+        stack.pop();
+      }
+
+      let s2 = 0;
+      let s1 = 0;
+      const parentEntry = stack.length > 0 ? stack[stack.length - 1] : null;
+
+      if (node.depth === 0 || !parentEntry) {
+        s2 = dem.shift2Ea;
+        s1 = dem.shift1Ea;
+      } else {
+        const parentBase = parentEntry.node.baseQty > 0 ? parentEntry.node.baseQty : 1;
+        const yieldPct = node.recipeYield >= 10 && node.recipeYield <= 120 ? node.recipeYield : 100;
+        const factor = (node.inputQty / parentBase) * (100 / yieldPct);
+        s2 = parentEntry.s2 * factor;
+        s1 = parentEntry.s1 * factor;
+      }
+
+      const tot = s2 + s1;
+      const roomGroup = classifyRoomGroup(node.gyeCode, node.gyeName);
+      const isWarehouse = roomGroup === '보관고';
+      const unit = node.unit || (node.depth === 0 ? '개' : 'Kg');
+
+      let currentTaskKey: string | undefined;
+
+      // 1) 부모 작업의 하위 투입재료로 기록
+      if (parentEntry?.taskKey) {
+        const pTask = taskMap.get(parentEntry.taskKey);
+        if (pTask && tot > 0) {
+          const ingKey = `${node.code}::${node.name}::${unit}::${node.gyeCode}`;
+          const prevIng = pTask.ingMap.get(ingKey);
+          if (prevIng) {
+            prevIng.qty += tot;
+            prevIng.shift2Qty += s2;
+            prevIng.shift1Qty += s1;
+          } else {
+            pTask.ingMap.set(ingKey, {
+              code: node.code,
+              name: node.name,
+              unit,
+              qty: tot,
+              shift2Qty: s2,
+              shift1Qty: s1,
+              fromGyeCode: node.gyeCode,
+              fromGyeName: node.gyeName,
+              category: node.category,
+            });
+          }
+        }
+      }
+
+      // 2) 보관고(원재료) -> 불출 지시서 집계 / 작업실(완성품·반제품) -> 실별 작업지시서 집계
+      if (isWarehouse) {
+        if (tot > 0 && parentEntry) {
+          const tGroup = classifyRoomGroup(parentEntry.node.gyeCode, parentEntry.node.gyeName);
+          const whKey = `${node.gyeCode}::${parentEntry.node.gyeCode}::${node.code}::${node.name}::${unit}`;
+          const prevWh = whMap.get(whKey);
+          if (prevWh) {
+            prevWh.totalQty += tot;
+            prevWh.shift2Qty += s2;
+            prevWh.shift1Qty += s1;
+            prevWh.usedInTasks.add(parentEntry.node.name);
+          } else {
+            whMap.set(whKey, {
+              warehouseCode: node.gyeCode,
+              warehouseName: node.gyeName,
+              targetGyeCode: parentEntry.node.gyeCode,
+              targetGyeName: parentEntry.node.gyeName,
+              targetRoomGroup: tGroup,
+              code: node.code,
+              name: node.name,
+              unit,
+              totalQty: tot,
+              shift2Qty: s2,
+              shift1Qty: s1,
+              usedInTasks: new Set([parentEntry.node.name]),
+            });
+          }
+        }
+      } else {
+        currentTaskKey = `${node.gyeCode}::${node.code}::${node.name}::${unit}`;
+        const prevTask = taskMap.get(currentTaskKey);
+        if (prevTask) {
+          prevTask.totalQty += tot;
+          prevTask.shift2Qty += s2;
+          prevTask.shift1Qty += s1;
+          if (node.depth < prevTask.minDepth) prevTask.minDepth = node.depth;
+          const prevUsed = prevTask.usedInMap.get(dem.productName);
+          if (prevUsed) {
+            prevUsed.qty += tot;
+          } else {
+            prevTask.usedInMap.set(dem.productName, {
+              productName: dem.productName,
+              qty: tot,
+              eaQty: eaTotal,
+            });
+          }
+        } else {
+          const usedInMap = new Map<string, { productName: string; qty: number; eaQty: number }>();
+          usedInMap.set(dem.productName, {
+            productName: dem.productName,
+            qty: tot,
+            eaQty: eaTotal,
+          });
+          taskMap.set(currentTaskKey, {
+            gyeCode: node.gyeCode,
+            gyeName: node.gyeName,
+            roomGroup,
+            code: node.code,
+            name: node.name,
+            category: node.category,
+            unit,
+            baseQty: node.baseQty,
+            totalQty: tot,
+            shift2Qty: s2,
+            shift1Qty: s1,
+            minDepth: node.depth,
+            usedInMap,
+            ingMap: new Map(),
+          });
+        }
+      }
+
+      stack.push({ node, s2, s1, taskKey: currentTaskKey });
+    }
+  }
+
+  // 결과 정렬 및 반올림
+  const roomTasks: RoomTaskRow[] = Array.from(taskMap.entries())
+    .map(([id, t]) => {
+      const totalQty = round2(t.totalQty);
+      const batchCount = t.baseQty > 1 && totalQty > 0 ? round2(totalQty / t.baseQty) : null;
+      return {
+        id,
+        gyeCode: t.gyeCode,
+        gyeName: t.gyeName,
+        roomGroup: t.roomGroup,
+        code: t.code,
+        name: t.name,
+        category: t.category,
+        unit: t.unit,
+        baseQty: t.baseQty,
+        totalQty,
+        shift2Qty: round2(t.shift2Qty),
+        shift1Qty: round2(t.shift1Qty),
+        batchCount,
+        minDepth: t.minDepth,
+        usedInProducts: Array.from(t.usedInMap.values())
+          .map((u) => ({ ...u, qty: round2(u.qty) }))
+          .sort((a, b) => b.qty - a.qty),
+        ingredients: Array.from(t.ingMap.values())
+          .map((ing) => ({
+            ...ing,
+            qty: round2(ing.qty),
+            shift2Qty: round2(ing.shift2Qty),
+            shift1Qty: round2(ing.shift1Qty),
+          }))
+          .sort((a, b) => b.qty - a.qty),
+      };
+    })
+    .filter((t) => t.totalQty > 0)
+    .sort((a, b) => {
+      const gDiff = ROOM_GROUP_ORDER[a.roomGroup] - ROOM_GROUP_ORDER[b.roomGroup];
+      if (gDiff !== 0) return gDiff;
+      const cDiff = a.gyeName.localeCompare(b.gyeName, 'ko');
+      if (cDiff !== 0) return cDiff;
+      return b.totalQty - a.totalQty;
+    });
+
+  const warehouseIssues: WarehouseIssueRow[] = Array.from(whMap.entries())
+    .map(([id, w]) => ({
+      id,
+      warehouseCode: w.warehouseCode,
+      warehouseName: w.warehouseName,
+      targetGyeCode: w.targetGyeCode,
+      targetGyeName: w.targetGyeName,
+      targetRoomGroup: w.targetRoomGroup,
+      code: w.code,
+      name: w.name,
+      unit: w.unit,
+      totalQty: round2(w.totalQty),
+      shift2Qty: round2(w.shift2Qty),
+      shift1Qty: round2(w.shift1Qty),
+      usedInTasks: Array.from(w.usedInTasks),
+    }))
+    .filter((w) => w.totalQty > 0)
+    .sort((a, b) => {
+      const wDiff = a.warehouseName.localeCompare(b.warehouseName, 'ko');
+      if (wDiff !== 0) return wDiff;
+      const tDiff = a.targetGyeName.localeCompare(b.targetGyeName, 'ko');
+      if (tDiff !== 0) return tDiff;
+      return b.totalQty - a.totalQty;
+    });
+
+  // 실별 요약 집계
+  const roomSummaryMap = new Map<string, RoomSummaryRow>();
+  for (const t of roomTasks) {
+    const key = `${t.gyeCode}::${t.gyeName}`;
+    const cur = roomSummaryMap.get(key) || {
+      gyeCode: t.gyeCode,
+      gyeName: t.gyeName,
+      roomGroup: t.roomGroup,
+      taskCount: 0,
+      totalKg: 0,
+      totalEa: 0,
+    };
+    cur.taskCount++;
+    if (t.unit.toLowerCase() === 'kg') cur.totalKg = round2(cur.totalKg + t.totalQty);
+    else if (t.unit === '개' || t.unit === '장') cur.totalEa = Math.round(cur.totalEa + t.totalQty);
+    roomSummaryMap.set(key, cur);
+  }
+
+  const roomSummaries = Array.from(roomSummaryMap.values()).sort((a, b) => {
+    const gDiff = ROOM_GROUP_ORDER[a.roomGroup] - ROOM_GROUP_ORDER[b.roomGroup];
+    if (gDiff !== 0) return gDiff;
+    return a.gyeName.localeCompare(b.gyeName, 'ko');
+  });
+
+  return {
+    workDate,
+    orderSourceDate,
+    isFallbackDate,
+    shiftFilter,
+    summary: {
+      totalOrderEa,
+      shift2Ea,
+      shift1Ea,
+      orderedProductCount: productDemand.size,
+      matchedProductCount,
+      unmatchedProducts,
+      roomCount: roomSummaries.length,
+      taskCount: roomTasks.length,
+      warehouseIssueCount: warehouseIssues.length,
+    },
+    roomSummaries,
+    roomTasks,
+    warehouseIssues,
+  };
+}
