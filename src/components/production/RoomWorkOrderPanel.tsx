@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   Printer,
   Search,
@@ -12,8 +12,12 @@ import {
   Warehouse,
   CheckCircle2,
   AlertTriangle,
+  Upload,
+  Calendar,
+  Clock,
 } from 'lucide-react';
 import { escapeHtml } from '@/lib/sanitize';
+import { kstToday } from '@/lib/kst';
 import { GFS_SALES_ORDER_CHANGED_EVENT } from '@/lib/gfs/orderSyncEvent';
 import type {
   RoomGroupKey,
@@ -24,6 +28,7 @@ import type {
 
 interface Props {
   workDate: string;
+  onWorkDateChange?: (nextDate: string) => void;
 }
 
 const ROOM_GROUPS: Array<{ key: 'ALL' | RoomGroupKey; label: string }> = [
@@ -47,15 +52,34 @@ const GROUP_BADGE_CLASS: Record<RoomGroupKey, string> = {
   '보관고': 'bg-slate-200 text-slate-800 border-slate-300',
 };
 
+const RICE_COLOR_BADGE_CLASS: Record<string, string> = {
+  흰밥: 'bg-slate-100 text-slate-700 border-slate-300',
+  흑미밥: 'bg-purple-100 text-purple-800 border-purple-300',
+  복합: 'bg-amber-100 text-amber-800 border-amber-300',
+  빨간밥: 'bg-rose-100 text-rose-800 border-rose-300',
+};
+
 function fmtNum(n: number): string {
   if (!Number.isFinite(n) || n === 0) return '-';
   return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
-export function RoomWorkOrderPanel({ workDate }: Props) {
+function fmtDuration(min?: number): string {
+  if (!min || min <= 0) return '';
+  if (min < 60) return `${min}분`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
+}
+
+export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [data, setData] = useState<RoomWorkOrderResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [uploading, setUploading] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [shiftFilter, setShiftFilter] = useState<'전체' | '2편' | '1편'>('전체');
   const [selectedGroup, setSelectedGroup] = useState<'ALL' | RoomGroupKey>('ALL');
@@ -92,11 +116,46 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
     return () => window.removeEventListener(GFS_SALES_ORDER_CHANGED_EVENT, onChanged);
   }, [fetchData]);
 
-  // 그룹 변경 시 하위 실 선택 초기화
   useEffect(() => {
     setSelectedGyeKey('ALL');
     setSelectedWhKey('ALL');
   }, [selectedGroup]);
+
+  const handleRecipeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    setUploadNotice(null);
+    try {
+      const fd = new FormData();
+      for (let i = 0; i < files.length; i++) {
+        fd.append('files', files[i]);
+      }
+      const res = await fetch('/api/production/recipe-master/upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || '레시피 업로드 실패');
+      }
+      const { added, updated, totalRecipeCount, errors } = json.data;
+      const errSuffix = errors?.length ? ` (실패 ${errors.length}건)` : '';
+      setUploadNotice({
+        type: 'ok',
+        text: `레시피 반영 완료: 신규 ${added.length}건 · 갱신 ${updated.length}건 (총 ${totalRecipeCount}종)${errSuffix}`,
+      });
+      await fetchData();
+    } catch (err: any) {
+      setUploadNotice({
+        type: 'err',
+        text: err?.message || '레시피 파일 업로드 중 오류가 발생했습니다.',
+      });
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const isWarehouseMode = selectedGroup === '보관고';
 
@@ -228,6 +287,8 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
                   <td><b>${escapeHtml(t.gyeName)}</b><br/><span style="color:#64748b;font-size:10px">${escapeHtml(t.roomGroup)}</span></td>
                   <td style="text-align:left">
                     <b>${escapeHtml(t.name)}</b>
+                    ${t.riceColorBadge ? ` <span style="font-size:10px;padding:1px 4px;border:1px solid #cbd5e1;border-radius:3px">${escapeHtml(t.riceColorBadge)}</span>` : ''}
+                    ${t.estimatedMin ? ` <span style="font-size:10px;color:#1d4ed8">예상 ${escapeHtml(fmtDuration(t.estimatedMin))}</span>` : ''}
                     ${t.batchCount ? `<div style="font-size:10px;color:#0f766e">기준 ${t.baseQty}${escapeHtml(t.unit)} × ${t.batchCount}배치</div>` : ''}
                     <div style="font-size:10px;color:#64748b">${escapeHtml(t.usedInProducts.slice(0, 3).map((u) => u.productName).join(', '))}${t.usedInProducts.length > 3 ? ` 외 ${t.usedInProducts.length - 3}종` : ''}</div>
                   </td>
@@ -294,16 +355,36 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
     <div className="flex flex-col h-full min-h-0 gap-2.5">
       {/* 상단 요약 & 컨트롤 바 */}
       <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-2xs flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 text-slate-900 font-bold text-[14px]">
-            <Factory size={16} className="text-teal-600" />
-            <span>레시피 마스터 실별 작업지시서</span>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 text-slate-900 font-extrabold text-[15px]">
+            <Factory size={17} className="text-teal-600" />
+            <span>실별 작업지시서</span>
           </div>
+
+          {onWorkDateChange && (
+            <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+              <Calendar size={13} className="text-slate-500" />
+              <input
+                type="date"
+                value={workDate}
+                onChange={(e) => onWorkDateChange(e.target.value)}
+                className="bg-transparent text-[12.5px] font-bold text-slate-800 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => onWorkDateChange(kstToday())}
+                className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                오늘
+              </button>
+            </div>
+          )}
+
           {data && (
             <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
               <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-semibold flex items-center gap-1">
                 <CheckCircle2 size={12} />
-                매칭 {data.summary.matchedProductCount}/{data.summary.orderedProductCount}종
+                매칭 {data.summary.matchedProductCount}/{data.summary.orderedProductCount}종 (정본 {data.summary.recipeMasterCount}종)
               </span>
               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
                 총 {data.summary.totalOrderEa.toLocaleString()}개 (2편 {data.summary.shift2Ea.toLocaleString()} · 1편 {data.summary.shift1Ea.toLocaleString()})
@@ -322,7 +403,7 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
                   className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold flex items-center gap-1"
                 >
                   <AlertTriangle size={12} />
-                  레시피 미매칭 {data.summary.unmatchedProducts.length}건
+                  미매칭 {data.summary.unmatchedProducts.length}건
                 </span>
               )}
             </div>
@@ -358,6 +439,26 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
             />
           </div>
 
+          {/* 신제품 레시피 .xls 추가 업로드 */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".xls,.xlsx"
+            multiple
+            onChange={handleRecipeUpload}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="px-2.5 py-1.5 text-[12px] font-bold rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title="신제품 또는 변경된 레시피 마스터(.xls/.xlsx) 파일을 업로드해 즉시 반영합니다"
+          >
+            <Upload size={13} />
+            <span>{uploading ? '업로드 중...' : '레시피 .xls 추가'}</span>
+          </button>
+
           {!isWarehouseMode && (
             <button
               type="button"
@@ -389,6 +490,26 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
           </button>
         </div>
       </div>
+
+      {/* 업로드 결과 알림 배너 */}
+      {uploadNotice && (
+        <div
+          className={`px-3 py-2 rounded-lg text-[12.5px] font-semibold flex items-center justify-between border ${
+            uploadNotice.type === 'ok'
+              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+              : 'bg-rose-50 text-rose-800 border-rose-200'
+          }`}
+        >
+          <span>{uploadNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setUploadNotice(null)}
+            className="text-xs underline opacity-75 hover:opacity-100 cursor-pointer"
+          >
+            닫기
+          </button>
+        </div>
+      )}
 
       {/* 실 그룹 필터 탭 */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -426,6 +547,12 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
             </button>
           );
         })}
+
+        {selectedGroup === '성형장' && (
+          <span className="ml-auto text-[11.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
+            교차오염 방지 순서 자동 정렬: 흰밥 → 흑미밥 → 복합 → 빨간밥
+          </span>
+        )}
       </div>
 
       {/* 세부 계명칭(실 / 보관고) 선택 칩 */}
@@ -522,7 +649,7 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
                 <th className="py-2 px-2.5 text-right w-24">2편(오전)</th>
                 <th className="py-2 px-2.5 text-right w-24">1편(오후)</th>
                 <th className="py-2 px-2.5 text-right w-28">총 소요량</th>
-                <th className="py-2 px-2.5 text-center w-28">배치 (기준량)</th>
+                <th className="py-2 px-2.5 text-center w-32">배치 / 예상시간</th>
                 <th className="py-2 px-2.5 text-left w-56">사용 완제품</th>
               </tr>
             </thead>
@@ -559,8 +686,17 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
                           </span>
                         </td>
                         <td className="py-2 px-2.5">
-                          <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                          <div className="font-bold text-slate-900 flex flex-wrap items-center gap-1.5">
                             <span>{t.name}</span>
+                            {t.riceColorBadge && (
+                              <span
+                                className={`text-[10.5px] px-1.5 py-0.2 rounded border font-bold ${
+                                  RICE_COLOR_BADGE_CLASS[t.riceColorBadge] || 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {t.riceColorBadge}
+                              </span>
+                            )}
                             {t.ingredients.length > 0 && (
                               <span className="text-[10.5px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-500 font-medium">
                                 재료 {t.ingredients.length}종
@@ -578,6 +714,11 @@ export function RoomWorkOrderPanel({ workDate }: Props) {
                           {t.batchCount ? (
                             <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
                               {t.batchCount}배치 ({t.baseQty}{t.unit})
+                            </span>
+                          ) : t.estimatedMin ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">
+                              <Clock size={11} />
+                              {fmtDuration(t.estimatedMin)}
                             </span>
                           ) : (
                             '-'

@@ -71,6 +71,9 @@ export interface RoomTaskRow {
   shift1Qty: number;
   batchCount: number | null;
   minDepth: number;
+  riceColorBadge?: '흰밥' | '흑미밥' | '복합' | '빨간밥';
+  riceColorRank?: number;
+  estimatedMin?: number;
   usedInProducts: Array<{ productName: string; qty: number; eaQty: number }>;
   ingredients: TaskIngredientRow[];
 }
@@ -111,6 +114,7 @@ export interface RoomWorkOrderResult {
     shift1Ea: number;
     orderedProductCount: number;
     matchedProductCount: number;
+    recipeMasterCount: number;
     unmatchedProducts: Array<{ productName: string; eaQty: number }>;
     roomCount: number;
     taskCount: number;
@@ -159,12 +163,44 @@ const RECIPE_NAME_ALIAS: Record<string, string> = {
 
 const ALL_RECIPES: RecipeEntry[] = (recipeMasterData as any).recipes || [];
 
-function buildRecipeLookup() {
+function classifyFormingRiceColor(
+  name: string,
+  ingredientText: string
+): { badge: '흰밥' | '흑미밥' | '복합' | '빨간밥'; rank: number } {
+  const n = (name || '').toLowerCase();
+  const ing = (ingredientText || '').toLowerCase();
+  if (/커플/.test(n)) return { badge: '복합', rank: 3 };
+  if (/김치볶음|전주비빔|비빔밥|고추장|파프리카|매콤|제육김치볶음/.test(n) || /김치볶음밥|비빔밥용고추장|고추장소스|파프리카/.test(ing)) {
+    return { badge: '빨간밥', rank: 4 };
+  }
+  if (/흑미|잡곡|곤드레|현미|명불허전|반반제육|갈비양념제육|두부구이&김치제육|두툼돈까스/.test(n) || /흑미/.test(ing)) {
+    return { badge: '흑미밥', rank: 2 };
+  }
+  return { badge: '흰밥', rank: 1 };
+}
+
+function estimateFormingDurationMin(gyeCode: string, qty: number): number | undefined {
+  if (!(qty > 0)) return undefined;
+  const uphMap: Record<string, number> = {
+    '4': 1400, // 성형장(도시락)
+    '5': 1500, // 성형장(김밥)
+    '6': 1500, // 성형장(김밥성형)
+    '7': 2500, // 성형장(삼각김밥)
+    '8': 2400, // 성형장(더큰삼각)
+    '2': 1500, // 성형장(샌드위치)
+    '3': 1500, // 성형장(햄버거)
+    '49': 1400, // 성형장(조리면)
+  };
+  const uph = uphMap[gyeCode] || 1500;
+  return Math.max(5, Math.round((qty / uph) * 60));
+}
+
+function buildRecipeLookup(recipes: RecipeEntry[]) {
   const byExact = new Map<string, RecipeEntry>();
   const byFile = new Map<string, RecipeEntry>();
   const byMenuKey = new Map<string, RecipeEntry>();
 
-  for (const r of ALL_RECIPES) {
+  for (const r of recipes) {
     const nn = normName(r.productName);
     if (nn && !byExact.has(nn)) byExact.set(nn, r);
 
@@ -205,7 +241,7 @@ function buildRecipeLookup() {
 
     // 부분 포함 폴백 (예: 에드워드 치킨스테이크)
     if (snn.length >= 4) {
-      for (const r of ALL_RECIPES) {
+      for (const r of recipes) {
         const rn = normName(r.productName);
         if (rn.length >= 4 && (snn.includes(rn) || rn.includes(snn))) return r;
       }
@@ -213,8 +249,6 @@ function buildRecipeLookup() {
     return null;
   };
 }
-
-const findRecipe = buildRecipeLookup();
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -226,8 +260,11 @@ export function buildRoomWorkOrder(params: {
   isFallbackDate: boolean;
   shiftFilter: string;
   orders: RoomOrderInput[];
+  recipes?: RecipeEntry[];
 }): RoomWorkOrderResult {
   const { workDate, orderSourceDate, isFallbackDate, shiftFilter, orders } = params;
+  const activeRecipes = params.recipes && params.recipes.length > 0 ? params.recipes : ALL_RECIPES;
+  const findRecipe = buildRecipeLookup(activeRecipes);
 
   const filteredOrders = orders.filter((o) => {
     if (!(o.eaQty > 0)) return false;
@@ -442,6 +479,26 @@ export function buildRoomWorkOrder(params: {
     .map(([id, t]) => {
       const totalQty = round2(t.totalQty);
       const batchCount = t.baseQty > 1 && totalQty > 0 ? round2(totalQty / t.baseQty) : null;
+      const ingredients = Array.from(t.ingMap.values())
+        .map((ing) => ({
+          ...ing,
+          qty: round2(ing.qty),
+          shift2Qty: round2(ing.shift2Qty),
+          shift1Qty: round2(ing.shift1Qty),
+        }))
+        .sort((a, b) => b.qty - a.qty);
+
+      let riceColorBadge: '흰밥' | '흑미밥' | '복합' | '빨간밥' | undefined;
+      let riceColorRank: number | undefined;
+      let estimatedMin: number | undefined;
+      if (t.roomGroup === '성형장') {
+        const ingText = ingredients.map((i) => i.name).join(' ');
+        const rc = classifyFormingRiceColor(t.name, ingText);
+        riceColorBadge = rc.badge;
+        riceColorRank = rc.rank;
+        estimatedMin = estimateFormingDurationMin(t.gyeCode, totalQty);
+      }
+
       return {
         id,
         gyeCode: t.gyeCode,
@@ -457,17 +514,13 @@ export function buildRoomWorkOrder(params: {
         shift1Qty: round2(t.shift1Qty),
         batchCount,
         minDepth: t.minDepth,
+        riceColorBadge,
+        riceColorRank,
+        estimatedMin,
         usedInProducts: Array.from(t.usedInMap.values())
           .map((u) => ({ ...u, qty: round2(u.qty) }))
           .sort((a, b) => b.qty - a.qty),
-        ingredients: Array.from(t.ingMap.values())
-          .map((ing) => ({
-            ...ing,
-            qty: round2(ing.qty),
-            shift2Qty: round2(ing.shift2Qty),
-            shift1Qty: round2(ing.shift1Qty),
-          }))
-          .sort((a, b) => b.qty - a.qty),
+        ingredients,
       };
     })
     .filter((t) => t.totalQty > 0)
@@ -476,6 +529,10 @@ export function buildRoomWorkOrder(params: {
       if (gDiff !== 0) return gDiff;
       const cDiff = a.gyeName.localeCompare(b.gyeName, 'ko');
       if (cDiff !== 0) return cDiff;
+      if (a.roomGroup === '성형장' && b.roomGroup === '성형장') {
+        const rDiff = (a.riceColorRank || 9) - (b.riceColorRank || 9);
+        if (rDiff !== 0) return rDiff;
+      }
       return b.totalQty - a.totalQty;
     });
 
@@ -539,6 +596,7 @@ export function buildRoomWorkOrder(params: {
       shift1Ea,
       orderedProductCount: productDemand.size,
       matchedProductCount,
+      recipeMasterCount: activeRecipes.length,
       unmatchedProducts,
       roomCount: roomSummaries.length,
       taskCount: roomTasks.length,

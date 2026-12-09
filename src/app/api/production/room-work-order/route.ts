@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { kstToday } from '@/lib/kst';
 import { buildRoomWorkOrder, type RoomOrderInput } from '@/lib/production/recipeWorkOrderEngine';
+import { loadRecipeMasterFromDisk } from '@/lib/production/recipeMasterStore';
 
 async function loadOrdersForDate(orderDate: string): Promise<RoomOrderInput[]> {
   if (!orderDate) return [];
@@ -72,6 +73,7 @@ export async function GET(req: NextRequest) {
       isFallbackDate,
       shiftFilter,
       orders,
+      recipes: loadRecipeMasterFromDisk(),
     });
 
     return NextResponse.json({
