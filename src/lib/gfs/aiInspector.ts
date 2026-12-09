@@ -815,28 +815,50 @@ export async function runAiSystemInspection(options?: {
   {
     const t0 = Date.now();
     try {
-      const latestOrder = await prisma.salesOrder.findFirst({
-        where: { orderDate: latestSalesDate },
-        include: {
-          details: {
-            where: { totalQty: { gt: 0 } },
-            include: {
-              product: {
-                select: {
-                  id: true,
-                  name: true,
-                  bomHeadersAsParent: { where: { isUsed: true }, select: { id: true } },
+      const [latestOrder, reprMappings] = await Promise.all([
+        prisma.salesOrder.findFirst({
+          where: { orderDate: latestSalesDate },
+          include: {
+            details: {
+              where: { totalQty: { gt: 0 } },
+              include: {
+                product: {
+                  select: {
+                    id: true,
+                    name: true,
+                    bomHeadersAsParent: { where: { isUsed: true }, select: { id: true } },
+                  },
                 },
               },
             },
           },
-        },
-        orderBy: { id: 'desc' },
-      });
+          orderBy: { id: 'desc' },
+        }),
+        prisma.reprProduct.findMany({
+          where: { isUsed: true },
+          select: {
+            orderProductId: true,
+            reprProduct: {
+              select: {
+                bomHeadersAsParent: { where: { isUsed: true }, select: { id: true } },
+              },
+            },
+          },
+        }),
+      ]);
+
+      const reprWithBomSet = new Set<number>();
+      for (const rm of reprMappings) {
+        if ((rm.reprProduct?.bomHeadersAsParent?.length || 0) > 0) {
+          reprWithBomSet.add(rm.orderProductId);
+        }
+      }
 
       const gapFindings: InspectorFinding[] = [];
       for (const d of latestOrder?.details || []) {
-        const hasBom = (d.product?.bomHeadersAsParent?.length || 0) > 0;
+        const hasBom =
+          (d.product?.bomHeadersAsParent?.length || 0) > 0 ||
+          reprWithBomSet.has(d.productId);
         const zeroPrice = !(Number(d.unitPrice) > 0);
         if (!hasBom || zeroPrice) {
           const tags = [
