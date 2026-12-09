@@ -497,12 +497,13 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     thead { display: table-header-group; }
     .main-table th, .main-table td { border: 1.5px solid #1e293b; padding: 8px 6px; vertical-align: middle; text-align: center; word-break: keep-all; overflow-wrap: break-word; }
     .main-table th { background: #e2e8f0; font-size: 14px; font-weight: 900; color: #000000; white-space: nowrap; }
-    .col-seq { width: 1%; white-space: nowrap; }
-    .col-qty { width: 1%; min-width: 88px; white-space: nowrap; }
-    .col-done { width: 1%; min-width: 96px; white-space: nowrap; }
+    .col-seq { width: 32px; max-width: 34px; padding-left: 2px !important; padding-right: 2px !important; white-space: nowrap; }
+    .col-qty { width: 1%; min-width: 76px; white-space: nowrap; }
+    .col-ing { min-width: 235px; }
+    .col-done { width: 1%; min-width: 76px; white-space: nowrap; }
     .main-table tbody tr:nth-child(even) { background: #f8fafc; }
     .main-table tr { page-break-inside: avoid; break-inside: avoid; }
-    .seq { font-size: 17px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .seq { font-size: 16px; font-weight: 900; color: #000000; white-space: nowrap; padding-left: 2px !important; padding-right: 2px !important; width: 32px; }
     .room-cell { font-size: 14px; font-weight: 800; color: #000000; line-height: 1.35; }
     .from-wh { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 2px; }
     .room-tag { display: inline-block; font-size: 12px; font-weight: 800; background: #e2e8f0; color: #000000; padding: 1px 6px; border-radius: 3px; margin-bottom: 3px; }
@@ -538,8 +539,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .ing-unit { font-size: 12px; font-weight: 700; color: #1e293b; }
     .from { font-size: 11.5px; font-weight: 600; color: #334155; margin-top: 1px; }
     .done-cell { vertical-align: top; text-align: center; padding-top: 8px; }
-    .check-line { font-size: 15px; font-weight: 900; color: #000000; white-space: nowrap; }
-    .memo-space { min-height: 36px; min-width: 82px; }
+    .check-line { font-size: 14px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .memo-space { min-height: 36px; min-width: 66px; }
     .muted { color: #64748b; }
   </style>
 </head>
@@ -1293,14 +1294,14 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 ) : (
                   <table className="w-full border-collapse text-center">
                     <thead>
-                      <tr className="bg-slate-200 text-black font-black text-[14px]">
-                        <th className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap w-[1%]">순번</th>
+                      <tr className="bg-slate-200 text-black font-black text-[13.5px]">
+                        <th className="border-[1.5px] border-slate-800 py-2 px-1 whitespace-nowrap w-9">순번</th>
                         <th className="border-[1.5px] border-slate-800 py-2 px-2">작업 품목 / 작업시간</th>
-                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">지시수량</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap w-[1%]">지시수량</th>
                         {hasAnyIngredients && (
-                          <th className="border-[1.5px] border-slate-800 py-2 px-2">투입재료 (배합)</th>
+                          <th className="border-[1.5px] border-slate-800 py-2 px-2 min-w-[235px]">투입재료 (배합)</th>
                         )}
-                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">완료 / 비고</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap w-[1%]">완료/비고</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1334,35 +1335,32 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               isDragOver ? 'ring-2 ring-teal-500 bg-teal-50' : ''
                             } hover:bg-teal-50/40 transition`}
                           >
-                            <td className="border-[1.5px] border-slate-800 py-2 px-1.5 whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1">
+                            <td className="border-[1.5px] border-slate-800 py-1.5 px-1 whitespace-nowrap w-9">
+                              <div className="flex flex-col items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  disabled={i === 0}
+                                  onClick={() => moveTask(i, i - 1)}
+                                  className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
+                                  title="위로 이동"
+                                >
+                                  <ArrowUp size={11} />
+                                </button>
                                 <span
-                                  className="text-slate-400 hover:text-slate-700 cursor-grab active:cursor-grabbing"
+                                  className="text-[16px] font-black text-black leading-none cursor-grab active:cursor-grabbing py-0.5"
                                   title="드래그하여 순서 변경"
                                 >
-                                  <GripVertical size={15} />
+                                  {i + 1}
                                 </span>
-                                <span className="text-[17px] font-black text-black w-6 text-center">{i + 1}</span>
-                                <div className="inline-flex flex-col gap-0.5">
-                                  <button
-                                    type="button"
-                                    disabled={i === 0}
-                                    onClick={() => moveTask(i, i - 1)}
-                                    className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
-                                    title="위로 이동"
-                                  >
-                                    <ArrowUp size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={i === filteredTasks.length - 1}
-                                    onClick={() => moveTask(i, i + 1)}
-                                    className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
-                                    title="아래로 이동"
-                                  >
-                                    <ArrowDown size={12} />
-                                  </button>
-                                </div>
+                                <button
+                                  type="button"
+                                  disabled={i === filteredTasks.length - 1}
+                                  onClick={() => moveTask(i, i + 1)}
+                                  className="p-0.5 rounded bg-slate-100 hover:bg-teal-200 text-slate-700 disabled:opacity-25 cursor-pointer"
+                                  title="아래로 이동"
+                                >
+                                  <ArrowDown size={11} />
+                                </button>
                               </div>
                             </td>
                             <td className="border-[1.5px] border-slate-800 py-2 px-2">
@@ -1438,8 +1436,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                 )}
                               </td>
                             )}
-                            <td className="border-[1.5px] border-slate-800 py-2 px-2 align-top min-w-[96px]">
-                              <div className="text-[15px] font-black text-black whitespace-nowrap">□ 완료</div>
+                            <td className="border-[1.5px] border-slate-800 py-2 px-1.5 align-top min-w-[76px]">
+                              <div className="text-[14px] font-black text-black whitespace-nowrap">□ 완료</div>
                               <div className="min-h-[34px]" />
                             </td>
                           </tr>
