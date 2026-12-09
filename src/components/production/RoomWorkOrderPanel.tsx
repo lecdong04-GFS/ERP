@@ -342,7 +342,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </td>
                   <td class="item-cell">
                     <div class="item-name">${escapeHtml(w.name)}</div>
-                    <div class="time-box">불출시각 : ___ : ___</div>
+                    <div class="time-box">불출시각 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>
                   </td>
                   <td class="qty-total">
                     <div>${fmtNum(w.totalQty)} <span class="unit">${escapeHtml(w.unit)}</span></div>
@@ -374,8 +374,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 const timeLineHtml = manualNote
                   ? `<div class="time-box time-filled">시간 : ${escapeHtml(manualNote)}</div>`
                   : showStart0930
-                    ? `<div class="time-box"><b>시작 09:30</b> &nbsp;~&nbsp; 종료 ___ : ___</div>`
-                    : `<div class="time-box">시작 ___ : ___ &nbsp;~&nbsp; 종료 ___ : ___</div>`;
+                    ? `<div class="time-box"><b>시작 09:30</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`
+                    : `<div class="time-box">시작 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp; &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`;
                 return `<tr>
                   <td class="seq">${i + 1}</td>
                   <td class="item-cell">
