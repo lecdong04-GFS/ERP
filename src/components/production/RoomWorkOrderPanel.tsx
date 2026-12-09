@@ -14,7 +14,10 @@ import {
   AlertTriangle,
   Upload,
   Calendar,
-  Clock,
+  ArrowUp,
+  ArrowDown,
+  GripVertical,
+  RotateCcw,
 } from 'lucide-react';
 import { escapeHtml } from '@/lib/sanitize';
 import { kstToday } from '@/lib/kst';
@@ -59,17 +62,12 @@ const RICE_COLOR_BADGE_CLASS: Record<string, string> = {
   빨간밥: 'bg-rose-100 text-rose-800 border-rose-300',
 };
 
+const ORDER_STORAGE_PREFIX = 'gfs-room-wo-order-v1::';
+const TIME_STORAGE_PREFIX = 'gfs-room-wo-time-v1::';
+
 function fmtNum(n: number): string {
   if (!Number.isFinite(n) || n === 0) return '-';
   return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
-
-function fmtDuration(min?: number): string {
-  if (!min || min <= 0) return '';
-  if (min < 60) return `${min}분`;
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return m > 0 ? `${h}시간 ${m}분` : `${h}시간`;
 }
 
 export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
@@ -87,6 +85,63 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [selectedWhKey, setSelectedWhKey] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+
+  // 작업자 수동 순서 & 수기 시간 메모 (일자별 localStorage 영구 저장)
+  const [customOrderIds, setCustomOrderIds] = useState<string[]>([]);
+  const [manualTimeMap, setManualTimeMap] = useState<Record<string, string>>({});
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
+  const orderScopeKey = `${workDate}::${selectedGroup}::${selectedGyeKey}`;
+
+  useEffect(() => {
+    try {
+      const savedOrder = localStorage.getItem(ORDER_STORAGE_PREFIX + orderScopeKey);
+      setCustomOrderIds(savedOrder ? JSON.parse(savedOrder) : []);
+    } catch {
+      setCustomOrderIds([]);
+    }
+  }, [orderScopeKey]);
+
+  useEffect(() => {
+    try {
+      const savedTimes = localStorage.getItem(TIME_STORAGE_PREFIX + workDate);
+      setManualTimeMap(savedTimes ? JSON.parse(savedTimes) : {});
+    } catch {
+      setManualTimeMap({});
+    }
+  }, [workDate]);
+
+  const persistCustomOrder = useCallback(
+    (ids: string[]) => {
+      setCustomOrderIds(ids);
+      try {
+        if (ids.length === 0) {
+          localStorage.removeItem(ORDER_STORAGE_PREFIX + orderScopeKey);
+        } else {
+          localStorage.setItem(ORDER_STORAGE_PREFIX + orderScopeKey, JSON.stringify(ids));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    },
+    [orderScopeKey]
+  );
+
+  const updateManualTime = useCallback(
+    (taskId: string, value: string) => {
+      setManualTimeMap((prev) => {
+        const next = { ...prev, [taskId]: value };
+        try {
+          localStorage.setItem(TIME_STORAGE_PREFIX + workDate, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    },
+    [workDate]
+  );
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -182,7 +237,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const filteredTasks = useMemo<RoomTaskRow[]>(() => {
     if (!data || isWarehouseMode) return [];
     const q = search.trim().toLowerCase();
-    return data.roomTasks.filter((t) => {
+    const base = data.roomTasks.filter((t) => {
       if (selectedGroup !== 'ALL' && t.roomGroup !== selectedGroup) return false;
       if (selectedGyeKey !== 'ALL' && `${t.gyeCode}::${t.gyeName}` !== selectedGyeKey) return false;
       if (!q) return true;
@@ -194,7 +249,17 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
         t.ingredients.some((i) => i.name.toLowerCase().includes(q))
       );
     });
-  }, [data, isWarehouseMode, selectedGroup, selectedGyeKey, search]);
+
+    if (customOrderIds.length === 0) return base;
+    const rankMap = new Map<string, number>();
+    customOrderIds.forEach((id, idx) => rankMap.set(id, idx));
+    return [...base].sort((a, b) => {
+      const ra = rankMap.has(a.id) ? rankMap.get(a.id)! : 999999;
+      const rb = rankMap.has(b.id) ? rankMap.get(b.id)! : 999999;
+      if (ra !== rb) return ra - rb;
+      return 0;
+    });
+  }, [data, isWarehouseMode, selectedGroup, selectedGyeKey, search, customOrderIds]);
 
   const filteredWarehouseIssues = useMemo<WarehouseIssueRow[]>(() => {
     if (!data || !isWarehouseMode) return [];
@@ -210,6 +275,14 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       );
     });
   }, [data, isWarehouseMode, selectedWhKey, search]);
+
+  const moveTask = (fromIdx: number, toIdx: number) => {
+    if (toIdx < 0 || toIdx >= filteredTasks.length || fromIdx === toIdx) return;
+    const ids = filteredTasks.map((t) => t.id);
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    persistCustomOrder(ids);
+  };
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
@@ -244,26 +317,28 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       ? `<table>
           <thead>
             <tr>
-              <th style="width:14%">출고 보관고</th>
-              <th style="width:16%">불출 대상 실</th>
-              <th style="width:28%">원재료명</th>
-              <th style="width:9%">2편</th>
-              <th style="width:9%">1편</th>
+              <th style="width:5%">순번</th>
+              <th style="width:13%">출고 보관고</th>
+              <th style="width:14%">불출 대상 실</th>
+              <th style="width:24%">원재료명</th>
+              <th style="width:8%">2편</th>
+              <th style="width:8%">1편</th>
               <th style="width:10%">총 불출량</th>
-              <th style="width:14%">사용 공정</th>
+              <th style="width:18%">불출시간 / 확인 (수기)</th>
             </tr>
           </thead>
           <tbody>
             ${filteredWarehouseIssues
               .map(
-                (w) => `<tr>
+                (w, i) => `<tr>
+                  <td style="text-align:center;font-weight:700">${i + 1}</td>
                   <td>${escapeHtml(w.warehouseCode ? `${w.warehouseCode} : ${w.warehouseName}` : w.warehouseName)}</td>
                   <td>${escapeHtml(w.targetGyeName)}</td>
                   <td style="text-align:left;font-weight:600">${escapeHtml(w.name)}</td>
                   <td style="text-align:right">${fmtNum(w.shift2Qty)}</td>
                   <td style="text-align:right">${fmtNum(w.shift1Qty)}</td>
                   <td style="text-align:right;font-weight:700">${fmtNum(w.totalQty)} ${escapeHtml(w.unit)}</td>
-                  <td style="text-align:left;font-size:10px">${escapeHtml(w.usedInTasks.slice(0, 3).join(', '))}${w.usedInTasks.length > 3 ? ` 외 ${w.usedInTasks.length - 3}` : ''}</td>
+                  <td style="height:24px;color:#94a3b8;font-size:10px">시각: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; / 확인:</td>
                 </tr>`
               )
               .join('')}
@@ -272,30 +347,33 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       : `<table>
           <thead>
             <tr>
-              <th style="width:15%">작업실 (계명칭)</th>
-              <th style="width:24%">작업 품목 (반제품/완성품)</th>
-              <th style="width:8%">2편</th>
-              <th style="width:8%">1편</th>
-              <th style="width:11%">총 소요량</th>
-              <th style="width:34%">하위 투입재료 (배합 내역)</th>
+              <th style="width:4%">순번</th>
+              <th style="width:13%">작업실 (계명칭)</th>
+              <th style="width:20%">작업 품목 (반제품/완성품)</th>
+              <th style="width:7%">2편</th>
+              <th style="width:7%">1편</th>
+              <th style="width:9%">총 소요량</th>
+              <th style="width:24%">하위 투입재료 (배합 내역)</th>
+              <th style="width:16%">작업시간 / 담당자 (수기)</th>
             </tr>
           </thead>
           <tbody>
             ${filteredTasks
-              .map(
-                (t) => `<tr>
+              .map((t, i) => {
+                const manualNote = (manualTimeMap[t.id] || '').trim();
+                return `<tr>
+                  <td style="text-align:center;font-weight:800;font-size:12px">${i + 1}</td>
                   <td><b>${escapeHtml(t.gyeName)}</b><br/><span style="color:#64748b;font-size:10px">${escapeHtml(t.roomGroup)}</span></td>
                   <td style="text-align:left">
                     <b>${escapeHtml(t.name)}</b>
                     ${t.riceColorBadge ? ` <span style="font-size:10px;padding:1px 4px;border:1px solid #cbd5e1;border-radius:3px">${escapeHtml(t.riceColorBadge)}</span>` : ''}
-                    ${t.estimatedMin ? ` <span style="font-size:10px;color:#1d4ed8">예상 ${escapeHtml(fmtDuration(t.estimatedMin))}</span>` : ''}
                     ${t.batchCount ? `<div style="font-size:10px;color:#0f766e">기준 ${t.baseQty}${escapeHtml(t.unit)} × ${t.batchCount}배치</div>` : ''}
                     <div style="font-size:10px;color:#64748b">${escapeHtml(t.usedInProducts.slice(0, 3).map((u) => u.productName).join(', '))}${t.usedInProducts.length > 3 ? ` 외 ${t.usedInProducts.length - 3}종` : ''}</div>
                   </td>
                   <td style="text-align:right">${fmtNum(t.shift2Qty)}</td>
                   <td style="text-align:right">${fmtNum(t.shift1Qty)}</td>
                   <td style="text-align:right;font-weight:700">${fmtNum(t.totalQty)} ${escapeHtml(t.unit)}</td>
-                  <td style="text-align:left;font-size:10.5px;line-height:1.4">
+                  <td style="text-align:left;font-size:10px;line-height:1.4">
                     ${
                       t.ingredients.length > 0
                         ? t.ingredients
@@ -307,8 +385,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         : '-'
                     }
                   </td>
-                </tr>`
-              )
+                  <td style="text-align:left;vertical-align:middle;min-height:36px">
+                    ${
+                      manualNote
+                        ? `<div style="font-weight:700;color:#0f172a">${escapeHtml(manualNote)}</div>`
+                        : `<div style="color:#94a3b8;font-size:10px;line-height:1.9">시작: _____ : _____<br/>종료: _____ : _____<br/>담당: _____________</div>`
+                    }
+                  </td>
+                </tr>`;
+              })
               .join('')}
           </tbody>
         </table>`;
@@ -336,7 +421,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       <h1>${escapeHtml(titleSuffix)}</h1>
       <div class="meta">작업일: ${escapeHtml(data.workDate)} | 수주기준일: ${escapeHtml(data.orderSourceDate)} | 편: ${escapeHtml(shiftFilter)} | 총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
     </div>
-    <div class="meta">레시피 마스터 정본 기반 자동 산출</div>
+    <div class="meta">레시피 마스터 정본 기반 · 작업순서/소요시간 현장 기록용</div>
   </div>
   ${bodyHtml}
   <script>window.onload = function(){ window.print(); };</script>
@@ -459,6 +544,18 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
             <span>{uploading ? '업로드 중...' : '레시피 .xls 추가'}</span>
           </button>
 
+          {!isWarehouseMode && customOrderIds.length > 0 && (
+            <button
+              type="button"
+              onClick={() => persistCustomOrder([])}
+              className="px-2.5 py-1.5 text-[12px] font-semibold rounded-lg border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 flex items-center gap-1 cursor-pointer"
+              title="작업자가 변경한 순서를 기본 정렬로 되돌립니다"
+            >
+              <RotateCcw size={12} />
+              <span>순서 초기화</span>
+            </button>
+          )}
+
           {!isWarehouseMode && (
             <button
               type="button"
@@ -548,9 +645,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           );
         })}
 
-        {selectedGroup === '성형장' && (
-          <span className="ml-auto text-[11.5px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-lg">
-            교차오염 방지 순서 자동 정렬: 흰밥 → 흑미밥 → 복합 → 빨간밥
+        {!isWarehouseMode && (
+          <span className="ml-auto text-[11.5px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg">
+            드래그 또는 ↑↓ 버튼으로 작업순서 자유 변경 가능
           </span>
         )}
       </div>
@@ -643,35 +740,91 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           <table className="w-full text-[12.5px] border-collapse">
             <thead className="sticky top-0 bg-slate-100 border-b border-slate-300 z-10 text-slate-700">
               <tr>
-                <th className="py-2 px-2.5 text-left w-8"></th>
-                <th className="py-2 px-2.5 text-left w-44">작업실 (계명칭)</th>
+                <th className="py-2 px-2 text-center w-24">작업순서</th>
+                <th className="py-2 px-1 text-center w-7"></th>
+                <th className="py-2 px-2.5 text-left w-40">작업실 (계명칭)</th>
                 <th className="py-2 px-2.5 text-left">작업 품목 (반제품 / 완성품)</th>
-                <th className="py-2 px-2.5 text-right w-24">2편(오전)</th>
-                <th className="py-2 px-2.5 text-right w-24">1편(오후)</th>
+                <th className="py-2 px-2.5 text-right w-20">2편</th>
+                <th className="py-2 px-2.5 text-right w-20">1편</th>
                 <th className="py-2 px-2.5 text-right w-28">총 소요량</th>
-                <th className="py-2 px-2.5 text-center w-32">배치 / 예상시간</th>
-                <th className="py-2 px-2.5 text-left w-56">사용 완제품</th>
+                <th className="py-2 px-2.5 text-center w-40">작업시간 / 담당 (수기)</th>
+                <th className="py-2 px-2.5 text-left w-52">사용 완제품</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredTasks.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-400">
+                  <td colSpan={9} className="py-10 text-center text-slate-400">
                     표시할 작업지시 항목이 없습니다.
                   </td>
                 </tr>
               ) : (
-                filteredTasks.map((t) => {
+                filteredTasks.map((t, idx) => {
                   const isOpen = expandedIds.has(t.id);
+                  const isDragOver = dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
                   return (
                     <React.Fragment key={t.id}>
                       <tr
+                        draggable
+                        onDragStart={() => setDragIndex(idx)}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverIndex !== idx) setDragOverIndex(idx);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (dragIndex !== null && dragIndex !== idx) {
+                            moveTask(dragIndex, idx);
+                          }
+                          setDragIndex(null);
+                          setDragOverIndex(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragIndex(null);
+                          setDragOverIndex(null);
+                        }}
                         onClick={() => t.ingredients.length > 0 && toggleExpand(t.id)}
                         className={`hover:bg-teal-50/40 transition ${t.ingredients.length > 0 ? 'cursor-pointer' : ''} ${
                           isOpen ? 'bg-teal-50/50' : ''
-                        }`}
+                        } ${isDragOver ? 'border-t-2 border-t-teal-600 bg-teal-50/70' : ''}`}
                       >
-                        <td className="py-2 px-2 text-center text-slate-400">
+                        <td
+                          className="py-2 px-1.5 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center gap-1">
+                            <span
+                              className="text-slate-400 hover:text-slate-600 cursor-grab active:cursor-grabbing"
+                              title="드래그하여 순서 변경"
+                            >
+                              <GripVertical size={13} />
+                            </span>
+                            <span className="w-6 text-center font-extrabold text-slate-800 tabular-nums text-[12px]">
+                              {idx + 1}
+                            </span>
+                            <div className="inline-flex flex-col gap-0.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveTask(idx, idx - 1)}
+                                className="p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                                title="위로 이동"
+                              >
+                                <ArrowUp size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === filteredTasks.length - 1}
+                                onClick={() => moveTask(idx, idx + 1)}
+                                className="p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-slate-900 disabled:opacity-25 cursor-pointer"
+                                title="아래로 이동"
+                              >
+                                <ArrowDown size={11} />
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-2 px-1 text-center text-slate-400">
                           {t.ingredients.length > 0 ? (
                             isOpen ? <ChevronDown size={14} className="text-teal-600" /> : <ChevronRight size={14} />
                           ) : null}
@@ -697,6 +850,11 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                 {t.riceColorBadge}
                               </span>
                             )}
+                            {t.batchCount && (
+                              <span className="text-[10.5px] px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                                {t.batchCount}배치 ({t.baseQty}{t.unit})
+                              </span>
+                            )}
                             {t.ingredients.length > 0 && (
                               <span className="text-[10.5px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-500 font-medium">
                                 재료 {t.ingredients.length}종
@@ -710,23 +868,21 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         <td className="py-2 px-2.5 text-right tabular-nums font-extrabold text-teal-800">
                           {fmtNum(t.totalQty)} <span className="text-[11px] font-semibold text-slate-500">{t.unit}</span>
                         </td>
-                        <td className="py-2 px-2.5 text-center text-[11.5px] text-slate-600">
-                          {t.batchCount ? (
-                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                              {t.batchCount}배치 ({t.baseQty}{t.unit})
-                            </span>
-                          ) : t.estimatedMin ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 font-semibold">
-                              <Clock size={11} />
-                              {fmtDuration(t.estimatedMin)}
-                            </span>
-                          ) : (
-                            '-'
-                          )}
+                        <td
+                          className="py-2 px-2 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            value={manualTimeMap[t.id] || ''}
+                            onChange={(e) => updateManualTime(t.id, e.target.value)}
+                            placeholder="수기 기입 (인쇄시 공란)"
+                            className="w-full px-2 py-1 text-[11.5px] border border-dashed border-slate-300 rounded-md bg-slate-50/60 focus:bg-white focus:border-teal-500 focus:outline-none text-slate-800 placeholder:text-slate-400"
+                          />
                         </td>
                         <td className="py-2 px-2.5 text-[11.5px] text-slate-600">
                           {t.usedInProducts.slice(0, 2).map((u) => (
-                            <div key={u.productName} className="truncate max-w-[220px]">
+                            <div key={u.productName} className="truncate max-w-[200px]">
                               {u.productName} <span className="text-slate-400">({fmtNum(u.qty)}{t.unit})</span>
                             </div>
                           ))}
@@ -739,7 +895,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                       </tr>
                       {isOpen && t.ingredients.length > 0 && (
                         <tr className="bg-slate-50/80">
-                          <td colSpan={8} className="px-6 py-2.5 border-b border-slate-200">
+                          <td colSpan={9} className="px-6 py-2.5 border-b border-slate-200">
                             <div className="text-[11.5px] font-bold text-slate-700 mb-1.5">
                               하위 투입재료 / 선행공정 배합 내역 ({t.name})
                             </div>
