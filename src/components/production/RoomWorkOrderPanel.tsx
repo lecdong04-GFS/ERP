@@ -437,7 +437,13 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         ? t.ingredients
                             .map(
                               (ing) =>
-                                `<div class="ing-row"><div>${escapeHtml(ing.name)} <b>${fmtNum(ing.qty)}${escapeHtml(ing.unit)}</b></div><div class="from">(${escapeHtml(ing.fromGyeName)})</div></div>`
+                                `<div class="ing-row">
+                                  <div class="ing-left">
+                                    <div class="ing-name">${escapeHtml(ing.name)}</div>
+                                    <div class="from">└ ${escapeHtml(ing.fromGyeName)}</div>
+                                  </div>
+                                  <div class="ing-qty"><b>${fmtNum(ing.qty)}</b> <span class="ing-unit">${escapeHtml(ing.unit)}</span></div>
+                                </div>`
                             )
                             .join('')
                         : '<span class="muted">-</span>'
@@ -521,11 +527,16 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .qty-total { font-size: 17px; font-weight: 900; font-variant-numeric: tabular-nums; color: #000000; line-height: 1.3; white-space: nowrap; }
     .unit { font-size: 13px; font-weight: 800; color: #111827; }
     .shift-sub { font-size: 12.5px; font-weight: 700; color: #1f2937; margin-top: 2px; white-space: nowrap; }
-    .ing-cell { text-align: center; font-size: 13px; line-height: 1.4; color: #000000; }
-    .ing-row { margin-bottom: 5px; }
-    .ing-row:last-child { margin-bottom: 0; }
-    .ing-row b { font-size: 14px; font-weight: 900; }
-    .from { font-size: 11.5px; font-weight: 600; color: #334155; }
+    .ing-cell { text-align: left; font-size: 13px; line-height: 1.35; color: #000000; padding: 6px 8px; }
+    .ing-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #94a3b8; }
+    .ing-row:first-child { padding-top: 0; }
+    .ing-row:last-child { padding-bottom: 0; border-bottom: none; }
+    .ing-left { min-width: 0; }
+    .ing-name { font-size: 13.5px; font-weight: 800; color: #000000; }
+    .ing-qty { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+    .ing-qty b { font-size: 14.5px; font-weight: 900; color: #000000; }
+    .ing-unit { font-size: 12px; font-weight: 700; color: #1e293b; }
+    .from { font-size: 11.5px; font-weight: 600; color: #334155; margin-top: 1px; }
     .done-cell { vertical-align: top; text-align: center; padding-top: 8px; }
     .check-line { font-size: 15px; font-weight: 900; color: #000000; white-space: nowrap; }
     .memo-space { min-height: 36px; min-width: 82px; }
@@ -1401,18 +1412,29 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               <div className="text-[12.5px] font-bold text-slate-800">1편 {fmtNum(t.shift1Qty)}</div>
                             </td>
                             {hasAnyIngredients && (
-                              <td className="border-[1.5px] border-slate-800 py-2 px-2 text-[13px] leading-snug text-black">
+                              <td className="border-[1.5px] border-slate-800 py-1.5 px-2.5 text-left text-[13px] leading-snug text-black">
                                 {t.ingredients.length > 0 ? (
-                                  t.ingredients.map((ing) => (
-                                    <div key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`} className="mb-1.5 last:mb-0">
-                                      <div>
-                                        {ing.name} <b className="text-[14px] font-black">{fmtNum(ing.qty)}{ing.unit}</b>
+                                  <div className="divide-y divide-dashed divide-slate-400">
+                                    {t.ingredients.map((ing) => (
+                                      <div
+                                        key={`${ing.code}-${ing.name}-${ing.fromGyeCode}`}
+                                        className="flex items-baseline justify-between gap-2 py-1 first:pt-0 last:pb-0"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="text-[13.5px] font-extrabold text-black">{ing.name}</div>
+                                          <div className="text-[11.5px] font-semibold text-slate-600">
+                                            └ {ing.fromGyeName}
+                                          </div>
+                                        </div>
+                                        <div className="whitespace-nowrap text-right tabular-nums shrink-0">
+                                          <b className="text-[14.5px] font-black text-black">{fmtNum(ing.qty)}</b>{' '}
+                                          <span className="text-[12px] font-bold text-slate-700">{ing.unit}</span>
+                                        </div>
                                       </div>
-                                      <div className="text-[11.5px] text-slate-600">({ing.fromGyeName})</div>
-                                    </div>
-                                  ))
+                                    ))}
+                                  </div>
                                 ) : (
-                                  <span className="text-slate-400">-</span>
+                                  <div className="text-center text-slate-400">-</div>
                                 )}
                               </td>
                             )}
