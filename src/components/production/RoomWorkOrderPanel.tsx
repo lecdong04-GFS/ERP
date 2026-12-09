@@ -103,7 +103,23 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [isPreviewOpen]);
 
-  const orderScopeKey = `${workDate}::${selectedGroup}::${selectedGyeKey}`;
+  const isGimbapSyncScope =
+    selectedGroup === '성형장' &&
+    (selectedGyeKey.startsWith('5::') || selectedGyeKey.startsWith('6::'));
+
+  const getTaskOrderKey = useCallback(
+    (t: RoomTaskRow) => {
+      if (isGimbapSyncScope) {
+        return (t.usedInProducts[0]?.productName || t.name.replace(/\(성형\)$/, '')).trim();
+      }
+      return t.id;
+    },
+    [isGimbapSyncScope]
+  );
+
+  const orderScopeKey = isGimbapSyncScope
+    ? `${workDate}::GIMBAP_SYNC`
+    : `${workDate}::${selectedGroup}::${selectedGyeKey}`;
 
   useEffect(() => {
     try {
@@ -268,12 +284,14 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     const rankMap = new Map<string, number>();
     customOrderIds.forEach((id, idx) => rankMap.set(id, idx));
     return [...base].sort((a, b) => {
-      const ra = rankMap.has(a.id) ? rankMap.get(a.id)! : 999999;
-      const rb = rankMap.has(b.id) ? rankMap.get(b.id)! : 999999;
+      const ka = getTaskOrderKey(a);
+      const kb = getTaskOrderKey(b);
+      const ra = rankMap.has(ka) ? rankMap.get(ka)! : 999999;
+      const rb = rankMap.has(kb) ? rankMap.get(kb)! : 999999;
       if (ra !== rb) return ra - rb;
       return 0;
     });
-  }, [data, isWarehouseMode, selectedGroup, selectedGyeKey, search, customOrderIds]);
+  }, [data, isWarehouseMode, selectedGroup, selectedGyeKey, search, customOrderIds, getTaskOrderKey]);
 
   const filteredWarehouseIssues = useMemo<WarehouseIssueRow[]>(() => {
     if (!data || !isWarehouseMode) return [];
@@ -292,7 +310,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
   const moveTask = (fromIdx: number, toIdx: number) => {
     if (toIdx < 0 || toIdx >= filteredTasks.length || fromIdx === toIdx) return;
-    const ids = filteredTasks.map((t) => t.id);
+    const ids = filteredTasks.map((t) => getTaskOrderKey(t));
     const [moved] = ids.splice(fromIdx, 1);
     ids.splice(toIdx, 0, moved);
     persistCustomOrder(ids);
@@ -382,11 +400,12 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
             ${filteredTasks
               .map((t, i) => {
                 const manualNote = (manualTimeMap[t.id] || '').trim();
-                const showStart0930 = t.roomGroup === '성형장' && i === 0;
+                const isFirstForming = t.roomGroup === '성형장' && i === 0;
+                const startTimeStr = t.gyeCode === '5' ? '09:50' : '09:30';
                 const timeLineHtml = manualNote
                   ? `<div class="time-box time-filled">시간 : ${escapeHtml(manualNote)}</div>`
-                  : showStart0930
-                    ? `<div class="time-box"><b>시작 09:30</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`
+                  : isFirstForming
+                    ? `<div class="time-box"><b>시작 ${startTimeStr}</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`
                     : `<div class="time-box">시작 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp; &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;</div>`;
                 return `<tr>
                   <td class="seq">${i + 1}</td>
@@ -511,7 +530,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       <h1>${escapeHtml(titleSuffix)}</h1>
       <div class="meta">작업일: ${escapeHtml(data.workDate)} | 편: ${escapeHtml(shiftFilter)}<br/>총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
     </div>
-    <div class="meta-right">성형장 개시<br/>09:30</div>
+    <div class="meta-right">${selectedGyeKey.startsWith('5::') ? '김밥포장 개시<br/>09:50 (+20분)' : '성형장 개시<br/>09:30'}</div>
   </div>
   ${bodyHtml}
   <script>window.onload = function(){ window.print(); };</script>
@@ -974,7 +993,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                             type="text"
                             value={manualTimeMap[t.id] || ''}
                             onChange={(e) => updateManualTime(t.id, e.target.value)}
-                            placeholder={t.roomGroup === '성형장' && idx === 0 ? '09:30 ~ (종료 수기)' : '수기 기입 (인쇄시 공란)'}
+                            placeholder={t.roomGroup === '성형장' && idx === 0 ? (t.gyeCode === '5' ? '09:50 ~ (종료 수기)' : '09:30 ~ (종료 수기)') : '수기 기입 (인쇄시 공란)'}
                             className="w-full px-2 py-1 text-[11.5px] border border-dashed border-slate-300 rounded-md bg-slate-50/60 focus:bg-white focus:border-teal-500 focus:outline-none text-slate-800 placeholder:text-slate-400"
                           />
                         </td>
@@ -1170,9 +1189,19 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     </div>
                   </div>
                   <div className="text-center text-[13.5px] font-black text-black border-2 border-black px-2.5 py-1 rounded-md whitespace-nowrap">
-                    성형장 개시
-                    <br />
-                    09:30
+                    {selectedGyeKey.startsWith('5::') ? (
+                      <>
+                        김밥포장 개시
+                        <br />
+                        09:50 (+20분)
+                      </>
+                    ) : (
+                      <>
+                        성형장 개시
+                        <br />
+                        09:30
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1233,7 +1262,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     <tbody>
                       {filteredTasks.map((t, i) => {
                         const manualNote = (manualTimeMap[t.id] || '').trim();
-                        const showStart0930 = t.roomGroup === '성형장' && i === 0;
+                        const isFirstForming = t.roomGroup === '성형장' && i === 0;
+                        const startTimeStr = t.gyeCode === '5' ? '09:50' : '09:30';
                         const isDragOver = dragOverIndex === i && dragIndex !== null && dragIndex !== i;
                         return (
                           <tr
@@ -1319,9 +1349,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               <div className="mt-1.5 inline-block px-2.5 py-1 border-[1.5px] border-dashed border-slate-500 rounded text-[13.5px] font-bold text-slate-900 bg-white whitespace-nowrap">
                                 {manualNote ? (
                                   <span className="font-black text-black">시간 : {manualNote}</span>
-                                ) : showStart0930 ? (
+                                ) : isFirstForming ? (
                                   <>
-                                    <b>시작 09:30</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
+                                    <b>시작 {startTimeStr}</b> &nbsp;~&nbsp; 종료 &nbsp;&nbsp;&nbsp;&nbsp;:&nbsp;&nbsp;&nbsp;&nbsp;
                                   </>
                                 ) : (
                                   <>

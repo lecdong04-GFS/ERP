@@ -127,6 +127,11 @@ export interface RoomWorkOrderResult {
 
 const WAREHOUSE_CODES = new Set(['17', '19', '20', '21', '22']);
 
+function formatDisplayGyeName(gyeCode: string, gyeName: string): string {
+  if (gyeCode === '5' && gyeName === '성형장(김밥)') return '성형장(김밥포장)';
+  return gyeName;
+}
+
 export function classifyRoomGroup(gyeCode: string, gyeName: string): RoomGroupKey {
   if (WAREHOUSE_CODES.has(gyeCode) || /보관고|냉동고|냉장고/.test(gyeName)) return '보관고';
   if (['151', '152', '36'].includes(gyeCode) || /취반|로터리/.test(gyeName)) return '취반·로터리';
@@ -376,7 +381,8 @@ export function buildRoomWorkOrder(params: {
       }
 
       const tot = s2 + s1;
-      const roomGroup = classifyRoomGroup(node.gyeCode, node.gyeName);
+      const dispGyeName = formatDisplayGyeName(node.gyeCode, node.gyeName);
+      const roomGroup = classifyRoomGroup(node.gyeCode, dispGyeName);
       const isWarehouse = roomGroup === '보관고';
       const unit = node.unit || (node.depth === 0 ? '개' : 'Kg');
 
@@ -401,7 +407,7 @@ export function buildRoomWorkOrder(params: {
               shift2Qty: s2,
               shift1Qty: s1,
               fromGyeCode: node.gyeCode,
-              fromGyeName: node.gyeName,
+              fromGyeName: dispGyeName,
               category: node.category,
             });
           }
@@ -411,7 +417,8 @@ export function buildRoomWorkOrder(params: {
       // 2) 보관고(원재료) -> 불출 지시서 집계 / 작업실(완성품·반제품) -> 실별 작업지시서 집계
       if (isWarehouse) {
         if (tot > 0 && parentEntry) {
-          const tGroup = classifyRoomGroup(parentEntry.node.gyeCode, parentEntry.node.gyeName);
+          const parentDispGye = formatDisplayGyeName(parentEntry.node.gyeCode, parentEntry.node.gyeName);
+          const tGroup = classifyRoomGroup(parentEntry.node.gyeCode, parentDispGye);
           const whKey = `${node.gyeCode}::${parentEntry.node.gyeCode}::${node.code}::${node.name}::${unit}`;
           const prevWh = whMap.get(whKey);
           if (prevWh) {
@@ -422,9 +429,9 @@ export function buildRoomWorkOrder(params: {
           } else {
             whMap.set(whKey, {
               warehouseCode: node.gyeCode,
-              warehouseName: node.gyeName,
+              warehouseName: dispGyeName,
               targetGyeCode: parentEntry.node.gyeCode,
-              targetGyeName: parentEntry.node.gyeName,
+              targetGyeName: parentDispGye,
               targetRoomGroup: tGroup,
               code: node.code,
               name: node.name,
@@ -463,7 +470,7 @@ export function buildRoomWorkOrder(params: {
           });
           taskMap.set(currentTaskKey, {
             gyeCode: node.gyeCode,
-            gyeName: node.gyeName,
+            gyeName: dispGyeName,
             roomGroup,
             code: node.code,
             name: node.name,
@@ -550,6 +557,10 @@ export function buildRoomWorkOrder(params: {
       if (a.roomGroup === '성형장' && b.roomGroup === '성형장') {
         const rDiff = (a.riceColorRank || 9) - (b.riceColorRank || 9);
         if (rDiff !== 0) return rDiff;
+        // 김밥성형(6)과 김밥포장(5)은 완제품 수주수량 기준으로 동일 순서 배치
+        const eaA = a.usedInProducts.reduce((s, u) => s + u.eaQty, 0) || a.totalQty;
+        const eaB = b.usedInProducts.reduce((s, u) => s + u.eaQty, 0) || b.totalQty;
+        if (eaA !== eaB) return eaB - eaA;
       }
       return b.totalQty - a.totalQty;
     });
