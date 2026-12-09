@@ -254,6 +254,16 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+const INTEGER_UNITS = new Set(['개', '장', '매']);
+
+function roundByUnit(n: number, unit: string): number {
+  if (!(n > 0)) return 0;
+  if (INTEGER_UNITS.has((unit || '').trim())) {
+    return Math.ceil(n - 1e-6);
+  }
+  return round2(n);
+}
+
 export function buildRoomWorkOrder(params: {
   workDate: string;
   orderSourceDate: string;
@@ -474,18 +484,26 @@ export function buildRoomWorkOrder(params: {
     }
   }
 
-  // 결과 정렬 및 반올림
+  // 결과 정렬 및 반올림 (개·장·매는 정수 올림 처리, 2편+1편 합 일치)
   const roomTasks: RoomTaskRow[] = Array.from(taskMap.entries())
     .map(([id, t]) => {
-      const totalQty = round2(t.totalQty);
+      const isIntUnit = INTEGER_UNITS.has((t.unit || '').trim());
+      const shift2Qty = roundByUnit(t.shift2Qty, t.unit);
+      const shift1Qty = roundByUnit(t.shift1Qty, t.unit);
+      const totalQty = isIntUnit ? shift2Qty + shift1Qty : round2(t.totalQty);
       const batchCount = t.baseQty > 1 && totalQty > 0 ? round2(totalQty / t.baseQty) : null;
       const ingredients = Array.from(t.ingMap.values())
-        .map((ing) => ({
-          ...ing,
-          qty: round2(ing.qty),
-          shift2Qty: round2(ing.shift2Qty),
-          shift1Qty: round2(ing.shift1Qty),
-        }))
+        .map((ing) => {
+          const ingInt = INTEGER_UNITS.has((ing.unit || '').trim());
+          const s2 = roundByUnit(ing.shift2Qty, ing.unit);
+          const s1 = roundByUnit(ing.shift1Qty, ing.unit);
+          return {
+            ...ing,
+            qty: ingInt ? s2 + s1 : round2(ing.qty),
+            shift2Qty: s2,
+            shift1Qty: s1,
+          };
+        })
         .sort((a, b) => b.qty - a.qty);
 
       let riceColorBadge: '흰밥' | '흑미밥' | '복합' | '빨간밥' | undefined;
@@ -510,15 +528,15 @@ export function buildRoomWorkOrder(params: {
         unit: t.unit,
         baseQty: t.baseQty,
         totalQty,
-        shift2Qty: round2(t.shift2Qty),
-        shift1Qty: round2(t.shift1Qty),
+        shift2Qty,
+        shift1Qty,
         batchCount,
         minDepth: t.minDepth,
         riceColorBadge,
         riceColorRank,
         estimatedMin,
         usedInProducts: Array.from(t.usedInMap.values())
-          .map((u) => ({ ...u, qty: round2(u.qty) }))
+          .map((u) => ({ ...u, qty: roundByUnit(u.qty, t.unit) }))
           .sort((a, b) => b.qty - a.qty),
         ingredients,
       };
@@ -537,21 +555,26 @@ export function buildRoomWorkOrder(params: {
     });
 
   const warehouseIssues: WarehouseIssueRow[] = Array.from(whMap.entries())
-    .map(([id, w]) => ({
-      id,
-      warehouseCode: w.warehouseCode,
-      warehouseName: w.warehouseName,
-      targetGyeCode: w.targetGyeCode,
-      targetGyeName: w.targetGyeName,
-      targetRoomGroup: w.targetRoomGroup,
-      code: w.code,
-      name: w.name,
-      unit: w.unit,
-      totalQty: round2(w.totalQty),
-      shift2Qty: round2(w.shift2Qty),
-      shift1Qty: round2(w.shift1Qty),
-      usedInTasks: Array.from(w.usedInTasks),
-    }))
+    .map(([id, w]) => {
+      const isInt = INTEGER_UNITS.has((w.unit || '').trim());
+      const shift2Qty = roundByUnit(w.shift2Qty, w.unit);
+      const shift1Qty = roundByUnit(w.shift1Qty, w.unit);
+      return {
+        id,
+        warehouseCode: w.warehouseCode,
+        warehouseName: w.warehouseName,
+        targetGyeCode: w.targetGyeCode,
+        targetGyeName: w.targetGyeName,
+        targetRoomGroup: w.targetRoomGroup,
+        code: w.code,
+        name: w.name,
+        unit: w.unit,
+        totalQty: isInt ? shift2Qty + shift1Qty : round2(w.totalQty),
+        shift2Qty,
+        shift1Qty,
+        usedInTasks: Array.from(w.usedInTasks),
+      };
+    })
     .filter((w) => w.totalQty > 0)
     .sort((a, b) => {
       const wDiff = a.warehouseName.localeCompare(b.warehouseName, 'ko');
