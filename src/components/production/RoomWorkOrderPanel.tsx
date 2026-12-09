@@ -358,7 +358,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
               <th class="col-room">${isSingleWh ? '불출 대상 실' : '보관고 → 대상 실'}</th>
               <th class="col-item">원재료명 / 불출시각</th>
               <th class="col-qty">불출수량</th>
-              <th class="col-sign">확인 (서명)</th>
+              <th class="col-done">완료 / 비고</th>
             </tr>
           </thead>
           <tbody>
@@ -378,8 +378,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     <div>${fmtNum(w.totalQty)} <span class="unit">${escapeHtml(w.unit)}</span></div>
                     <div class="shift-sub">2편 ${fmtNum(w.shift2Qty)} / 1편 ${fmtNum(w.shift1Qty)}</div>
                   </td>
-                  <td class="sign-cell">
-                    <div class="sign-box"></div>
+                  <td class="done-cell">
+                    <div class="check-line">□ 완료</div>
+                    <div class="memo-space"></div>
                   </td>
                 </tr>`
               )
@@ -393,7 +394,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
               <th class="col-item">작업 품목 / 작업시간</th>
               <th class="col-qty">지시수량</th>
               ${hasAnyIngredients ? '<th class="col-ing">투입재료 (배합)</th>' : ''}
-              <th class="col-sign">담당자 (서명)</th>
+              <th class="col-done">완료 / 비고</th>
             </tr>
           </thead>
           <tbody>
@@ -444,8 +445,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </td>`
                       : ''
                   }
-                  <td class="sign-cell">
-                    <div class="sign-box"></div>
+                  <td class="done-cell">
+                    <div class="check-line">□ 완료</div>
+                    <div class="memo-space"></div>
                   </td>
                 </tr>`;
               })
@@ -474,22 +476,26 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       justify-content: space-between;
       align-items: flex-end;
       border-bottom: 3px solid #000000;
-      padding-bottom: 7px;
+      padding-bottom: 8px;
       margin-bottom: 10px;
-      gap: 8px;
+      gap: 10px;
     }
     h1 { margin: 0 0 4px 0; font-size: 22px; font-weight: 900; letter-spacing: -0.3px; }
     .meta { font-size: 13px; font-weight: 700; color: #111827; line-height: 1.45; }
-    .meta-right { text-align: center; font-size: 13.5px; font-weight: 900; color: #000000; border: 2px solid #000000; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
-    table { width: 100%; border-collapse: collapse; table-layout: auto; }
+    .header-right { display: flex; align-items: stretch; gap: 6px; shrink: 0; }
+    .start-pill { text-align: center; font-size: 12.5px; font-weight: 900; color: #000000; border: 2px solid #000000; padding: 4px 7px; border-radius: 5px; white-space: nowrap; display: flex; flex-direction: column; justify-content: center; }
+    .sign-table { border-collapse: collapse; width: auto; }
+    .sign-table th { border: 1.5px solid #000000; background: #e2e8f0; font-size: 12px; font-weight: 900; padding: 2px 10px; width: 64px; }
+    .sign-table td { border: 1.5px solid #000000; height: 42px; width: 64px; background: #ffffff; }
+    table.main-table { width: 100%; border-collapse: collapse; table-layout: auto; }
     thead { display: table-header-group; }
-    th, td { border: 1.5px solid #1e293b; padding: 8px 6px; vertical-align: middle; text-align: center; word-break: keep-all; overflow-wrap: break-word; }
-    th { background: #e2e8f0; font-size: 14px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .main-table th, .main-table td { border: 1.5px solid #1e293b; padding: 8px 6px; vertical-align: middle; text-align: center; word-break: keep-all; overflow-wrap: break-word; }
+    .main-table th { background: #e2e8f0; font-size: 14px; font-weight: 900; color: #000000; white-space: nowrap; }
     .col-seq { width: 1%; white-space: nowrap; }
     .col-qty { width: 1%; min-width: 88px; white-space: nowrap; }
-    .col-sign { width: 1%; min-width: 84px; white-space: nowrap; }
-    tbody tr:nth-child(even) { background: #f8fafc; }
-    tr { page-break-inside: avoid; break-inside: avoid; }
+    .col-done { width: 1%; min-width: 96px; white-space: nowrap; }
+    .main-table tbody tr:nth-child(even) { background: #f8fafc; }
+    .main-table tr { page-break-inside: avoid; break-inside: avoid; }
     .seq { font-size: 17px; font-weight: 900; color: #000000; white-space: nowrap; }
     .room-cell { font-size: 14px; font-weight: 800; color: #000000; line-height: 1.35; }
     .from-wh { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 2px; }
@@ -519,8 +525,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     .ing-row { margin-bottom: 2px; }
     .ing-row b { font-size: 14px; font-weight: 900; }
     .from { font-size: 11.5px; font-weight: 600; color: #334155; }
-    .sign-cell { vertical-align: middle; text-align: center; }
-    .sign-box { min-height: 52px; min-width: 72px; }
+    .done-cell { vertical-align: top; text-align: center; padding-top: 8px; }
+    .check-line { font-size: 15px; font-weight: 900; color: #000000; white-space: nowrap; }
+    .memo-space { min-height: 36px; min-width: 82px; }
     .muted { color: #64748b; }
   </style>
 </head>
@@ -530,9 +537,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       <h1>${escapeHtml(titleSuffix)}</h1>
       <div class="meta">작업일: ${escapeHtml(data.workDate)} | 편: ${escapeHtml(shiftFilter)}<br/>총 수주: ${data.summary.totalOrderEa.toLocaleString()}개 (2편 ${data.summary.shift2Ea.toLocaleString()} / 1편 ${data.summary.shift1Ea.toLocaleString()})</div>
     </div>
-    <div class="meta-right">${selectedGyeKey.startsWith('5::') ? '김밥포장 개시<br/>09:50 (+20분)' : '성형장 개시<br/>09:30'}</div>
+    <div class="header-right">
+      <div class="start-pill">${selectedGyeKey.startsWith('5::') ? '김밥포장 개시<br/>09:50 (+20분)' : '성형장 개시<br/>09:30'}</div>
+      <table class="sign-table">
+        <tr><th>담당자</th><th>확인</th></tr>
+        <tr><td></td><td></td></tr>
+      </table>
+    </div>
   </div>
-  ${bodyHtml}
+  ${bodyHtml.replace('<table>', '<table class="main-table">')}
   <script>window.onload = function(){ window.print(); };</script>
 </body>
 </html>`;
@@ -1188,20 +1201,38 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                       총 수주: {data.summary.totalOrderEa.toLocaleString()}개 (2편 {data.summary.shift2Ea.toLocaleString()} / 1편 {data.summary.shift1Ea.toLocaleString()})
                     </div>
                   </div>
-                  <div className="text-center text-[13.5px] font-black text-black border-2 border-black px-2.5 py-1 rounded-md whitespace-nowrap">
-                    {selectedGyeKey.startsWith('5::') ? (
-                      <>
-                        김밥포장 개시
-                        <br />
-                        09:50 (+20분)
-                      </>
-                    ) : (
-                      <>
-                        성형장 개시
-                        <br />
-                        09:30
-                      </>
-                    )}
+                  <div className="flex items-stretch gap-2 shrink-0">
+                    <div className="text-center text-[12.5px] font-black text-black border-2 border-black px-2 py-1 rounded-md whitespace-nowrap flex flex-col justify-center">
+                      {selectedGyeKey.startsWith('5::') ? (
+                        <>
+                          김밥포장 개시
+                          <br />
+                          09:50 (+20분)
+                        </>
+                      ) : (
+                        <>
+                          성형장 개시
+                          <br />
+                          09:30
+                        </>
+                      )}
+                    </div>
+                    <table className="border-collapse">
+                      <tbody>
+                        <tr>
+                          <th className="border-[1.5px] border-black bg-slate-200 text-[12px] font-black px-2.5 py-0.5 w-16">
+                            담당자
+                          </th>
+                          <th className="border-[1.5px] border-black bg-slate-200 text-[12px] font-black px-2.5 py-0.5 w-16">
+                            확인
+                          </th>
+                        </tr>
+                        <tr>
+                          <td className="border-[1.5px] border-black h-10 w-16 bg-white" />
+                          <td className="border-[1.5px] border-black h-10 w-16 bg-white" />
+                        </tr>
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
@@ -1214,7 +1245,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         <th className="border-[1.5px] border-slate-800 py-2 px-2">{isSingleWh ? '불출 대상 실' : '보관고 → 대상 실'}</th>
                         <th className="border-[1.5px] border-slate-800 py-2 px-2">원재료명 / 불출시각</th>
                         <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">불출수량</th>
-                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">확인 (서명)</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">완료 / 비고</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1239,8 +1270,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               2편 {fmtNum(w.shift2Qty)} / 1편 {fmtNum(w.shift1Qty)}
                             </div>
                           </td>
-                          <td className="border-[1.5px] border-slate-800 py-2 px-2 min-w-[82px]">
-                            <div className="min-h-[48px]" />
+                          <td className="border-[1.5px] border-slate-800 py-2 px-2 align-top min-w-[96px]">
+                            <div className="text-[15px] font-black text-black whitespace-nowrap">□ 완료</div>
+                            <div className="min-h-[34px]" />
                           </td>
                         </tr>
                       ))}
@@ -1256,7 +1288,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         {hasAnyIngredients && (
                           <th className="border-[1.5px] border-slate-800 py-2 px-2">투입재료 (배합)</th>
                         )}
-                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">담당자 (서명)</th>
+                        <th className="border-[1.5px] border-slate-800 py-2 px-2 whitespace-nowrap w-[1%]">완료 / 비고</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1381,8 +1413,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                 )}
                               </td>
                             )}
-                            <td className="border-[1.5px] border-slate-800 py-2 px-2 min-w-[84px]">
-                              <div className="min-h-[52px]" />
+                            <td className="border-[1.5px] border-slate-800 py-2 px-2 align-top min-w-[96px]">
+                              <div className="text-[15px] font-black text-black whitespace-nowrap">□ 완료</div>
+                              <div className="min-h-[34px]" />
                             </td>
                           </tr>
                         );
