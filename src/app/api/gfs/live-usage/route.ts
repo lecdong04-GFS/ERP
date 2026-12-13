@@ -16,7 +16,13 @@ import {
 } from '@/lib/gfs/bomMatch';
 
 // 60초 메모리 TTL 캐시 (재고조회/발주시트 연속 조회 고속화)
-const liveUsageCache = new Map<string, { payload: any; cachedAt: number }>();
+const globalForRouteCache = globalThis as unknown as {
+  gfsLiveUsageRouteCache?: Map<string, { payload: any; cachedAt: number }>;
+};
+if (!globalForRouteCache.gfsLiveUsageRouteCache) {
+  globalForRouteCache.gfsLiveUsageRouteCache = new Map();
+}
+const liveUsageCache = globalForRouteCache.gfsLiveUsageRouteCache;
 const LIVE_USAGE_TTL_MS = 60_000;
 
 // GET /api/gfs/live-usage?date=YYYY-MM-DD
@@ -58,9 +64,19 @@ export async function GET(req: NextRequest) {
     const loadOrderItemsForDate = async (d: string) => {
       const orders = await prisma.salesOrder.findMany({
         where: { orderDate: d, status: { not: '취소' } },
-        include: {
+        select: {
+          id: true,
+          orderNo: true,
+          orderDate: true,
+          centerCode: true,
+          shift: true,
+          orderType: true,
           details: {
-            include: { product: true },
+            select: {
+              productId: true,
+              totalQty: true,
+              product: { select: { name: true, productCode: true } },
+            },
           },
         },
       });
@@ -127,19 +143,51 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // 2) 대표품목(ReprProduct) 및 정본 BOM 헤더 1:1 매핑
-    const reprRows = await prisma.reprProduct.findMany({ where: { isUsed: true } });
+    // 2) 대표품목(ReprProduct), 정본 BOM 헤더, 현재고 합산, 실시간 BOM 맵 병렬 조회
+    const [reprRows, headers, invSums, liveBom] = await Promise.all([
+      prisma.reprProduct.findMany({
+        where: { isUsed: true },
+        select: { orderProductId: true, reprProductId: true },
+      }),
+      prisma.bomHeader.findMany({
+        where: { isUsed: true },
+        select: {
+          id: true,
+          parentProductId: true,
+          parentProduct: { select: { id: true, name: true, category: true, productCode: true } },
+          details: {
+            select: {
+              unitQty: true,
+              unit: true,
+              orderBuffer: true,
+              childProduct: {
+                select: {
+                  id: true,
+                  productCode: true,
+                  name: true,
+                  warehouse: true,
+                  isUsed: true,
+                  category: true,
+                  status: true,
+                  discontinuedDate: true,
+                  bomDivisor: true,
+                  bomMultiplier: true,
+                  bomRoundDigits: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { id: 'asc' },
+      }),
+      prisma.inventory.groupBy({
+        by: ['productId'],
+        _sum: { currentQty: true },
+      }),
+      getLiveBomUsageMap(reqDate || undefined, forceRefresh),
+    ]);
     const reprByOrderPid = new Map<number, number>();
     for (const r of reprRows) reprByOrderPid.set(r.orderProductId, r.reprProductId);
-
-    const headers = await prisma.bomHeader.findMany({
-      where: { isUsed: true },
-      include: {
-        parentProduct: true,
-        details: { include: { childProduct: true } },
-      },
-      orderBy: { id: 'asc' },
-    });
 
     const usableHeaders = headers.filter((h) =>
       h.details.some(
@@ -246,14 +294,8 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 4) 현재고 합산 (창고 전체)
-    const invSums = await prisma.inventory.groupBy({
-      by: ['productId'],
-      _sum: { currentQty: true },
-    });
+    // 4) 현재고 합산 맵
     const invMap = new Map(invSums.map((r) => [r.productId, Number(r._sum.currentQty) || 0]));
-
-    const liveBom = await getLiveBomUsageMap(reqDate || undefined);
 
     const rows: any[] = [];
     const seenPid = new Set<number>();

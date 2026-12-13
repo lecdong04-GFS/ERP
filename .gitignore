@@ -19,6 +19,9 @@ prisma/*.db
 prisma/*.db-journal
 prisma/backups/
 
+# Graphify local knowledge graph output
+graphify-out/
+
 # TypeScript build info
 *.tsbuildinfo
 next-env.d.ts

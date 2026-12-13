@@ -226,6 +226,24 @@ export function getEstimatedDailyUsage(forceRefresh = false): EstimatedUsageResu
 let dbCachedResult: EstimatedUsageResult | null = null;
 let dbCachedAt = 0;
 
+const ROLLING_CACHE_TTL_MS = 5 * 60 * 1000;
+const globalForEstCache = globalThis as unknown as {
+  gfsRollingUsageCache?: Map<string, { result: EstimatedUsageResult; cachedAt: number }>;
+};
+
+function getRollingCache() {
+  if (!globalForEstCache.gfsRollingUsageCache) {
+    globalForEstCache.gfsRollingUsageCache = new Map();
+  }
+  return globalForEstCache.gfsRollingUsageCache;
+}
+
+export function invalidateEstimatedUsageCache(): void {
+  dbCachedResult = null;
+  dbCachedAt = 0;
+  getRollingCache().clear();
+}
+
 /**
  * 로컬 엑셀 파일(26년도) 우선 계산 + 서버리스(Vercel) 환경이거나 신규 스냅샷이 DB에 추가된 경우
  * InventorySnapshot 테이블로부터 동일 알고리즘으로 추정 일사용량을 산출
@@ -248,25 +266,17 @@ export async function getEstimatedDailyUsageWithDb(prisma: any, forceRefresh = f
       productName: string;
       currentQty: number;
       packUnit: number;
-    }> = [];
-    for (let skip = 0; ; skip += 100) {
-      const page = await prisma.inventorySnapshot.findMany({
-        where: { snapshotDate: { gte: cutoff14 } },
-        select: {
-          snapshotDate: true,
-          warehouse: true,
-          productName: true,
-          currentQty: true,
-          packUnit: true,
-        },
-        orderBy: [{ snapshotDate: 'desc' }, { id: 'desc' }],
-        skip,
-        take: 100,
-      });
-      if (!page || page.length === 0) break;
-      dbRows.push(...page);
-      if (page.length < 100) break;
-    }
+    }> = await prisma.inventorySnapshot.findMany({
+      where: { snapshotDate: { gte: cutoff14 } },
+      select: {
+        snapshotDate: true,
+        warehouse: true,
+        productName: true,
+        currentQty: true,
+        packUnit: true,
+      },
+      orderBy: [{ snapshotDate: 'asc' }, { id: 'asc' }],
+    });
     if (!dbRows || dbRows.length === 0) {
       return localRes;
     }
@@ -395,30 +405,34 @@ export async function getRollingUsageWindowWithDb(
   prisma: any,
   targetDate?: string,
   windowDays = 14,
-  _forceRefresh = false,
+  forceRefresh = false,
 ): Promise<EstimatedUsageResult> {
   try {
-    const allDates = await prisma.inventorySnapshot.groupBy({
-      by: ['snapshotDate'],
-      orderBy: { snapshotDate: 'desc' },
-    });
-    const dateList: string[] = allDates.map((d: any) => d.snapshotDate);
-    if (dateList.length === 0) {
-      return { byWhAndKey: {}, byKeyOnly: {}, fileCount: 0, dateRange: ['', ''] };
+    let curTarget = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate) ? targetDate : '';
+    if (!curTarget) {
+      const latestRow = await prisma.inventorySnapshot.findFirst({
+        orderBy: { snapshotDate: 'desc' },
+        select: { snapshotDate: true },
+      });
+      if (!latestRow?.snapshotDate) {
+        return { byWhAndKey: {}, byKeyOnly: {}, fileCount: 0, dateRange: ['', ''] };
+      }
+      curTarget = latestRow.snapshotDate;
     }
-    const curTarget = targetDate && /^\d{4}-\d{2}-\d{2}$/.test(targetDate) ? targetDate : dateList[0];
+
+    const cacheKey = `${curTarget}|${windowDays}`;
+    const rollingCache = getRollingCache();
+    if (!forceRefresh) {
+      const hit = rollingCache.get(cacheKey);
+      if (hit && Date.now() - hit.cachedAt < ROLLING_CACHE_TTL_MS) {
+        return hit.result;
+      }
+    }
+
     const tDateObj = new Date(curTarget + 'T00:00:00Z');
-
-    const windowDates = dateList
-      .filter((d) => {
-        const diff = (tDateObj.getTime() - new Date(d + 'T00:00:00Z').getTime()) / 86400000;
-        return diff >= 0 && diff <= (windowDays + 1);
-      })
-      .sort();
-
-    if (windowDates.length < 2) {
-      return { byWhAndKey: {}, byKeyOnly: {}, fileCount: windowDates.length, dateRange: [curTarget, curTarget] };
-    }
+    const minWindowDate = new Date(tDateObj.getTime() - (windowDays + 1) * 86400 * 1000)
+      .toISOString()
+      .slice(0, 10);
 
     const dbRows: Array<{
       snapshotDate: string;
@@ -426,26 +440,32 @@ export async function getRollingUsageWindowWithDb(
       productName: string;
       currentQty: number;
       packUnit: number;
-    }> = [];
-    for (let skip = 0; ; skip += 100) {
-      const page = await prisma.inventorySnapshot.findMany({
-        where: { snapshotDate: { in: windowDates } },
-        select: {
-          snapshotDate: true,
-          warehouse: true,
-          productName: true,
-          currentQty: true,
-          packUnit: true,
-        },
-        orderBy: [{ snapshotDate: 'desc' }, { id: 'desc' }],
-        skip,
-        take: 100,
-      });
-      if (!page || page.length === 0) break;
-      dbRows.push(...page);
-      if (page.length < 100) break;
+    }> = await prisma.inventorySnapshot.findMany({
+      where: { snapshotDate: { gte: minWindowDate, lte: curTarget } },
+      select: {
+        snapshotDate: true,
+        warehouse: true,
+        productName: true,
+        currentQty: true,
+        packUnit: true,
+      },
+      orderBy: [{ snapshotDate: 'asc' }, { id: 'asc' }],
+    });
+
+    const dateSet = new Set<string>();
+    for (const r of dbRows) dateSet.add(r.snapshotDate);
+    const windowDates = Array.from(dateSet).sort();
+
+    if (windowDates.length < 2) {
+      const emptyRes: EstimatedUsageResult = {
+        byWhAndKey: {},
+        byKeyOnly: {},
+        fileCount: windowDates.length,
+        dateRange: [curTarget, curTarget],
+      };
+      rollingCache.set(cacheKey, { result: emptyRes, cachedAt: Date.now() });
+      return emptyRes;
     }
-    dbRows.sort((a, b) => a.snapshotDate.localeCompare(b.snapshotDate));
 
     const series = new Map<string, Array<{ date: string; qty: number }>>();
     const meta = new Map<string, { warehouse: string; canonKey: string; productName: string; packUnit: number }>();
@@ -538,12 +558,14 @@ export async function getRollingUsageWindowWithDb(
       }
     });
 
-    return {
+    const res: EstimatedUsageResult = {
       byWhAndKey,
       byKeyOnly,
       fileCount: windowDates.length,
       dateRange: [windowDates[0], windowDates[windowDates.length - 1]],
     };
+    rollingCache.set(cacheKey, { result: res, cachedAt: Date.now() });
+    return res;
   } catch {
     return { byWhAndKey: {}, byKeyOnly: {}, fileCount: 0, dateRange: ['', ''] };
   }

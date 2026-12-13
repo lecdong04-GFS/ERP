@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { kstToday } from '@/lib/kst';
+import { invalidateLiveUsageCache } from '@/lib/gfs/liveUsage';
 
 const STATUSES = ['접수', '확정', '취소'] as const;
 
@@ -49,6 +50,7 @@ export async function PUT(req: NextRequest, context: { params: Promise<{ id: str
       })
       .catch(() => {});
 
+    invalidateLiveUsageCache();
     return NextResponse.json({ success: true, data: updated });
   } catch (error: any) {
     return NextResponse.json(

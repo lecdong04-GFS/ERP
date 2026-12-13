@@ -68,11 +68,35 @@ export async function GET(req: NextRequest) {
         where: poWhere,
         include: {
           purchaseOrder: {
-            include: { partner: true },
+            select: {
+              id: true,
+              orderNo: true,
+              orderDate: true,
+              deliveryDate: true,
+              partnerId: true,
+              partnerName: true,
+              orderType: true,
+              status: true,
+              totalAmount: true,
+              remark: true,
+              partner: { select: { id: true, name: true, leadTime: true, orderDay: true, orderMethod: true } },
+            },
           },
           product: {
-            include: {
-              prices: { orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }], take: 10 },
+            select: {
+              id: true,
+              productCode: true,
+              name: true,
+              spec: true,
+              unit: true,
+              boxQty: true,
+              warehouse: true,
+              orderCycle: true,
+              prices: {
+                orderBy: [{ effectiveDate: 'desc' }, { id: 'desc' }],
+                take: 5,
+                select: { effectiveDate: true, purchasePrice: true },
+              },
             },
           },
         },

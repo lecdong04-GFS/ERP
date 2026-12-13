@@ -9,6 +9,7 @@ import {
   resolveBagPrice,
   toBagQty,
 } from '@/lib/gfs/pricing';
+import { invalidateEstimatedUsageCache } from '@/lib/gfs/estimatedUsage';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -256,6 +257,7 @@ export async function POST(req: NextRequest) {
       prisma.inventorySnapshot.deleteMany({ where: { snapshotDate: date } }),
       prisma.inventorySnapshot.createMany({ data, skipDuplicates: true }),
     ]);
+    invalidateEstimatedUsageCache();
 
     await prisma.systemLog
       .create({
@@ -315,6 +317,7 @@ export async function PUT(req: NextRequest) {
         return prisma.inventorySnapshot.update({ where: { id: Number(u.id) }, data: d });
       })
     );
+    invalidateEstimatedUsageCache();
     return NextResponse.json({ success: true, count: results.length });
   } catch (error: any) {
     return NextResponse.json(

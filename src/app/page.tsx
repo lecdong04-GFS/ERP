@@ -247,18 +247,33 @@ function ErpApp() {
   );
 }
 
+function DomainProviders({ children }: { children: React.ReactNode }) {
+  const { activeTab } = useTabs();
+  const [costEnabled, setCostEnabled] = useState(false);
+  const [adminEnabled, setAdminEnabled] = useState(false);
+
+  React.useEffect(() => {
+    if (activeTab.categoryId === 'cost') setCostEnabled(true);
+    if (activeTab.categoryId === 'admin') setAdminEnabled(true);
+  }, [activeTab.categoryId]);
+
+  return (
+    <CostProvider enabled={costEnabled}>
+      <AdminProvider enabled={adminEnabled}>{children}</AdminProvider>
+    </CostProvider>
+  );
+}
+
 export default function Home() {
   return (
     <TabProvider>
-      <CostProvider>
-        <AdminProvider>
-          <PipelineProvider>
-            <PrintReportProvider>
-              <ErpApp />
-            </PrintReportProvider>
-          </PipelineProvider>
-        </AdminProvider>
-      </CostProvider>
+      <DomainProviders>
+        <PipelineProvider>
+          <PrintReportProvider>
+            <ErpApp />
+          </PrintReportProvider>
+        </PipelineProvider>
+      </DomainProviders>
     </TabProvider>
   );
 }

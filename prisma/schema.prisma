@@ -178,6 +178,7 @@ model Product {
   @@index([partnerId])
   @@index([gyeId])
   @@index([name])
+  @@index([isUsed, category])
 }
 
 /// 제품 가격 — 이력 관리
@@ -232,6 +233,7 @@ model BomHeader {
   details       BomDetail[]
 
   @@index([parentProductId])
+  @@index([isUsed, parentProductId])
 }
 
 /// BOM 상세 — 다단계 레시피 (level: 1=완성품, 2=반제품, 3=원부자재)
@@ -326,6 +328,7 @@ model SalesOrder {
   @@index([orderDate])
   @@index([status])
   @@index([centerCode])
+  @@index([orderDate, status])
 }
 
 /// 주문 상세
@@ -513,6 +516,7 @@ model PurchaseOrderDetail {
 
   @@index([purchaseOrderId])
   @@index([productId])
+  @@index([remainQty, purchaseOrderId])
 }
 
 /// 입고 헤더
@@ -746,6 +750,8 @@ model Inventory {
   @@index([warehouse])
   @@index([expiryDate])
   @@index([lotNo])
+  @@index([currentQty])
+  @@index([productId, warehouse])
 }
 
 /// 일자별 재고 스냅샷 (재고조사표 일자별 저장/조회용 — 현재고 Inventory와 별개)
@@ -782,6 +788,8 @@ model InventorySnapshot {
 
   @@unique([snapshotDate, productCode, warehouse])
   @@index([snapshotDate])
+  @@index([snapshotDate, warehouse])
+  @@index([productId, snapshotDate])
 }
 
 /// 자재수불부

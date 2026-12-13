@@ -7,6 +7,7 @@ import { usePrintReport } from '@/context/PrintReportContext';
 import { useSession, signOut } from 'next-auth/react';
 import { erpConfirm } from '@/context/ConfirmContext';
 import { useTabs, DASHBOARD_TAB_ID } from '@/context/TabContext';
+import { usePermissions } from '@/context/PermissionsContext';
 import { getMenuItemById } from '@/config/menuConfig';
 import { NotificationCenter } from './NotificationCenter';
 
@@ -17,6 +18,7 @@ interface TopHeaderProps {
 
 export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebarOpen }) => {
   const { data: session } = useSession();
+  const { profile } = usePermissions();
   const { openPipelineModal, openExcelOrderModal } = usePipeline();
   const { openPrintModal } = usePrintReport();
   const { openTab, setActiveTabId } = useTabs();
@@ -25,7 +27,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebar
   const [liveDept, setLiveDept] = useState<string>('');
 
   useEffect(() => {
-    // 1. 프로필 실시간 변경 이벤트 청취
+    if (profile?.name) setLiveName(profile.name);
+    if (profile?.department) setLiveDept(profile.department);
+  }, [profile]);
+
+  useEffect(() => {
+    // 프로필 실시간 변경 이벤트 청취 (중복 /api/user/me 호출 제거 → PermissionsContext 공유)
     const onUserUpdated = (e: any) => {
       if (e?.detail) {
         if (e.detail.userName) setLiveName(e.detail.userName);
@@ -34,21 +41,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleSidebar, isSidebar
     };
     window.addEventListener('gfs-user-updated', onUserUpdated);
 
-    // 2. DB에서 현재 로그인 사용자 이름 및 부서 로드 (비관리자 포함 본인 정보만 조회)
-    fetch('/api/user/me')
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success && res.user) {
-          if (res.user.name) setLiveName(res.user.name);
-          if (res.user.department) setLiveDept(res.user.department);
-        }
-      })
-      .catch(() => {});
-
     return () => {
       window.removeEventListener('gfs-user-updated', onUserUpdated);
     };
-  }, [session]);
+  }, []);
 
   useEffect(() => {
     const update = () => {

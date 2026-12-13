@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { isDummyBomDetail, normalizeDateYmd } from '@/lib/gfs/bomMatch';
+import { invalidateLiveUsageCache } from '@/lib/gfs/liveUsage';
 import {
   calcBoxPrice,
   normalizePackUnit,
@@ -216,6 +217,7 @@ export async function POST(req: NextRequest) {
       return bomHeader;
     }, { maxWait: 20000, timeout: 60000 });
 
+    invalidateLiveUsageCache();
     return NextResponse.json({ success: true, message: 'BOM saved successfully', bomHeaderId: header.id });
   } catch (error: any) {
     return NextResponse.json(
@@ -253,6 +255,7 @@ export async function DELETE(req: NextRequest) {
       prisma.bomHeader.deleteMany({ where: { id: bomHeaderId } }),
     ]);
 
+    invalidateLiveUsageCache();
     return NextResponse.json({ success: true, message: 'BOM이 성공적으로 삭제되었습니다.' });
   } catch (error: any) {
     return NextResponse.json(

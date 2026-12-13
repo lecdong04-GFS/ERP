@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { makeDocNo } from '@/lib/kst';
+import { invalidateLiveUsageCache } from '@/lib/gfs/liveUsage';
 
 // GET /api/sales/order?orderDate=2026-10-30&shift=1편
 // GET /api/sales/order?latest=1 → { orderDate: 최신 수주일자, orderCount }
@@ -141,6 +142,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    invalidateLiveUsageCache();
     return NextResponse.json({ success: true, data: order });
   } catch (error: any) {
     return NextResponse.json(
@@ -174,6 +176,7 @@ export async function DELETE(req: NextRequest) {
     const totalAmount = existing.reduce((s, o) => s + (o.totalAmount || 0), 0);
 
     const deleted = await prisma.salesOrder.deleteMany({ where: { orderDate: date } });
+    invalidateLiveUsageCache();
 
     await prisma.systemLog
       .create({

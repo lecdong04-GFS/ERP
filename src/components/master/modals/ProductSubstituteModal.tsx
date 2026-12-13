@@ -440,7 +440,7 @@ export const ProductSubstituteModal: React.FC<ProductSubstituteModalProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-bold text-slate-600 mb-1">목표 발주일수 (일)</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">목표 확보일수 (일)</label>
                       <input
                         type="number"
                         min={0}

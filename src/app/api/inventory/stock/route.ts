@@ -1,7 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { touchDashboardSnapshot } from '@/lib/dashboard/touch';
+import { invalidateEstimatedUsageCache } from '@/lib/gfs/estimatedUsage';
+import { invalidateLiveUsageCache } from '@/lib/gfs/liveUsage';
 import { normalizeDateYmd } from '@/lib/gfs/orderCalc';
 import { normName } from '@/lib/gfs/norm';
 import { pickLatestValidPrice } from '@/lib/gfs/bomMatch';
@@ -246,7 +248,17 @@ export async function PUT(req: NextRequest) {
 
     const existingInvs = await prisma.inventory.findMany({
       where: { id: { in: candidateIds } },
-      select: { id: true, productId: true, unitPrice: true, currentQty: true },
+      select: {
+        id: true,
+        productId: true,
+        unitPrice: true,
+        currentQty: true,
+        dailyUsage: true,
+        stockAmount: true,
+        warehouse: true,
+        expiryDate: true,
+        productName: true,
+      },
     });
     const existingIdSet = new Set(existingInvs.map((x) => x.id));
     const prodIdMap = new Map(existingInvs.map((x) => [x.id, x.productId]));
@@ -273,51 +285,76 @@ export async function PUT(req: NextRequest) {
       putPricesByPid.set(pr.productId, list);
     }
 
-    // 2) 실제 존재하는 ID만 50개 단위 청크 트랜잭션으로 안전하게 갱신 (대용량 락 및 타임아웃 방지)
+    // 2) 실제 존재하는 ID 중 변경된 행만 50개 단위 청크 트랜잭션으로 안전하게 갱신
     const validUpdates = updates.filter((u) => existingIdSet.has(Number(u.id)));
+    const changedUpdates = validUpdates
+      .map((item) => {
+        const data: any = {};
+        const invInfo = invInfoMap.get(Number(item.id));
+        const pId = item.productId || invInfo?.productId || 0;
+        const latestMaster = pId ? pickLatestValidPrice((putPricesByPid.get(pId) || []) as any) : null;
+        const existingMasterPrice = Number(latestMaster?.purchasePrice) || 0;
+        const existingInvPrice = Number(invInfo?.unitPrice) || 0;
+        const canOverwritePrice =
+          (item.priceSource === 'manual' && item.priceEdited === true) ||
+          (existingMasterPrice <= 0 && existingInvPrice <= 0);
+
+        if (item.currentQty !== undefined && Number(item.currentQty) !== Number(invInfo?.currentQty ?? NaN)) {
+          data.currentQty = Number(item.currentQty);
+        }
+        if (item.dailyUsage !== undefined && Number(item.dailyUsage) !== Number(invInfo?.dailyUsage ?? NaN)) {
+          data.dailyUsage = Number(item.dailyUsage);
+        }
+        if (
+          item.unitPrice !== undefined &&
+          canOverwritePrice &&
+          Number(item.unitPrice) > 0 &&
+          Number(item.unitPrice) !== Number(invInfo?.unitPrice ?? NaN)
+        ) {
+          data.unitPrice = Number(item.unitPrice);
+        }
+        let nextAmount: number | undefined;
+        if (canOverwritePrice && item.stockAmount !== undefined) {
+          nextAmount = Number(item.stockAmount);
+        } else if (item.currentQty !== undefined) {
+          const effPrice = data.unitPrice ?? (existingMasterPrice || existingInvPrice || 0);
+          nextAmount = Math.round(Number(item.currentQty) * effPrice);
+        } else if (data.unitPrice !== undefined && invInfo) {
+          nextAmount = Math.round((Number(invInfo.currentQty) || 0) * data.unitPrice);
+        }
+        if (nextAmount !== undefined && nextAmount !== Number(invInfo?.stockAmount ?? NaN)) {
+          data.stockAmount = nextAmount;
+        }
+        if (item.warehouse !== undefined && String(item.warehouse) !== String(invInfo?.warehouse ?? '')) {
+          data.warehouse = String(item.warehouse);
+        }
+        if (item.expiryDate !== undefined && String(item.expiryDate) !== String(invInfo?.expiryDate ?? '')) {
+          data.expiryDate = String(item.expiryDate);
+        }
+        if (
+          item.productName !== undefined &&
+          String(item.productName).trim() &&
+          String(item.productName).trim() !== String(invInfo?.productName ?? '')
+        ) {
+          data.productName = String(item.productName).trim();
+        }
+        return { id: Number(item.id), data };
+      })
+      .filter((entry) => Object.keys(entry.data).length > 0);
 
     let results: any[] = [];
-    if (validUpdates.length > 0) {
+    if (changedUpdates.length > 0) {
       const CHUNK_SIZE = 50;
-      for (let i = 0; i < validUpdates.length; i += CHUNK_SIZE) {
-        const slice = validUpdates.slice(i, i + CHUNK_SIZE);
+      for (let i = 0; i < changedUpdates.length; i += CHUNK_SIZE) {
+        const slice = changedUpdates.slice(i, i + CHUNK_SIZE);
         const chunkResults = await prisma.$transaction(
-          slice.map((item) => {
-            const data: any = {};
-            const invInfo = invInfoMap.get(Number(item.id));
-            const pId = item.productId || invInfo?.productId || 0;
-            const latestMaster = pId ? pickLatestValidPrice((putPricesByPid.get(pId) || []) as any) : null;
-            const existingMasterPrice = Number(latestMaster?.purchasePrice) || 0;
-            const existingInvPrice = Number(invInfo?.unitPrice) || 0;
-            const canOverwritePrice =
-              (item.priceSource === 'manual' && item.priceEdited === true) ||
-              (existingMasterPrice <= 0 && existingInvPrice <= 0);
-
-            if (item.currentQty !== undefined) data.currentQty = Number(item.currentQty);
-            if (item.dailyUsage !== undefined) data.dailyUsage = Number(item.dailyUsage);
-            if (item.unitPrice !== undefined && canOverwritePrice && Number(item.unitPrice) > 0) {
-              data.unitPrice = Number(item.unitPrice);
-            }
-            if (canOverwritePrice && item.stockAmount !== undefined) {
-              data.stockAmount = Number(item.stockAmount);
-            } else if (item.currentQty !== undefined) {
-              const effPrice = data.unitPrice ?? (existingMasterPrice || existingInvPrice || 0);
-              data.stockAmount = Math.round(Number(item.currentQty) * effPrice);
-            } else if (data.unitPrice !== undefined && invInfo) {
-              data.stockAmount = Math.round((Number(invInfo.currentQty) || 0) * data.unitPrice);
-            }
-            if (item.warehouse !== undefined) data.warehouse = String(item.warehouse);
-            if (item.expiryDate !== undefined) data.expiryDate = String(item.expiryDate);
-            if (item.productName !== undefined && String(item.productName).trim()) {
-              data.productName = String(item.productName).trim();
-            }
-
-            return prisma.inventory.update({
-              where: { id: Number(item.id) },
-              data,
-              include: { product: true },
-            });
-          })
+          slice.map((entry) =>
+            prisma.inventory.update({
+              where: { id: entry.id },
+              data: entry.data,
+              select: { id: true, productId: true, currentQty: true, unitPrice: true, stockAmount: true },
+            })
+          )
         );
         results.push(...chunkResults);
       }
@@ -363,71 +400,100 @@ export async function PUT(req: NextRequest) {
       const existingProds = targetPids.length
         ? await prisma.product.findMany({
             where: { id: { in: targetPids } },
-            select: { id: true, orderCycle: true, targetOrderDays: true },
+            select: {
+              id: true,
+              name: true,
+              warehouse: true,
+              safetyStockQty: true,
+              boxQty: true,
+              orderCycle: true,
+              targetOrderDays: true,
+              status: true,
+              discontinuedDate: true,
+              isUsed: true,
+            },
           })
         : [];
       const prodMasterMap = new Map(existingProds.map((ep) => [ep.id, ep]));
 
-      await Promise.all(
-        masterSyncUpdates.map(async (u) => {
-          const pId = u.productId || prodIdMap.get(Number(u.id));
-          if (!pId) return;
-          const existingMaster = prodMasterMap.get(pId);
-          const isUploadSync = u.priceSource === 'upload';
-          const pData: any = {};
-          if (u.safetyStock !== undefined) pData.safetyStockQty = Number(u.safetyStock);
-          const nextBoxQty = Number(u.packUnit ?? u.boxQty ?? 0);
-          if (nextBoxQty > 0 && !(pId === 265 && nextBoxQty === 30)) pData.boxQty = nextBoxQty;
-          if (u.orderCycle !== undefined) {
-            const normCycle = normalizeOrderCycleText(u.orderCycle);
-            const allowCycleSync = !isUploadSync || !String(existingMaster?.orderCycle || '').trim();
-            if (allowCycleSync && (normCycle || u.orderCycle === '')) {
-              pData.orderCycle = normCycle;
+      for (let i = 0; i < masterSyncUpdates.length; i += 20) {
+        await Promise.all(
+          masterSyncUpdates.slice(i, i + 20).map(async (u) => {
+            const pId = u.productId || prodIdMap.get(Number(u.id));
+            if (!pId) return;
+            const existingMaster = prodMasterMap.get(pId);
+            const isUploadSync = u.priceSource === 'upload';
+            const pData: any = {};
+            if (u.safetyStock !== undefined && Number(u.safetyStock) !== Number(existingMaster?.safetyStockQty ?? NaN)) {
+              pData.safetyStockQty = Number(u.safetyStock);
             }
-          }
-          if (u.targetOrderDays !== undefined) {
-            const nextDays = Number(u.targetOrderDays);
-            const allowDaysSync = !isUploadSync || !(Number(existingMaster?.targetOrderDays) > 0);
-            if (allowDaysSync && Number.isFinite(nextDays) && nextDays >= 0) {
-              pData.targetOrderDays = Math.round(nextDays * 100) / 100;
+            const nextBoxQty = Number(u.packUnit ?? u.boxQty ?? 0);
+            if (nextBoxQty > 0 && !(pId === 265 && nextBoxQty === 30) && nextBoxQty !== Number(existingMaster?.boxQty ?? NaN)) {
+              pData.boxQty = nextBoxQty;
             }
-          }
-          if (u.productName !== undefined && String(u.productName).trim()) {
-            pData.name = String(u.productName).trim();
-          }
-          if (u.status !== undefined && String(u.status).trim()) {
-            pData.status = String(u.status).trim();
-          }
-          if (u.isUsed !== undefined) {
-            pData.isUsed = Boolean(u.isUsed);
-          } else if (pData.status) {
-            if (['삭제', '이관', '불용', '출고정지', '단종', '발주제외'].includes(pData.status)) {
-              pData.isUsed = false;
-            } else if (pData.status === '정상' || pData.status === '삭제예정') {
-              pData.isUsed = true;
+            if (u.orderCycle !== undefined) {
+              const normCycle = normalizeOrderCycleText(u.orderCycle);
+              const allowCycleSync = !isUploadSync || !String(existingMaster?.orderCycle || '').trim();
+              if (allowCycleSync && (normCycle || u.orderCycle === '') && normCycle !== String(existingMaster?.orderCycle || '')) {
+                pData.orderCycle = normCycle;
+              }
             }
-          }
-          if (u.discontinuedDate !== undefined) {
-            pData.discontinuedDate = u.discontinuedDate || null;
-          }
-          if (u.warehouse !== undefined && String(u.warehouse).trim()) {
-            pData.warehouse = String(u.warehouse).trim();
-          }
-          if (Object.keys(pData).length > 0) {
-            await prisma.product.update({ where: { id: pId }, data: pData }).catch(() => {});
-          }
+            if (u.targetOrderDays !== undefined) {
+              const nextDays = Number(u.targetOrderDays);
+              const roundedDays = Math.round(nextDays * 100) / 100;
+              const allowDaysSync = !isUploadSync || !(Number(existingMaster?.targetOrderDays) > 0);
+              if (allowDaysSync && Number.isFinite(nextDays) && nextDays >= 0 && roundedDays !== Number(existingMaster?.targetOrderDays ?? NaN)) {
+                pData.targetOrderDays = roundedDays;
+              }
+            }
+            if (
+              u.productName !== undefined &&
+              String(u.productName).trim() &&
+              String(u.productName).trim() !== String(existingMaster?.name || '')
+            ) {
+              pData.name = String(u.productName).trim();
+            }
+            if (u.status !== undefined && String(u.status).trim() && String(u.status).trim() !== String(existingMaster?.status || '')) {
+              pData.status = String(u.status).trim();
+            }
+            if (u.isUsed !== undefined) {
+              if (Boolean(u.isUsed) !== Boolean(existingMaster?.isUsed)) {
+                pData.isUsed = Boolean(u.isUsed);
+              }
+            } else if (pData.status) {
+              const wantUsed = ['삭제', '이관', '불용', '출고정지', '단종', '발주제외'].includes(pData.status)
+                ? false
+                : pData.status === '정상' || pData.status === '삭제예정'
+                  ? true
+                  : undefined;
+              if (wantUsed !== undefined && wantUsed !== Boolean(existingMaster?.isUsed)) {
+                pData.isUsed = wantUsed;
+              }
+            }
+            if (u.discontinuedDate !== undefined && (u.discontinuedDate || null) !== (existingMaster?.discontinuedDate || null)) {
+              pData.discontinuedDate = u.discontinuedDate || null;
+            }
+            if (
+              u.warehouse !== undefined &&
+              String(u.warehouse).trim() &&
+              String(u.warehouse).trim() !== String(existingMaster?.warehouse || '')
+            ) {
+              pData.warehouse = String(u.warehouse).trim();
+            }
+            if (Object.keys(pData).length > 0) {
+              await prisma.product.update({ where: { id: pId }, data: pData }).catch(() => {});
+            }
 
-          const nextPrice = Number(u.unitPrice) || 0;
-          if (u.priceEdited === true && nextPrice > 0) {
-            const pPrices = pricesByPid.get(pId) || [];
-            const latestValid = pickLatestValidPrice(pPrices as any);
-            const existingMasterPrice = Number(latestValid?.purchasePrice) || 0;
-            const allowMasterPriceSync = u.priceSource === 'manual' || existingMasterPrice <= 0;
-            if (!allowMasterPriceSync) {
-              return;
-            }
-            const effDate = u.effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(u.effectiveDate) ? u.effectiveDate : todayKst;
-            if ((Number(latestValid?.purchasePrice) || 0) !== nextPrice) {
+            const nextPrice = Number(u.unitPrice) || 0;
+            if (u.priceEdited === true && nextPrice > 0) {
+              const pPrices = pricesByPid.get(pId) || [];
+              const latestValid = pickLatestValidPrice(pPrices as any);
+              const existingMasterPrice = Number(latestValid?.purchasePrice) || 0;
+              const allowMasterPriceSync = u.priceSource === 'manual' || existingMasterPrice <= 0;
+              if (!allowMasterPriceSync || existingMasterPrice === nextPrice) {
+                return;
+              }
+              const effDate = u.effectiveDate && /^\d{4}-\d{2}-\d{2}$/.test(u.effectiveDate) ? u.effectiveDate : todayKst;
               const sameDay = pPrices.find((pr) => normalizeDateYmd(pr.effectiveDate) === effDate);
               if (sameDay) {
                 await prisma.productPrice
@@ -449,28 +515,29 @@ export async function PUT(req: NextRequest) {
                   })
                   .catch(() => {});
               }
+              const siblingLots = await prisma.inventory.findMany({
+                where: { productId: pId },
+                select: { id: true, currentQty: true },
+              });
+              for (const lot of siblingLots) {
+                await prisma.inventory
+                  .update({
+                    where: { id: lot.id },
+                    data: {
+                      unitPrice: nextPrice,
+                      stockAmount: Math.round((Number(lot.currentQty) || 0) * nextPrice),
+                      ...(pData.name ? { productName: pData.name } : {}),
+                    },
+                  })
+                  .catch(() => {});
+              }
             }
-            // 동일 품목의 모든 LOT 재고 row에도 봉단가 및 재고금액 동기화
-            const siblingLots = await prisma.inventory.findMany({
-              where: { productId: pId },
-              select: { id: true, currentQty: true, productName: true },
-            });
-            for (const lot of siblingLots) {
-              await prisma.inventory
-                .update({
-                  where: { id: lot.id },
-                  data: {
-                    unitPrice: nextPrice,
-                    stockAmount: Math.round((Number(lot.currentQty) || 0) * nextPrice),
-                    ...(pData.name ? { productName: pData.name } : {}),
-                  },
-                })
-                .catch(() => {});
-            }
-          }
-        })
-      );
+          })
+        );
+      }
     }
+    invalidateEstimatedUsageCache();
+    invalidateLiveUsageCache();
 
     return NextResponse.json({
       success: true,
@@ -561,7 +628,16 @@ export async function POST(req: NextRequest) {
 
     const allInventories = await prisma.inventory.findMany({
       orderBy: { id: 'asc' },
-      select: { id: true, productId: true, warehouse: true, expiryDate: true, currentQty: true, unitPrice: true },
+      select: {
+        id: true,
+        productId: true,
+        warehouse: true,
+        expiryDate: true,
+        currentQty: true,
+        unitPrice: true,
+        stockAmount: true,
+        productName: true,
+      },
     });
     const invByProdAndWh = new Map<string, (typeof allInventories)[number]>();
     allInventories.forEach((inv) => {
@@ -641,25 +717,40 @@ export async function POST(req: NextRequest) {
           product.targetOrderDays = wantDays;
         }
       }
-      // 상태/삭제예정일(G열) 반영
-      if (it.status && String(it.status).trim()) {
-        patch.status = String(it.status).trim();
-      } else if (lifecycle.isScheduled || lifecycle.isTerminal) {
-        patch.status = lifecycle.status;
+      // 상태/삭제예정일(G열) 반영 (실제 변경 시에만 마스터 업데이트)
+      const nextStatus =
+        it.status && String(it.status).trim()
+          ? String(it.status).trim()
+          : lifecycle.isScheduled || lifecycle.isTerminal
+            ? lifecycle.status
+            : undefined;
+      if (nextStatus && nextStatus !== product.status) {
+        patch.status = nextStatus;
+        product.status = nextStatus;
       }
       if (it.isUsed !== undefined) {
-        patch.isUsed = Boolean(it.isUsed);
+        if (Boolean(it.isUsed) !== Boolean(product.isUsed)) {
+          patch.isUsed = Boolean(it.isUsed);
+          product.isUsed = Boolean(it.isUsed);
+        }
       } else if (patch.status) {
-        if (['삭제', '이관', '불용', '출고정지', '단종', '발주제외'].includes(patch.status)) {
-          patch.isUsed = false;
-        } else if (patch.status === '정상' || patch.status === '삭제예정') {
-          patch.isUsed = true;
+        const wantUsed = ['삭제', '이관', '불용', '출고정지', '단종', '발주제외'].includes(patch.status)
+          ? false
+          : patch.status === '정상' || patch.status === '삭제예정'
+            ? true
+            : undefined;
+        if (wantUsed !== undefined && wantUsed !== Boolean(product.isUsed)) {
+          patch.isUsed = wantUsed;
+          product.isUsed = wantUsed;
         }
       }
-      if (it.discontinuedDate !== undefined) {
-        patch.discontinuedDate = it.discontinuedDate || null;
-      } else if (lifecycle.discontinuedDate) {
-        patch.discontinuedDate = lifecycle.discontinuedDate;
+      const nextDisc =
+        it.discontinuedDate !== undefined
+          ? it.discontinuedDate || null
+          : lifecycle.discontinuedDate || undefined;
+      if (nextDisc !== undefined && nextDisc !== (product.discontinuedDate || null)) {
+        patch.discontinuedDate = nextDisc;
+        product.discontinuedDate = nextDisc;
       }
       if (Object.keys(patch).length > 0) {
         prodMasterUpdates.set(product.id, patch);
@@ -699,15 +790,26 @@ export async function POST(req: NextRequest) {
         if (prev && (isDeletedRow || (finalQty === 0 && prev.currentQty > 0))) {
           continue;
         }
-        toUpdateByInvId.set(existInv.id, {
-          id: existInv.id,
-          currentQty: finalQty,
-          unitPrice: finalPrice,
-          stockAmount: finalQty * finalPrice,
-          expiryDate: it.expiryDate !== undefined && !isDeletedRow ? expStr : existInv.expiryDate,
-          productName: product.name,
-          isDeletedRow,
-        });
+        const nextExpiry = it.expiryDate !== undefined && !isDeletedRow ? expStr : existInv.expiryDate;
+        const nextStockAmount = finalQty * finalPrice;
+        const hasInvDiff =
+          existInv.id > 0 &&
+          (finalQty !== Number(existInv.currentQty ?? NaN) ||
+            (finalPrice > 0 && finalPrice !== Number(existInv.unitPrice ?? NaN)) ||
+            nextStockAmount !== Number((existInv as any).stockAmount ?? NaN) ||
+            product.name !== String((existInv as any).productName ?? '') ||
+            nextExpiry !== existInv.expiryDate);
+        if (hasInvDiff) {
+          toUpdateByInvId.set(existInv.id, {
+            id: existInv.id,
+            currentQty: finalQty,
+            unitPrice: finalPrice,
+            stockAmount: nextStockAmount,
+            expiryDate: nextExpiry,
+            productName: product.name,
+            isDeletedRow,
+          });
+        }
       } else {
         if (finalQty <= 0 && isDeletedRow) continue;
         toCreate.push({
@@ -728,9 +830,11 @@ export async function POST(req: NextRequest) {
           id: -1,
           productId: product.id,
           warehouse,
-          expiryDate: '',
+          expiryDate: it.expiryDate ? expStr : '',
           currentQty: finalQty,
           unitPrice: finalPrice,
+          stockAmount: finalQty * finalPrice,
+          productName: product.name,
         });
       }
       created.push({ productCode: product.productCode, warehouse });
@@ -843,7 +947,11 @@ export async function POST(req: NextRequest) {
       })
       .catch(() => {});
 
-    await touchDashboardSnapshot();
+    invalidateEstimatedUsageCache();
+    invalidateLiveUsageCache();
+    after(async () => {
+      await touchDashboardSnapshot().catch(() => {});
+    });
     return NextResponse.json({ success: true, count: created.length, data: created });
   } catch (error: any) {
     console.error('Inventory stock create failed:', error);

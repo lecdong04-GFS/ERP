@@ -3,6 +3,9 @@ const nextConfig = {
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   reactStrictMode: false,
   poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'recharts'],
+  },
   outputFileTracingIncludes: {
     '/api/**/*': ['./26년도/**/*', './*.xlsx'],
   },

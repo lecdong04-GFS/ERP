@@ -85,6 +85,9 @@ const rawAliases: Array<[string, string]> = [
   ['혜자명불허전용기(600ea)', '혜자)명불허전용기 (150ea*4pk/box)'],
   ['혜자)명불허전용기(600ea)', '혜자)명불허전용기 (150ea*4pk/box)'],
   ['혜자명불허전용기', '혜자)명불허전용기 (150ea*4pk/box)'],
+  ['[상온]오쉐프_허니머스타드드레싱', '[상온] 오쉐프_허니마스타드 드레싱 (2kg*6ea)'],
+  ['[상온]오쉐프_허니머스타드드레싱(2kg*6ea)', '[상온] 오쉐프_허니마스타드 드레싱 (2kg*6ea)'],
+  ['[상온]오쉐프_허니머스타드드레싱(2kg*6pk)', '[상온] 오쉐프_허니마스타드 드레싱 (2kg*6ea)'],
 ];
 
 const ALIAS_MAP = new Map<string, string>(
@@ -109,5 +112,27 @@ export function canonNormName(s: unknown): string {
 
 export function normName(s: unknown): string {
   return canonNormName(s);
+}
+
+/**
+ * UI 검색어 매칭 헬퍼 — 대소문자·공백·밑줄·괄호 차이 및 흔한 표기 차이(마스타드↔머스타드)를 허용합니다.
+ */
+export function matchesSearchKeyword(
+  fields: Array<string | undefined | null>,
+  keyword: string
+): boolean {
+  const rawKw = keyword.trim().toLowerCase();
+  if (!rawKw) return true;
+  const normSearch = (v: string) =>
+    v
+      .normalize('NFC')
+      .toLowerCase()
+      .replace(/[\s()[\]{}*_\-.,/]/g, '')
+      .replace(/마스타드/g, '머스타드');
+  const normKw = normSearch(rawKw);
+  return fields.some((f) => {
+    const s = String(f ?? '');
+    return s.toLowerCase().includes(rawKw) || (normKw.length > 0 && normSearch(s).includes(normKw));
+  });
 }
 

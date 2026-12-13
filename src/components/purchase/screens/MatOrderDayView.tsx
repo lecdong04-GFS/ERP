@@ -50,6 +50,7 @@ import { getMenuItemById } from '@/config/menuConfig';
 import { exportGridToExcel } from '@/lib/excelExport';
 import { ProductLifecycleBadge } from '@/components/common/ProductLifecycleBadge';
 import { getProductLifecycleInfo } from '@/lib/gfs/productStatus';
+import { matchesSearchKeyword } from '@/lib/gfs/norm';
 import { GFS_SALES_ORDER_CHANGED_EVENT } from '@/lib/gfs/orderSyncEvent';
 import {
   resolveOrderMethodInfo,
@@ -89,6 +90,7 @@ import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDeta
 import {
   simulateItemInventory,
   simulateVirtualOrderPlan,
+  type ItemSimulationResult,
 } from '@/lib/gfs/itemSimulation';
 import {
   DEFAULT_SPLIT_DELIVERY_CONFIG,
@@ -320,10 +322,10 @@ export const MatOrderDayView: React.FC = () => {
   const [mainMode, setMainMode] = useState<'order' | 'inbound'>('order');
 
   // ── 발주 제어 전략 모드 (⚡타이트 / ⚖️표준 / 🛡️보수적 안전) ──
-  // 기본값은 항상 'standard'로 두어 품목 마스터(DB)의 발주일수를 그대로 반영
+  // 기본값은 항상 'standard'로 두어 품목 마스터(DB)의 확보일수를 그대로 반영
   const [strategyMode, setStrategyMode] = useState<StrategyMode>('standard');
 
-  // 품목별 발주일수 커스텀 오버라이드: rowId -> 발주일수
+  // 품목별 확보일수 커스텀 오버라이드: rowId -> 확보일수
   const [itemTargetDaysOverrides, setItemTargetDaysOverrides] = useState<Record<number, number>>({});
   const [editingOrderDays, setEditingOrderDays] = useState<{ id: number; value: string } | null>(null);
   const [savingOrderDaysId, setSavingOrderDaysId] = useState<number | null>(null);
@@ -337,6 +339,8 @@ export const MatOrderDayView: React.FC = () => {
   // 발주 필요 품목만 보기 (기본 true) vs 전체 품목 보기 / 정렬 모드 / 타요일 긴급미배정 필터
   const [showOnlyOrderable, setShowOnlyOrderable] = useState<boolean>(true);
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
+  const [showOnlySimShortage, setShowOnlySimShortage] = useState<boolean>(false);
+  const [simStripMode, setSimStripMode] = useState<'all' | 'risk' | 'off'>('all');
   const [sortMode, setSortMode] = useState<'urgency' | 'cutoff' | 'default'>('default');
   const [cutoffSlotFilter, setCutoffSlotFilter] = useState<CutoffSlotKey>('all');
   const [nowKstMinutes, setNowKstMinutes] = useState<number>(() => getNowKstMinutes());
@@ -705,6 +709,9 @@ export const MatOrderDayView: React.FC = () => {
             liveBomUsage: r.liveBomUsage,
             surveyDailyUsage: r.surveyDailyUsage,
             suppressedSurveyDailyUsage: r.suppressedSurveyDailyUsage || 0,
+            simWeekdayUsages: Array.isArray(r.simWeekdayUsages) ? r.simWeekdayUsages : undefined,
+            simTargetDateActualUsage:
+              typeof r.simTargetDateActualUsage === 'number' ? r.simTargetDateActualUsage : undefined,
             isDormant: Boolean(r.isDormant),
             dormantTier: r.dormantTier || 'active',
             activeBomCount: Number(r.activeBomCount) || 0,
@@ -904,14 +911,9 @@ export const MatOrderDayView: React.FC = () => {
   };
 
   const filteredDeletedItems = useMemo(() => {
-    const kw = deletedKeyword.trim().toLowerCase();
-    if (!kw) return deletedItems;
-    return deletedItems.filter(
-      (it) =>
-        it.name.toLowerCase().includes(kw) ||
-        it.partnerName.toLowerCase().includes(kw) ||
-        it.warehouse.toLowerCase().includes(kw) ||
-        it.productCode.toLowerCase().includes(kw)
+    if (!deletedKeyword.trim()) return deletedItems;
+    return deletedItems.filter((it) =>
+      matchesSearchKeyword([it.name, it.partnerName, it.warehouse, it.productCode], deletedKeyword)
     );
   }, [deletedItems, deletedKeyword]);
 
@@ -1247,7 +1249,7 @@ export const MatOrderDayView: React.FC = () => {
     []
   );
 
-  // 품목별 발주일수 미세조정 핸들러 (±0.5일, 0일 가능)
+  // 품목별 확보일수 미세조정 핸들러 (±0.5일, 0일 가능)
   const handleStepTargetDays = (id: number, currentDays: number, step: number, masterDays: number) => {
     const nextDays = Math.max(0, Math.round((currentDays + step) * 100) / 100);
     setItemTargetDaysOverrides((prev) => {
@@ -1260,7 +1262,7 @@ export const MatOrderDayView: React.FC = () => {
     });
   };
 
-  // 품목별 발주일수 직접 입력 확정
+  // 품목별 확보일수 직접 입력 확정
   const handleCommitOrderDaysInput = (id: number, raw: string, masterDays: number) => {
     const parsed = Number(raw);
     if (Number.isFinite(parsed) && parsed >= 0) {
@@ -1277,7 +1279,7 @@ export const MatOrderDayView: React.FC = () => {
     setEditingOrderDays(null);
   };
 
-  // 변경된 발주일수를 품목 마스터(DB Product.targetOrderDays)에 영구 저장
+  // 변경된 확보일수를 품목 마스터(DB Product.targetOrderDays)에 영구 저장
   const handleSaveOrderDays = async (row: SheetRow, nextDays: number) => {
     const productId = row.productId ?? row.id;
     const normalized = Math.max(0, Math.round(nextDays * 100) / 100);
@@ -1292,7 +1294,7 @@ export const MatOrderDayView: React.FC = () => {
       });
       const json = await res.json();
       if (!json.success) {
-        alert('발주일수 저장 실패: ' + (json.error || `HTTP ${res.status}`));
+        alert('확보일수 저장 실패: ' + (json.error || `HTTP ${res.status}`));
         return;
       }
       setRows((prev) =>
@@ -1306,7 +1308,7 @@ export const MatOrderDayView: React.FC = () => {
         return next;
       });
     } catch (err: any) {
-      alert('발주일수 저장 중 통신 오류: ' + (err?.message || String(err)));
+      alert('확보일수 저장 중 통신 오류: ' + (err?.message || String(err)));
     } finally {
       setSavingOrderDaysId(null);
     }
@@ -1343,8 +1345,7 @@ export const MatOrderDayView: React.FC = () => {
         if (patternFilter !== '전체' && classifyPattern(r.supplier, r.orderDay) !== patternFilter) return;
         if (
           keyword.trim() &&
-          !r.name.toLowerCase().includes(keyword.trim().toLowerCase()) &&
-          !r.supplier.toLowerCase().includes(keyword.trim().toLowerCase())
+          !matchesSearchKeyword([r.name, r.supplier], keyword)
         ) {
           return;
         }
@@ -1391,8 +1392,7 @@ export const MatOrderDayView: React.FC = () => {
         if (patternFilter !== '전체' && pattern !== patternFilter) return null;
         if (
           keyword.trim() &&
-          !r.name.toLowerCase().includes(keyword.trim().toLowerCase()) &&
-          !r.supplier.toLowerCase().includes(keyword.trim().toLowerCase())
+          !matchesSearchKeyword([r.name, r.supplier], keyword)
         ) {
           return null;
         }
@@ -1478,8 +1478,9 @@ export const MatOrderDayView: React.FC = () => {
   }, [baseDayRows.length, showShortageScanModal]);
 
   const shortageScanData = useMemo(() => {
+    const byRowId = new Map<number, ItemSimulationResult>();
     if (!simScanReady && !showShortageScanModal) {
-      return { entries: [] as ShortageScanEntry[], totalScanned: baseDayRows.length };
+      return { entries: [] as ShortageScanEntry[], byRowId, totalScanned: baseDayRows.length };
     }
     const entries: ShortageScanEntry[] = [];
     for (const { r } of baseDayRows) {
@@ -1496,6 +1497,7 @@ export const MatOrderDayView: React.FC = () => {
         weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
         horizonDays: 10,
       });
+      byRowId.set(r.id, sim);
       if (sim.shortageCount > 0) {
         entries.push({ row: r, sim, unconfirmedWeekBoxes });
       }
@@ -1506,7 +1508,7 @@ export const MatOrderDayView: React.FC = () => {
       if (da !== db) return da.localeCompare(db);
       return a.sim.minBeforeDeliveryBags - b.sim.minBeforeDeliveryBags;
     });
-    return { entries, totalScanned: baseDayRows.length };
+    return { entries, byRowId, totalScanned: baseDayRows.length };
   }, [simScanReady, showShortageScanModal, baseDayRows, getItemWeekSimInputs, simStartDate, weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
 
   const virtual10DayPlans = useMemo(() => {
@@ -1556,17 +1558,23 @@ export const MatOrderDayView: React.FC = () => {
   }, [baseDayRows, nowKstMinutes]);
 
   const dayRows = useMemo(() => {
-    if (cutoffSlotFilter === 'all') return baseDayRows;
-    return baseDayRows.filter(({ r }) => {
-      const info = resolveOrderMethodInfo({
-        orderMethod: r.orderMethod,
-        supplier: r.supplier,
-        warehouse: r.warehouse,
-        productName: r.name,
+    let list = baseDayRows;
+    if (cutoffSlotFilter !== 'all') {
+      list = list.filter(({ r }) => {
+        const info = resolveOrderMethodInfo({
+          orderMethod: r.orderMethod,
+          supplier: r.supplier,
+          warehouse: r.warehouse,
+          productName: r.name,
+        });
+        return getCutoffSlotKey(info.cutoffMinutes) === cutoffSlotFilter;
       });
-      return getCutoffSlotKey(info.cutoffMinutes) === cutoffSlotFilter;
-    });
-  }, [baseDayRows, cutoffSlotFilter]);
+    }
+    if (showOnlySimShortage) {
+      list = list.filter(({ r }) => (shortageScanData.byRowId.get(r.id)?.shortageCount || 0) > 0);
+    }
+    return list;
+  }, [baseDayRows, cutoffSlotFilter, showOnlySimShortage, shortageScanData.byRowId]);
 
   // 비수주·장기무변동 휴면 재고 목록 (모달 검토용)
   const dormantRows = useMemo(() => {
@@ -2733,7 +2741,7 @@ export const MatOrderDayView: React.FC = () => {
     if (duplicateItems.length > 0) {
       const msg =
         `⚠️ [기발주 포함 추가 발주 확인]\n\n` +
-        `선택하신 품목 중 ${duplicateItems.length}개 품목은 기존 미입고 발주분을 차감하고도 목표 발주일수에 부족하여 추가 발주가 포함되었습니다:\n\n` +
+        `선택하신 품목 중 ${duplicateItems.length}개 품목은 기존 미입고 발주분을 차감하고도 목표 확보일수에 부족하여 추가 발주가 포함되었습니다:\n\n` +
         duplicateItems.slice(0, 5).join('\n') +
         (duplicateItems.length > 5 ? `\n...외 ${duplicateItems.length - 5}건` : '') +
         `\n\n추가 발주를 진행하시겠습니까?\n(취소를 누르면 저장이 중단됩니다.)`;
@@ -2820,7 +2828,7 @@ export const MatOrderDayView: React.FC = () => {
       입고예정_봉: r.incoming,
       일소진량_봉: m.dailyUsage,
       현재재고유지일_일: Number(m.stockDays.toFixed(1)),
-      발주일수_일: m.targetDays,
+      확보일수_일: m.targetDays,
       안전감사상태: m.auditLabel,
       추천수량_박스: m.suggestedBoxes,
       발주수량_박스: m.dayQty,
@@ -2841,7 +2849,7 @@ export const MatOrderDayView: React.FC = () => {
         { key: '납품요일패턴', label: '발주요일' },
         { key: '보관창고', label: '보관창고' },
         { key: '현재재고유지일_일', label: '재고유지일(일)' },
-        { key: '발주일수_일', label: '발주일수(일)' },
+        { key: '확보일수_일', label: '확보일수(일)' },
         { key: '안전감사상태', label: '감사상태' },
         { key: '발주수량_박스', label: '발주량(박스)' },
         { key: '입수량', label: '입수량' },
@@ -4341,10 +4349,53 @@ export const MatOrderDayView: React.FC = () => {
                           <span>타요일 긴급 {offScheduleUrgentItems.length}</span>
                         </button>
                       )}
-                      {urgencyFilter !== 'all' && (
+                      {(shortageScanData.entries.length > 0 || showOnlySimShortage) && (
                         <button
                           type="button"
-                          onClick={() => setUrgencyFilter('all')}
+                          onClick={() => setShowOnlySimShortage((prev) => !prev)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-black cursor-pointer transition whitespace-nowrap ${
+                            showOnlySimShortage
+                              ? 'bg-rose-600 text-white border-rose-700'
+                              : 'bg-rose-50/80 hover:bg-rose-100 text-rose-700 border-rose-200'
+                          }`}
+                          title="10일 재고 시뮬레이션에서 쇼트 위험이 감지된 품목만 필터링"
+                        >
+                          <span>시뮬 쇼트</span>
+                          <span className="font-mono">{shortageScanData.entries.length}</span>
+                        </button>
+                      )}
+                      <div
+                        className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 text-[11.5px] font-semibold"
+                        title="품목 아래 10일 재고 시뮬레이션 바 표시 방식"
+                      >
+                        {(
+                          [
+                            { id: 'all', label: '시뮬 전체' },
+                            { id: 'risk', label: '위험만' },
+                            { id: 'off', label: '접기' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setSimStripMode(opt.id)}
+                            className={`px-2 py-1 rounded-[9px] transition cursor-pointer whitespace-nowrap ${
+                              simStripMode === opt.id
+                                ? 'bg-white text-slate-900 shadow-2xs font-bold'
+                                : 'text-slate-500 hover:text-slate-800'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      {(urgencyFilter !== 'all' || showOnlySimShortage) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUrgencyFilter('all');
+                            setShowOnlySimShortage(false);
+                          }}
                           className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11.5px] font-bold cursor-pointer"
                         >
                           해제
@@ -5020,11 +5071,11 @@ export const MatOrderDayView: React.FC = () => {
                     </th>
                     <th className="py-2.5 px-1 text-center bg-slate-100 text-slate-800 font-black border-x border-slate-200">
                       유지일
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">Runway</span>
+                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">Runway · 10일시뮬</span>
                     </th>
                     <th className="py-2.5 px-1 text-center">
-                      발주일수
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">기준일수·목표재고</span>
+                      확보일수
+                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">며칠분 확보·목표재고</span>
                     </th>
                     <th className="py-2.5 px-1.5 text-right bg-slate-100 text-slate-900 border-x border-slate-200">
                       {DAY_CHARS[dayIdx]}요일 발주수량
@@ -5088,13 +5139,14 @@ export const MatOrderDayView: React.FC = () => {
                                 발행 전표 {confirmedPoList.length}건 확인
                               </button>
                             )}
-                            {(warehouseFilter !== '전체' || urgencyFilter !== 'all' || cutoffSlotFilter !== 'all') && (
+                            {(warehouseFilter !== '전체' || urgencyFilter !== 'all' || cutoffSlotFilter !== 'all' || showOnlySimShortage) && (
                               <button
                                 type="button"
                                 onClick={() => {
                                   setWarehouseFilter('전체');
                                   setUrgencyFilter('all');
                                   setCutoffSlotFilter('all');
+                                  setShowOnlySimShortage(false);
                                 }}
                                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-lg shadow-2xs transition cursor-pointer"
                               >
@@ -5141,6 +5193,12 @@ export const MatOrderDayView: React.FC = () => {
                         : null;
                       const showGroupHeader = sortMode === 'cutoff' && groupLabel !== prevGroupLabel;
                       const groupBadge = getCutoffBadgeState(rowOrderInfo.cutoffMinutes, nowKstMinutes, rowIsDone);
+                      const rowSim = !m.isPastScheduledDeletion ? shortageScanData.byRowId.get(r.id) : undefined;
+                      const hasSimStrip =
+                        Boolean(rowSim) &&
+                        (simStripMode === 'all' ||
+                          (simStripMode === 'risk' &&
+                            ((rowSim?.shortageCount || 0) > 0 || (rowSim?.warningCount || 0) > 0)));
 
                       return (
                         <React.Fragment key={r.id}>
@@ -5717,9 +5775,59 @@ export const MatOrderDayView: React.FC = () => {
                                   </div>
                                 );
                               })()}
+                            {!hasSimStrip &&
+                              rowSim &&
+                              (() => {
+                                const isShort = rowSim.shortageCount > 0;
+                                const isWarn = !isShort && rowSim.warningCount > 0;
+                                const firstWarnDay = isWarn
+                                  ? rowSim.days.find((d) => d.status === 'warning')
+                                  : undefined;
+                                const fixBoxes =
+                                  isShort &&
+                                  rowSim.recommendedFix?.canFixWithNewOrder &&
+                                  rowSim.recommendedFix.addBoxes > 0
+                                    ? rowSim.recommendedFix.addBoxes
+                                    : 0;
+                                const shortLabel = rowSim.firstShortageDate
+                                  ? `쇼트 ${rowSim.firstShortageDate.slice(5)}`
+                                  : `쇼트 ${rowSim.shortageCount}일`;
+                                const warnLabel = firstWarnDay
+                                  ? `주의 ${firstWarnDay.date.slice(5)}`
+                                  : `주의 ${rowSim.warningCount}일`;
+                                const subLabel = isShort
+                                  ? fixBoxes > 0
+                                    ? `+${fixBoxes}b 보정`
+                                    : `${rowSim.minBeforeDeliveryBags}봉`
+                                  : `최소 ${rowSim.minClosingBags}봉`;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSimTargetRowId(r.id);
+                                    }}
+                                    title="클릭하면 10일 상세 시뮬레이션 창을 엽니다."
+                                    className={`mt-1 w-full max-w-[92px] mx-auto flex flex-col items-center px-1 py-0.5 rounded border transition cursor-pointer leading-tight ${
+                                      isShort
+                                        ? 'bg-rose-50/90 hover:bg-rose-100 text-rose-700 border-rose-200'
+                                        : isWarn
+                                        ? 'bg-amber-50/90 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                        : 'bg-emerald-50/80 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                                    }`}
+                                  >
+                                    <span className="text-[10px] font-black tracking-tight whitespace-nowrap">
+                                      {isShort ? shortLabel : isWarn ? warnLabel : '10일 안전'}
+                                    </span>
+                                    <span className="text-[9.5px] font-mono font-bold opacity-85 whitespace-nowrap">
+                                      {subLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })()}
                           </td>
 
-                          {/* 발주일수 (마스터 기준 · ±0.5일 / 직접입력 / DB저장) */}
+                          {/* 확보일수 (마스터 기준 · ±0.5일 / 직접입력 / DB저장) */}
                           <td className="py-1.5 px-1 text-center">
                             <div className="flex items-center justify-center gap-0.5">
                               <button
@@ -5728,7 +5836,7 @@ export const MatOrderDayView: React.FC = () => {
                                   handleStepTargetDays(r.id, m.targetDays, -0.5, m.masterOrderDays)
                                 }
                                 className="w-[18px] h-[18px] 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
-                                title="발주일수 0.5일 축소"
+                                title="확보일수 0.5일 축소"
                               >
                                 <Minus size={10} />
                               </button>
@@ -5774,7 +5882,7 @@ export const MatOrderDayView: React.FC = () => {
                                   className={`font-mono font-black text-[13px] 2xl:text-[14px] min-w-[30px] text-center px-0.5 rounded hover:bg-blue-50 transition cursor-pointer ${
                                     m.targetDays > 0 ? 'text-slate-800' : 'text-slate-400'
                                   }`}
-                                  title="클릭하여 발주일수 직접 입력"
+                                  title="클릭하여 확보일수 직접 입력"
                                 >
                                   {formatOrderDays(m.targetDays)}
                                 </button>
@@ -5785,7 +5893,7 @@ export const MatOrderDayView: React.FC = () => {
                                   handleStepTargetDays(r.id, m.targetDays, 0.5, m.masterOrderDays)
                                 }
                                 className="w-[18px] h-[18px] 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
-                                title="발주일수 0.5일 가산"
+                                title="확보일수 0.5일 가산"
                               >
                                 <Plus size={10} />
                               </button>
@@ -5795,8 +5903,8 @@ export const MatOrderDayView: React.FC = () => {
                                 className="text-[11px] 2xl:text-[11.5px] text-slate-600 font-mono font-bold"
                                 title={
                                   m.targetDays > 0
-                                    ? `발주일수 ${formatOrderDays(m.targetDays)} 기준 목표재고 (일소진 × 발주일수 × 로스율 = ${m.targetStock.toLocaleString()}봉)`
-                                    : '발주일수 미설정'
+                                    ? `확보일수 ${formatOrderDays(m.targetDays)} 기준 목표재고 (일소진 × 확보일수 × 로스율 = ${m.targetStock.toLocaleString()}봉)`
+                                    : '확보일수 미설정'
                                 }
                               >
                                 {m.targetDays > 0 ? `목표 ${m.targetStock.toLocaleString()}봉` : '미설정'}
@@ -5804,7 +5912,7 @@ export const MatOrderDayView: React.FC = () => {
                               {m.targetDays !== m.masterOrderDays && (
                                 <span
                                   className="text-[10.5px] text-indigo-600 font-mono font-bold"
-                                  title="품목 마스터(DB) 기본 발주일수"
+                                  title="품목 마스터(DB) 기본 확보일수"
                                 >
                                   (기본 {formatOrderDays(m.masterOrderDays)})
                                 </span>
@@ -5816,7 +5924,7 @@ export const MatOrderDayView: React.FC = () => {
                                     disabled={savingOrderDaysId === r.id}
                                     onClick={() => handleSaveOrderDays(r, m.targetDays)}
                                     className="px-1 py-[1px] rounded bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-[10.5px] font-black transition cursor-pointer"
-                                    title="수정한 발주일수를 품목 마스터(DB)에 영구 저장"
+                                    title="수정한 확보일수를 품목 마스터(DB)에 영구 저장"
                                   >
                                     {savingOrderDaysId === r.id ? '저장중' : 'DB저장'}
                                   </button>
@@ -5996,7 +6104,7 @@ export const MatOrderDayView: React.FC = () => {
                                   </div>
 
                                   <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-slate-700">
-                                    <div className="font-bold text-slate-900">② 일소진량 및 발주일수</div>
+                                    <div className="font-bold text-slate-900">② 일소진량 및 확보일수</div>
                                     <div className="text-[11.5px] text-slate-600 font-mono mt-0.5">
                                       일평균 {m.dailyUsage.toLocaleString()}봉/일 × 발주 {formatOrderDays(m.targetDays)}
                                       {m.targetDays !== m.masterOrderDays && (
@@ -6037,6 +6145,193 @@ export const MatOrderDayView: React.FC = () => {
                             )}
                           </td>
                         </tr>
+                        {hasSimStrip && rowSim && (() => {
+                          const isShort = rowSim.shortageCount > 0;
+                          const isWarn = !isShort && rowSim.warningCount > 0;
+                          const firstWarnDay = isWarn
+                            ? rowSim.days.find((d) => d.status === 'warning')
+                            : undefined;
+                          const firstShortDay = isShort
+                            ? rowSim.days.find((d) => d.status === 'shortage')
+                            : undefined;
+                          const fix = rowSim.recommendedFix;
+                          const canQuickFix = Boolean(fix?.canFixWithNewOrder && fix.addBoxes > 0);
+                          const maxScaleBags = Math.max(
+                            1,
+                            ...rowSim.days.map((d) => Math.max(0, d.closingBags)),
+                            rowSim.days[0]?.openingBags || 0,
+                            (Number(r.dailyUsage) || 1) * 3
+                          );
+                          return (
+                            <tr
+                              className={`!border-t-0 border-l-4 border-b border-slate-200/90 transition-colors ${
+                                isRowStaged
+                                  ? 'border-l-blue-600 bg-blue-50/40'
+                                  : idx % 2 === 0
+                                  ? 'border-l-transparent bg-white'
+                                  : 'border-l-transparent bg-slate-50/35'
+                              }`}
+                            >
+                              <td colSpan={14} className="pl-[4.8%] pr-3 pt-0 pb-2.5">
+                                <div className="flex items-center gap-3">
+                                  {/* 좌측: 차분한 상태 지표 */}
+                                  <button
+                                    type="button"
+                                    onClick={() => setSimTargetRowId(r.id)}
+                                    className={`shrink-0 w-[134px] inline-flex items-center gap-2 text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
+                                      isShort
+                                        ? 'text-rose-700 font-bold'
+                                        : isWarn
+                                        ? 'text-amber-700 font-semibold'
+                                        : 'text-slate-500 font-medium'
+                                    }`}
+                                    title={
+                                      fix?.message
+                                        ? `${fix.message}\n클릭하면 10일 상세 시뮬레이션 창을 엽니다.`
+                                        : '클릭하면 10일 상세 시뮬레이션 창을 엽니다.'
+                                    }
+                                  >
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                        isShort
+                                          ? 'bg-rose-500'
+                                          : isWarn
+                                          ? 'bg-amber-400'
+                                          : 'bg-emerald-500/80'
+                                      }`}
+                                    />
+                                    <span className="group-hover:underline">
+                                      {isShort
+                                        ? `${firstShortDay?.date.slice(5) || ''}(${firstShortDay?.weekday || ''}) 쇼트`
+                                        : isWarn
+                                        ? `${firstWarnDay?.date.slice(5) || ''}(${firstWarnDay?.weekday || ''}) 주의`
+                                        : '10일 안전'}
+                                    </span>
+                                  </button>
+
+                                  {/* 중앙: 재고 수위 파형이 반영된 일체형 10일 게이지 트랙 */}
+                                  <div
+                                    onClick={() => setSimTargetRowId(r.id)}
+                                    className="flex-1 grid grid-cols-10 divide-x divide-slate-200/70 rounded-lg border border-slate-200/80 bg-slate-50/60 overflow-hidden h-8 cursor-pointer hover:border-slate-300 transition-colors"
+                                    title="클릭하면 10일 상세 시뮬레이션 창을 엽니다."
+                                  >
+                                    {rowSim.days.map((d, dIdx) => {
+                                      const dayShort = d.status === 'shortage';
+                                      const dayWarn = d.status === 'warning';
+                                      const isFirstShort = firstShortDay?.date === d.date;
+                                      const dayNum = Number(d.date.slice(8, 10));
+                                      const shortVal =
+                                        d.beforeDeliveryBags < 0 ? d.beforeDeliveryBags : d.closingBags;
+                                      const fillPct =
+                                        d.closingBags <= 0
+                                          ? 0
+                                          : Math.min(100, Math.max(12, Math.round((d.closingBags / maxScaleBags) * 100)));
+                                      return (
+                                        <div
+                                          key={d.date}
+                                          className="relative h-full px-2 flex items-center justify-between gap-1 select-none"
+                                          title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}봉 · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}봉) · 소진 -${d.expectedUsageBags}봉 · 기말 ${d.closingBags}봉 (${d.remainingDays}일치)`}
+                                        >
+                                          {/* 배경 수위 게이지 (재고 증감 흐름을 눈으로 바로 파악) */}
+                                          {dayShort ? (
+                                            <div
+                                              className={`absolute inset-0 pointer-events-none ${
+                                                isFirstShort
+                                                  ? 'bg-rose-500/[0.16] border-b-2 border-rose-600'
+                                                  : 'bg-rose-500/[0.08] border-b-2 border-rose-400/70'
+                                              }`}
+                                            />
+                                          ) : (
+                                            <div
+                                              style={{ height: `${fillPct}%` }}
+                                              className={`absolute inset-x-0 bottom-0 pointer-events-none transition-all ${
+                                                dayWarn
+                                                  ? 'bg-amber-400/[0.20] border-t-2 border-amber-500/80'
+                                                  : 'bg-emerald-500/[0.10] border-t-2 border-emerald-500/40'
+                                              }`}
+                                            />
+                                          )}
+
+                                          {/* 날짜 · 요일 */}
+                                          <span
+                                            className={`relative z-[1] text-[11px] whitespace-nowrap ${
+                                              dIdx === 0
+                                                ? 'text-slate-800 font-semibold'
+                                                : d.weekday === '일'
+                                                ? 'text-slate-400'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            {dayNum}({d.weekday})
+                                          </span>
+
+                                          {/* 핵심 수치: 입고(+Nb) / 쇼트(-N) / 기말재고 */}
+                                          <span className="relative z-[1] font-mono tabular-nums whitespace-nowrap">
+                                            {d.totalIncomingBoxes > 0 ? (
+                                              <span className="px-1 py-[1px] rounded bg-blue-600/10 text-blue-700 text-[10.5px] font-bold">
+                                                +{d.totalIncomingBoxes}b
+                                              </span>
+                                            ) : dayShort ? (
+                                              <span className="text-[11.5px] font-bold text-rose-700">
+                                                {shortVal}
+                                              </span>
+                                            ) : dayWarn ? (
+                                              <span className="text-[11px] font-semibold text-amber-800">
+                                                {d.closingBags}
+                                              </span>
+                                            ) : (
+                                              <span className="text-[11px] text-slate-400">
+                                                {d.closingBags}
+                                              </span>
+                                            )}
+                                          </span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+
+                                  {/* 우측: 최저 재고 또는 즉시 보정 */}
+                                  <div className="shrink-0 w-[90px] flex justify-end">
+                                    {canQuickFix && fix ? (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          const simInputs = getItemWeekSimInputs(r);
+                                          const curBoxes =
+                                            fix.targetOrderDowIdx >= 0
+                                              ? simInputs.unconfirmedWeekBoxes[fix.targetOrderDowIdx] || 0
+                                              : 0;
+                                          handleApplySimDayBoxes(fix.targetOrderDate, r.id, curBoxes + fix.addBoxes);
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shadow-2xs transition cursor-pointer whitespace-nowrap"
+                                        title={fix.message}
+                                      >
+                                        +{fix.addBoxes}b 보정
+                                      </button>
+                                    ) : (
+                                      <span
+                                        onClick={() => setSimTargetRowId(r.id)}
+                                        className={`text-[11px] font-mono tabular-nums cursor-pointer whitespace-nowrap ${
+                                          isShort
+                                            ? 'text-rose-600 font-semibold'
+                                            : isWarn
+                                            ? 'text-amber-700 font-medium'
+                                            : 'text-slate-400'
+                                        }`}
+                                        title="10일 구간 최저 재고 (클릭 시 상세 보기)"
+                                      >
+                                        {isShort
+                                          ? `최저 ${rowSim.minBeforeDeliveryBags}봉`
+                                          : `최소 ${rowSim.minClosingBags}봉`}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })()}
                         </React.Fragment>
                       );
                     })
@@ -6614,7 +6909,7 @@ export const MatOrderDayView: React.FC = () => {
                 <div>
                   <h3 className="text-base font-black text-slate-900">삭제 품목 복구 관리</h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    복구하면 발주 화면과 재고조회 페이지에 기존 설정(발주일수·입수·재고) 그대로 즉시 복원됩니다.
+                    복구하면 발주 화면과 재고조회 페이지에 기존 설정(확보일수·입수·재고) 그대로 즉시 복원됩니다.
                   </p>
                 </div>
               </div>
@@ -6709,7 +7004,7 @@ export const MatOrderDayView: React.FC = () => {
                         <th className="py-2.5 px-2.5">거래처</th>
                         <th className="py-2.5 px-2 text-center">창고</th>
                         <th className="py-2.5 px-2 text-right">현재고</th>
-                        <th className="py-2.5 px-2 text-center">발주일수</th>
+                        <th className="py-2.5 px-2 text-center">확보일수</th>
                         <th className="py-2.5 px-2 text-center">상태</th>
                         <th className="py-2.5 px-2.5">삭제일시 / 담당자</th>
                         <th className="py-2.5 px-3 text-center">복구</th>

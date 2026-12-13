@@ -26,6 +26,7 @@ interface CachedAuthRecord {
   name: string;
   role: string;
   department: string;
+  position: string;
   isActive: boolean;
   isAdmin: boolean;
   permissions: PermissionRecord[];
@@ -52,7 +53,7 @@ export function invalidateAuthCache(loginIdOrAll?: string): void {
   cache.delete(loginIdOrAll);
 }
 
-async function loadCachedUserRecord(loginId: string): Promise<CachedAuthRecord | null> {
+export async function loadCachedUserRecord(loginId: string): Promise<CachedAuthRecord | null> {
   const cache = getAuthCache();
   const now = Date.now();
   const cached = cache.get(loginId);
@@ -68,6 +69,7 @@ async function loadCachedUserRecord(loginId: string): Promise<CachedAuthRecord |
       name: true,
       role: true,
       department: true,
+      position: true,
       isActive: true,
       permissions: {
         select: {
@@ -94,6 +96,7 @@ async function loadCachedUserRecord(loginId: string): Promise<CachedAuthRecord |
     name: dbUser.name,
     role: dbUser.role,
     department: dbUser.department,
+    position: dbUser.position || '',
     isActive: dbUser.isActive,
     isAdmin: isAdminUser(dbUser),
     permissions: buildUserPermissionsMatrix(dbUser, dbUser.permissions),

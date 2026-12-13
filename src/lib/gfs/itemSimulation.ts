@@ -117,6 +117,8 @@ function runCoreSimulation(params: {
   arrivalMode: SimulationArrivalMode;
   usageMultiplier: number;
   weekdayFactors?: number[];
+  simWeekdayUsages?: number[];
+  simTargetDateActualUsage?: number;
 }): {
   days: ItemSimulationDay[];
   shortageCount: number;
@@ -137,6 +139,8 @@ function runCoreSimulation(params: {
     arrivalMode,
     usageMultiplier,
     weekdayFactors,
+    simWeekdayUsages,
+    simTargetDateActualUsage,
   } = params;
 
   const days: ItemSimulationDay[] = [];
@@ -151,11 +155,24 @@ function runCoreSimulation(params: {
     const date = addDaysYmd(startDate, i);
     const weekday = getWeekdayCharYmd(date);
     const mon0 = getMon0Dow(date);
-    const dayFactor =
-      i > 0 && Array.isArray(weekdayFactors) && weekdayFactors.length === 7
-        ? Number(weekdayFactors[mon0]) || 1.0
-        : 1.0;
-    const expectedUsageBags = Math.max(0, Math.round(dailyUsage * usageMultiplier * dayFactor));
+    const usePattern = Array.isArray(weekdayFactors) && weekdayFactors.length === 7;
+    const weekdayBaseUsage =
+      usePattern &&
+      Array.isArray(simWeekdayUsages) &&
+      simWeekdayUsages.length === 7 &&
+      Number(simWeekdayUsages[mon0]) > 0
+        ? Number(simWeekdayUsages[mon0])
+        : null;
+    const rawDayUsage =
+      i === 0 &&
+      usePattern &&
+      typeof simTargetDateActualUsage === 'number' &&
+      simTargetDateActualUsage > 0
+        ? simTargetDateActualUsage
+        : weekdayBaseUsage !== null
+        ? weekdayBaseUsage
+        : dailyUsage * (usePattern ? Number(weekdayFactors[mon0]) || 1.0 : 1.0);
+    const expectedUsageBags = Math.max(0, Math.round(rawDayUsage * usageMultiplier));
     const isSunday = mon0 === 6;
     const isDeliveryAllowed = Boolean(arrivalMask[mon0]);
 
@@ -272,6 +289,8 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
 
   const packUnit = Math.max(1, Number(row.packUnit) || 1);
   const dailyUsage = Math.max(0, Number(row.dailyUsage) || 0);
+  const simWeekdayUsages = row.simWeekdayUsages;
+  const simTargetDateActualUsage = row.simTargetDateActualUsage;
   const leadDays =
     row.leadDays && row.leadDays > 0 ? row.leadDays : parseLeadTimeDays(row.orderCycle);
   const arrivalMask = parseDeliveryDays(row.supplier || '', row.orderDay);
@@ -320,6 +339,28 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     }
   }
 
+  // 금주(weekDates) 내 미확정 발주 가능일이 없으면 다음 주 이후 호라이즌 내 가장 빠른 발주일 탐색
+  let earliestFutureOrderDate: string | null = null;
+  let earliestFutureArrivalDate: string | null = null;
+  if (earliestOrderIdx < 0) {
+    const lastWeekDate = weekDates.length > 0 ? weekDates[weekDates.length - 1] : '';
+    const futureScanStart =
+      lastWeekDate && lastWeekDate >= startDate ? addDaysYmd(lastWeekDate, 1) : startDate;
+    const horizonEnd = addDaysYmd(startDate, Math.max(0, horizonDays - 1));
+    for (let d = 0; d < horizonDays + 7; d++) {
+      const od = addDaysYmd(futureScanStart, d);
+      if (od > horizonEnd) break;
+      if (!allowedOrderDays[getMon0Dow(od)]) continue;
+      const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
+      if (arr) {
+        earliestFutureOrderDate = od;
+        earliestFutureArrivalDate = arr;
+        earliestPossibleArrivalDate = arr;
+        break;
+      }
+    }
+  }
+
   const base = runCoreSimulation({
     openingStartBags,
     dailyUsage,
@@ -332,53 +373,42 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     arrivalMode,
     usageMultiplier,
     weekdayFactors,
+    simWeekdayUsages,
+    simTargetDateActualUsage,
   });
 
+  const hasUsage =
+    dailyUsage > 0 || (typeof simTargetDateActualUsage === 'number' && simTargetDateActualUsage > 0);
   let recommendedFix: ItemSimulationFix | null = null;
-  if (base.shortageCount > 0 && base.firstShortageDate && dailyUsage > 0) {
+  if (base.shortageCount > 0 && base.firstShortageDate && hasUsage) {
     // 첫 쇼트일 전에 도착 가능한 가장 빠른 미확정 발주일 탐색
     const needArrivalBefore = base.firstShortageDate;
     let fixOrderIdx = -1;
     let fixArrivalDate = '';
+
+    const canCoverDate = (arr: string) =>
+      arrivalMode === 'afternoon' ? arr < needArrivalBefore : arr <= needArrivalBefore;
 
     for (let i = 0; i < weekDates.length; i++) {
       const od = weekDates[i];
       if (!od || od < startDate) continue;
       if (!allowedOrderDays[getMon0Dow(od)] || confirmedDayFlags[i]) continue;
       const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
-      const canCover =
-        arrivalMode === 'afternoon' ? arr < needArrivalBefore : arr <= needArrivalBefore;
-      if (canCover) {
+      if (arr && canCoverDate(arr)) {
         fixOrderIdx = i;
         fixArrivalDate = arr;
       }
     }
 
-    if (fixOrderIdx < 0 && earliestOrderIdx >= 0) {
-      // 첫 쇼트가 리드타임보다 빨라서 금번 발주로는 못 막는 경우 -> 가장 빠른 발주일로 이후 구간이라도 보정 계산
-      recommendedFix = {
-        canFixWithNewOrder: false,
-        targetOrderDate: weekDates[earliestOrderIdx],
-        targetOrderDowIdx: earliestOrderIdx,
-        targetArrivalDate: earliestPossibleArrivalDate || '',
-        addBoxes: 0,
-        message: `${base.firstShortageDate.slice(5)}(${getWeekdayCharYmd(
-          base.firstShortageDate
-        )}) 재고 부족은 가장 빠른 발주 입고(${earliestPossibleArrivalDate?.slice(
-          5
-        )})보다 빨라, 기존 PO 조기입고 또는 당일 긴급 조달이 필요합니다.`,
-      };
-    } else if (fixOrderIdx >= 0) {
+    const solveAddBoxesForArrival = (arrivalDate: string): number => {
       const maxDeficitBags = Math.max(
         0,
         arrivalMode === 'afternoon' ? -base.minBeforeDeliveryBags : -base.minClosingBags
       );
       const approxAdd = Math.max(1, Math.ceil(maxDeficitBags / packUnit));
-      let solvedAdd = approxAdd;
-
       for (let add = approxAdd; add <= approxAdd + 200; add++) {
         const testPlanned = new Map(plannedMap);
-        testPlanned.set(fixArrivalDate, (testPlanned.get(fixArrivalDate) || 0) + add);
+        testPlanned.set(arrivalDate, (testPlanned.get(arrivalDate) || 0) + add);
         const testRes = runCoreSimulation({
           openingStartBags,
           dailyUsage,
@@ -391,13 +421,18 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
           arrivalMode,
           usageMultiplier,
           weekdayFactors,
+          simWeekdayUsages,
+          simTargetDateActualUsage,
         });
         if (testRes.shortageCount === 0) {
-          solvedAdd = add;
-          break;
+          return add;
         }
       }
+      return approxAdd;
+    };
 
+    if (fixOrderIdx >= 0) {
+      const solvedAdd = solveAddBoxesForArrival(fixArrivalDate);
       const od = weekDates[fixOrderIdx];
       recommendedFix = {
         canFixWithNewOrder: true,
@@ -409,6 +444,47 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
           5
         )} 입고) 10일 전 구간 쇼트 해소`,
       };
+    } else if (earliestOrderIdx >= 0) {
+      // 첫 쇼트가 리드타임보다 빨라서 금번 발주로는 못 막는 경우
+      recommendedFix = {
+        canFixWithNewOrder: false,
+        targetOrderDate: weekDates[earliestOrderIdx],
+        targetOrderDowIdx: earliestOrderIdx,
+        targetArrivalDate: earliestPossibleArrivalDate || '',
+        addBoxes: 0,
+        message: `${base.firstShortageDate.slice(5)}(${getWeekdayCharYmd(
+          base.firstShortageDate
+        )}) 재고 부족은 가장 빠른 발주 입고(${earliestPossibleArrivalDate?.slice(
+          5
+        )})보다 빨라, 기존 PO 조기입고 또는 당일 긴급 조달이 필요합니다.`,
+      };
+    } else if (earliestFutureOrderDate && earliestFutureArrivalDate) {
+      if (canCoverDate(earliestFutureArrivalDate)) {
+        const solvedAdd = solveAddBoxesForArrival(earliestFutureArrivalDate);
+        recommendedFix = {
+          canFixWithNewOrder: false,
+          targetOrderDate: earliestFutureOrderDate,
+          targetOrderDowIdx: -1,
+          targetArrivalDate: earliestFutureArrivalDate,
+          addBoxes: solvedAdd,
+          message: `금주 발주 마감 · 다음 발주일(${earliestFutureOrderDate.slice(5)}(${getWeekdayCharYmd(
+            earliestFutureOrderDate
+          )}))에 +${solvedAdd}박스 발주 시 (${earliestFutureArrivalDate.slice(5)} 입고) 10일 쇼트 해소`,
+        };
+      } else {
+        recommendedFix = {
+          canFixWithNewOrder: false,
+          targetOrderDate: earliestFutureOrderDate,
+          targetOrderDowIdx: -1,
+          targetArrivalDate: earliestFutureArrivalDate,
+          addBoxes: 0,
+          message: `${base.firstShortageDate.slice(5)}(${getWeekdayCharYmd(
+            base.firstShortageDate
+          )}) 재고 부족은 다음 발주 입고(${earliestFutureArrivalDate.slice(
+            5
+          )})보다 빨라, 기존 PO 조기입고 또는 당일 긴급 조달이 필요합니다.`,
+        };
+      }
     }
   }
 
@@ -476,7 +552,15 @@ export function simulateVirtualOrderPlan(
 
   const packUnit = Math.max(1, Number(row.packUnit) || 1);
   const dailyUsage = Math.max(0, Number(row.dailyUsage) || 0);
-  const expectedUsageBags = Math.max(0, Math.round(dailyUsage * usageMultiplier));
+  const simWeekdayUsages = row.simWeekdayUsages;
+  const simTargetDateActualUsage = row.simTargetDateActualUsage;
+  const baseForBuffer =
+    dailyUsage > 0
+      ? dailyUsage
+      : typeof simTargetDateActualUsage === 'number'
+      ? simTargetDateActualUsage
+      : 0;
+  const expectedUsageBags = Math.max(0, Math.round(baseForBuffer * usageMultiplier));
   const bagPrice = Math.max(0, Number(row.bagPrice) || 0);
   const leadDays =
     row.leadDays && row.leadDays > 0 ? row.leadDays : parseLeadTimeDays(row.orderCycle);
@@ -555,6 +639,8 @@ export function simulateVirtualOrderPlan(
         arrivalMode,
         usageMultiplier,
         weekdayFactors,
+        simWeekdayUsages,
+        simTargetDateActualUsage,
       });
 
       let minMargin = Number.POSITIVE_INFINITY;
@@ -608,6 +694,8 @@ export function simulateVirtualOrderPlan(
     arrivalMode,
     usageMultiplier,
     weekdayFactors,
+    simWeekdayUsages,
+    simTargetDateActualUsage,
   });
 
   const totalOrderBoxes = orders.reduce((s, o) => s + o.boxes, 0);

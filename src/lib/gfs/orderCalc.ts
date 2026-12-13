@@ -193,6 +193,8 @@ export interface SheetRowInput {
   usageSource?: 'BOM실시간' | '기준소진량';
   liveBomUsage?: number | null;
   surveyDailyUsage?: number;
+  simWeekdayUsages?: number[];
+  simTargetDateActualUsage?: number;
   status?: string;
   orderCycle?: string;
   leadDays?: number;

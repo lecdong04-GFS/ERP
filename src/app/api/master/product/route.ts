@@ -3,6 +3,7 @@ import prisma from '@/lib/prisma';
 import { requireSession } from '@/lib/apiAuth';
 import { kstToday } from '@/lib/kst';
 import { isDummyBomDetail } from '@/lib/gfs/bomMatch';
+import { invalidateLiveUsageCache } from '@/lib/gfs/liveUsage';
 import {
   calcBagPriceFromBox,
   calcBoxPrice,
@@ -269,6 +270,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    invalidateLiveUsageCache();
     return NextResponse.json({
       success: true,
       data: {

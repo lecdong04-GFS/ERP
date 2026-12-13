@@ -130,7 +130,7 @@ export const ExcelDiffPanel: React.FC<{ onSynced?: () => void }> = ({ onSynced }
       .filter(([, v]) => v)
       .map(([k]) => k);
     if (activeFields.length === 0) {
-      erpToast.warning('반영할 항목(발주일수 / 입수량 / 현재고)을 1개 이상 선택해 주세요.');
+      erpToast.warning('반영할 항목(확보일수 / 입수량 / 현재고)을 1개 이상 선택해 주세요.');
       return;
     }
 
@@ -160,7 +160,7 @@ export const ExcelDiffPanel: React.FC<{ onSynced?: () => void }> = ({ onSynced }
     }
 
     const fieldLabels = activeFields
-      .map((f) => (f === 'targetOrderDays' ? '발주일수' : f === 'boxQty' ? '입수량' : '현재고'))
+      .map((f) => (f === 'targetOrderDays' ? '확보일수' : f === 'boxQty' ? '입수량' : '현재고'))
       .join(', ');
 
     const ok = await erpConfirm(
@@ -347,7 +347,7 @@ export const ExcelDiffPanel: React.FC<{ onSynced?: () => void }> = ({ onSynced }
                           }
                           className="rounded border-slate-300"
                         />
-                        발주일수
+                        확보일수
                       </label>
                     )}
                     <label className="inline-flex items-center gap-1 cursor-pointer">
@@ -412,7 +412,7 @@ export const ExcelDiffPanel: React.FC<{ onSynced?: () => void }> = ({ onSynced }
                       <th className="px-3 py-2.5 text-left">품목명 / 거래처</th>
                       <th className="px-3 py-2.5 text-left">차이 원인</th>
                       {result.fileType === 'order_sheet' && (
-                        <th className="px-3 py-2.5 text-center">발주일수 (엑셀→ERP)</th>
+                        <th className="px-3 py-2.5 text-center">확보일수 (엑셀 발주일수→ERP)</th>
                       )}
                       <th className="px-3 py-2.5 text-center">입수량 (엑셀→ERP)</th>
                       <th className="px-3 py-2.5 text-center">현재고 (엑셀→ERP)</th>

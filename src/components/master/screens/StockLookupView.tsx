@@ -26,7 +26,7 @@ import {
 import { exportGridToExcel } from '@/lib/excelExport';
 import { ProductSubstituteModal } from '../modals/ProductSubstituteModal';
 import { StockItemDetailModal, type StockDetailItem } from '../modals/StockItemDetailModal';
-import { normName } from '@/lib/gfs/norm';
+import { matchesSearchKeyword, normName } from '@/lib/gfs/norm';
 import {
   isTerminalProductStatus,
   normalizeOrderCycleText,
@@ -67,7 +67,7 @@ interface StockItem {
   whName: string;
   vendor: string;
   orderSupplier: string; // 발주처 (발주서 정본 거래처명)
-  orderDays: number; // 발주일수 (발주서 G열)
+  orderDays: number; // 확보일수 (발주서 G열)
   itemCode: string;
   lotNo: string; // LOT번호 (입고 시 자동채번)
   lotDate: string; // 입고일 원본(YYYY-MM-DD, 순위 계산용) — 화면 표시는 입고일
@@ -2178,8 +2178,9 @@ export const StockLookupView: React.FC = () => {
             });
           }
 
-          // 3-2) 변경된 행(dirty) 중심 고속 동기화 (입수량/발주주기/생애주기/단가 포함, 150건 청크)
-          const syncRows = dirty.length > 0 ? dirty : data;
+          // 3-2) PUT 대상(existingInv)을 제외한 신규/스냅샷 기원 행만 POST 동기화 (이중 DB 갱신 제거)
+          const putHandledIds = new Set(validExisting.map((d) => d.id));
+          const syncRows = (dirty.length > 0 ? dirty : data).filter((d) => !putHandledIds.has(d.id));
           const syncItems = syncRows.map((d) => ({
             productCode: codeOf(d) || undefined,
             productName: d.itemName,
@@ -2286,13 +2287,11 @@ export const StockLookupView: React.FC = () => {
         if (selectedExpiry === 'D-30' && !(dd >= 0 && dd <= 30)) return false;
       }
       if (onlyShortage && item.shortage >= 0) return false;
-      if (keyword.trim()) {
-        const kw = keyword.trim().toLowerCase();
-        const matchName = item.itemName.toLowerCase().includes(kw);
-        const matchCode = item.itemCode.toLowerCase().includes(kw);
-        const matchCat = item.category.toLowerCase().includes(kw);
-        const matchVendor = (item.vendor || '').toLowerCase().includes(kw);
-        if (!matchName && !matchCode && !matchCat && !matchVendor) return false;
+      if (
+        keyword.trim() &&
+        !matchesSearchKeyword([item.itemName, item.itemCode, item.category, item.vendor], keyword)
+      ) {
+        return false;
       }
       return true;
     });
@@ -2487,7 +2486,7 @@ export const StockLookupView: React.FC = () => {
     },
     {
       key: 'orderDays',
-      label: locked ? '발주일수 🔒' : '발주일수',
+      label: locked ? '확보일수 🔒' : '확보일수',
       width: '3.8%',
       minWidth: '54px',
       align: 'right',

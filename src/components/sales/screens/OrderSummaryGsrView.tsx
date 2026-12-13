@@ -16,6 +16,7 @@ import {
   Download,
   CheckCircle2,
   ChevronRight,
+  ChevronDown,
   Filter,
   Sparkles,
   FileSpreadsheet,
@@ -51,7 +52,11 @@ interface CenterSummary {
 interface CenterItem {
   partNo: string;
   partName: string;
+  kind: string;
+  qty1: number;
+  qty2: number;
   qty: number;
+  unitPrice: number;
   amt: number;
 }
 
@@ -68,13 +73,13 @@ function fmt(n: number): string {
 }
 
 function shiftDays(dateStr: string, delta: number): string {
-  const d = new Date(dateStr + 'T00:00:00');
-  d.setDate(d.getDate() + delta);
+  const d = new Date(dateStr + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + delta);
   return d.toISOString().slice(0, 10);
 }
 
 function diffDays(a: string, b: string): number {
-  return Math.round((new Date(b + 'T00:00:00').getTime() - new Date(a + 'T00:00:00').getTime()) / 86400000);
+  return Math.round((new Date(b + 'T00:00:00Z').getTime() - new Date(a + 'T00:00:00Z').getTime()) / 86400000);
 }
 
 export const OrderSummaryGsrView: React.FC = () => {
@@ -85,6 +90,8 @@ export const OrderSummaryGsrView: React.FC = () => {
   const [prevKindQty, setPrevKindQty] = useState<Record<string, number>>({});
   const [aggAt, setAggAt] = useState('');
   const [drillKind, setDrillKind] = useState<string | null>(null);
+  const [drillTab, setDrillTab] = useState<'ITEM' | 'ORDER'>('ITEM');
+  const [expandedKinds, setExpandedKinds] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCenter, setSelectedCenter] = useState<string>('');
@@ -111,9 +118,10 @@ export const OrderSummaryGsrView: React.FC = () => {
       if (json.success && Array.isArray(json.data)) {
         const list = json.data.filter((o: any) => o.status !== '취소');
         setOrders(list);
+        const normCenter = (o: any) => (o.centerCode || '미지정').trim() || '미지정';
         setSelectedCenter((prev) => {
-          if (prev && list.some((o: any) => (o.centerCode || '') === prev)) return prev;
-          return list.length > 0 ? (list[0].centerCode || '') : '';
+          if (prev && list.some((o: any) => normCenter(o) === prev)) return prev;
+          return list.length > 0 ? normCenter(list[0]) : '';
         });
         const now = new Date(Date.now() + 9 * 3600 * 1000);
         const pad = (n: number) => String(n).padStart(2, '0');
@@ -301,18 +309,24 @@ export const OrderSummaryGsrView: React.FC = () => {
         agg = { items: new Set(), totalQty: 0, totalAmt: 0, sub1Qty: 0, sub1Amt: 0, sub2Qty: 0, sub2Amt: 0 };
         map.set(c, agg);
       }
-      agg.totalQty += num(o.totalQty);
-      agg.totalAmt += num(o.totalAmount);
-      (o.details || []).forEach((dt: any) => {
-        const q1 = num(dt.orderQty1);
-        const q2 = num(dt.orderQty2);
-        const price = num(dt.unitPrice);
-        agg!.items.add(dt.productId);
-        agg!.sub1Qty += q1;
-        agg!.sub1Amt += Math.round(q1 * price);
-        agg!.sub2Qty += q2;
-        agg!.sub2Amt += Math.round(q2 * price);
-      });
+      const details = o.details || [];
+      if (details.length > 0) {
+        details.forEach((dt: any) => {
+          const q1 = num(dt.orderQty1);
+          const q2 = num(dt.orderQty2);
+          const price = num(dt.unitPrice);
+          agg!.items.add(dt.productId);
+          agg!.totalQty += num(dt.totalQty);
+          agg!.totalAmt += num(dt.amount);
+          agg!.sub1Qty += q1;
+          agg!.sub1Amt += Math.round(q1 * price);
+          agg!.sub2Qty += q2;
+          agg!.sub2Amt += Math.round(q2 * price);
+        });
+      } else {
+        agg.totalQty += num(o.totalQty);
+        agg.totalAmt += num(o.totalAmount);
+      }
     });
     return [...map.entries()]
       .map(([centerName, a]) => ({
@@ -333,22 +347,74 @@ export const OrderSummaryGsrView: React.FC = () => {
     if (!selectedCenter) return [];
     const map = new Map<number, CenterItem>();
     orders
-      .filter((o: any) => (o.centerCode || '') === selectedCenter)
+      .filter((o: any) => ((o.centerCode || '미지정').trim() || '미지정') === selectedCenter)
       .forEach((o: any) => {
         (o.details || []).forEach((dt: any) => {
           const cur = map.get(dt.productId) || {
             partNo: dt.product?.productCode || '',
             partName: dt.product?.name || '',
+            kind: (dt.product?.kind || '').trim() || '기타',
+            qty1: 0,
+            qty2: 0,
             qty: 0,
+            unitPrice: num(dt.unitPrice),
             amt: 0,
           };
+          cur.qty1 += num(dt.orderQty1);
+          cur.qty2 += num(dt.orderQty2);
           cur.qty += num(dt.totalQty);
           cur.amt += num(dt.amount);
+          if (!cur.unitPrice && num(dt.unitPrice) > 0) cur.unitPrice = num(dt.unitPrice);
           map.set(dt.productId, cur);
         });
       });
     return [...map.values()].sort((a, b) => b.qty - a.qty);
   }, [orders, selectedCenter]);
+
+  // ── 품목군별 개별 품목 상세 집계 (인라인 펼침 & 드릴다운 모달용) ──
+  const kindItemsMap = useMemo<Record<string, CenterItem[]>>(() => {
+    const byKind = new Map<string, Map<number, CenterItem>>();
+    orders.forEach((o: any) => {
+      (o.details || []).forEach((dt: any) => {
+        const kind = (dt.product?.kind || '').trim() || '기타';
+        let pMap = byKind.get(kind);
+        if (!pMap) {
+          pMap = new Map();
+          byKind.set(kind, pMap);
+        }
+        const cur = pMap.get(dt.productId) || {
+          partNo: dt.product?.productCode || '',
+          partName: dt.product?.name || '',
+          kind,
+          qty1: 0,
+          qty2: 0,
+          qty: 0,
+          unitPrice: num(dt.unitPrice),
+          amt: 0,
+        };
+        cur.qty1 += num(dt.orderQty1);
+        cur.qty2 += num(dt.orderQty2);
+        cur.qty += num(dt.totalQty);
+        cur.amt += num(dt.amount);
+        if (!cur.unitPrice && num(dt.unitPrice) > 0) cur.unitPrice = num(dt.unitPrice);
+        pMap.set(dt.productId, cur);
+      });
+    });
+    const result: Record<string, CenterItem[]> = {};
+    byKind.forEach((pMap, kind) => {
+      result[kind] = [...pMap.values()].sort((a, b) => b.qty - a.qty);
+    });
+    return result;
+  }, [orders]);
+
+  const toggleKindExpand = (kind: string) => {
+    setExpandedKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
+  };
 
   // ── 센터 × 품목군 교차 매트릭스 데이터 ──
   const crossMatrixMap = useMemo(() => {
@@ -442,6 +508,8 @@ export const OrderSummaryGsrView: React.FC = () => {
   );
 
   const centerItemsTotalQty = useMemo(() => centerItems.reduce((acc, it) => acc + it.qty, 0), [centerItems]);
+  const centerItemsTotalQty1 = useMemo(() => centerItems.reduce((acc, it) => acc + it.qty1, 0), [centerItems]);
+  const centerItemsTotalQty2 = useMemo(() => centerItems.reduce((acc, it) => acc + it.qty2, 0), [centerItems]);
   const centerItemsTotalAmt = useMemo(() => centerItems.reduce((acc, it) => acc + it.amt, 0), [centerItems]);
 
   // 검색 필터링된 센터 목록
@@ -456,7 +524,10 @@ export const OrderSummaryGsrView: React.FC = () => {
     if (!itemSearchTerm.trim()) return centerItems;
     const kw = itemSearchTerm.trim().toLowerCase();
     return centerItems.filter(
-      (it) => it.partName.toLowerCase().includes(kw) || it.partNo.toLowerCase().includes(kw)
+      (it) =>
+        it.partName.toLowerCase().includes(kw) ||
+        it.partNo.toLowerCase().includes(kw) ||
+        it.kind.toLowerCase().includes(kw)
     );
   }, [centerItems, itemSearchTerm]);
 
@@ -809,8 +880,8 @@ export const OrderSummaryGsrView: React.FC = () => {
             {/* ── 탭 1: 센터별 집계 + 선택 센터 품목 상세 2분할 ── */}
             {activeTab === 'CENTER' && (
               <div className="flex-1 flex gap-3 min-h-0 overflow-hidden">
-                {/* 좌측 (65%): 센터별 랭킹 & 출하 집계 */}
-                <div className="w-[62%] flex flex-col bg-white border border-slate-300 rounded-2xl shadow-xs overflow-hidden">
+                {/* 좌측 (44%): 센터별 랭킹 & 출하 집계 */}
+                <div className="w-[44%] flex flex-col bg-white border border-slate-300 rounded-2xl shadow-xs overflow-hidden">
                   <div className="bg-slate-100/90 px-4 py-2 border-b border-slate-300 flex items-center justify-between gap-2 shrink-0">
                     <div className="flex items-center gap-2">
                       <Building2 size={16} className="text-blue-600" />
@@ -926,7 +997,7 @@ export const OrderSummaryGsrView: React.FC = () => {
                         <tfoot className="bg-[#fef9c3] font-mono font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0 z-10 shadow-sm">
                           <tr>
                             <td colSpan={2} className="py-2 px-3 font-sans font-black text-center border-r border-slate-300">
-                              합계 ({centerTotals.itemCount}개 센터)
+                              합계 ({filteredCenterSummary.length}개 센터)
                             </td>
                             <td className="py-2 px-2 text-center border-r border-slate-300">{centerTotals.itemCount}</td>
                             <td className="py-2 px-2.5 text-right text-sm font-black text-blue-950 border-r border-slate-300">
@@ -951,16 +1022,16 @@ export const OrderSummaryGsrView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* 우측 (38%): 선택 센터 품목별 출하 내역 */}
-                <div className="w-[38%] flex flex-col bg-white border border-slate-300 rounded-2xl shadow-xs overflow-hidden">
+                {/* 우측 (56%): 선택 센터 품목별 출하 내역 */}
+                <div className="w-[56%] flex flex-col bg-white border border-slate-300 rounded-2xl shadow-xs overflow-hidden">
                   <div className="bg-slate-100/90 px-4 py-2 border-b border-slate-300 flex items-center justify-between gap-2 shrink-0">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 font-black text-sm text-slate-900 truncate">
                         <Building2 size={15} className="text-amber-600 shrink-0" />
-                        <span className="truncate">[{selectedCenter || '센터 선택'}] 품목 출하</span>
+                        <span className="truncate">[{selectedCenter || '센터 선택'}] 품목별 출하 상세</span>
                       </div>
                       <div className="text-[11px] font-bold text-slate-500 font-mono">
-                        총 {filteredCenterItems.length}종 • {fmt(centerItemsTotalQty)} EA • ₩{fmt(centerItemsTotalAmt)}원
+                        총 {filteredCenterItems.length}종 • 1편 {fmt(centerItemsTotalQty1)} / 2편 {fmt(centerItemsTotalQty2)} • 합계 {fmt(centerItemsTotalQty)} EA • ₩{fmt(centerItemsTotalAmt)}원
                       </div>
                     </div>
 
@@ -969,10 +1040,10 @@ export const OrderSummaryGsrView: React.FC = () => {
                       <Search size={12} className="absolute left-2.5 top-2 text-slate-400" />
                       <input
                         type="text"
-                        placeholder="품명/품번 검색..."
+                        placeholder="분류/품명/품번 검색..."
                         value={itemSearchTerm}
                         onChange={(e) => setItemSearchTerm(e.target.value)}
-                        className="pl-7 pr-2.5 py-1 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 w-32"
+                        className="pl-7 pr-2.5 py-1 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 w-40"
                       />
                     </div>
                   </div>
@@ -982,16 +1053,18 @@ export const OrderSummaryGsrView: React.FC = () => {
                       <table className="w-full min-w-full text-xs sm:text-[13px] border-collapse font-sans">
                         <thead className="bg-slate-100 text-slate-800 sticky top-0 border-b border-slate-300 z-10 font-bold whitespace-nowrap text-center">
                           <tr>
-                            <th className="py-2.5 px-2 border-r border-slate-200 min-w-[70px]">품번</th>
-                            <th className="py-2.5 px-3 border-r border-slate-200 text-left">품명</th>
-                            <th className="py-2.5 px-2.5 border-r border-slate-200 text-right min-w-[75px]">수량</th>
-                            <th className="py-2.5 px-2.5 text-right min-w-[85px]">금액</th>
+                            <th className="py-2.5 px-2 border-r border-slate-200 min-w-[68px]">분류</th>
+                            <th className="py-2.5 px-3 border-r border-slate-200 text-left min-w-[180px]">품명</th>
+                            <th className="py-2.5 px-2 border-r border-slate-200 text-right min-w-[68px] bg-emerald-50/60 text-emerald-900">1편</th>
+                            <th className="py-2.5 px-2 border-r border-slate-200 text-right min-w-[68px] bg-indigo-50/60 text-indigo-900">2편</th>
+                            <th className="py-2.5 px-2.5 border-r border-slate-200 text-right min-w-[75px] bg-blue-50/60 text-blue-950">합계</th>
+                            <th className="py-2.5 px-2.5 text-right min-w-[90px]">금액 (원)</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 font-mono">
                           {filteredCenterItems.length === 0 ? (
                             <tr>
-                              <td colSpan={4} className="py-12 text-center text-slate-400 font-sans text-xs">
+                              <td colSpan={6} className="py-12 text-center text-slate-400 font-sans text-xs">
                                 등록된 품목이 없습니다.
                               </td>
                             </tr>
@@ -1003,21 +1076,28 @@ export const OrderSummaryGsrView: React.FC = () => {
                                   : 0;
                               return (
                                 <tr key={`${it.partNo}-${idx}`} className="hover:bg-blue-50/60 transition-colors">
-                                  <td className="py-2 px-2 text-center text-slate-600 font-mono text-xs border-r border-slate-200">
-                                    {it.partNo}
+                                  <td className="py-2 px-2 text-center font-sans font-bold text-[11px] text-slate-700 border-r border-slate-200 bg-slate-50/50 whitespace-nowrap">
+                                    {it.kind}
                                   </td>
                                   <td className="py-2 px-3 font-sans text-left font-bold text-slate-900 border-r border-slate-200">
-                                    <div className="truncate max-w-[150px]" title={it.partName}>
+                                    <div className="leading-snug" title={`${it.partName} (${it.partNo})`}>
                                       {it.partName}
                                     </div>
                                     <div className="flex items-center gap-1.5 mt-0.5">
-                                      <div className="w-16 bg-slate-200 h-1 rounded-full overflow-hidden">
+                                      <span className="text-[10px] text-slate-400 font-mono">{it.partNo}</span>
+                                      <div className="w-14 bg-slate-200 h-1 rounded-full overflow-hidden">
                                         <div style={{ width: `${itemPct}%` }} className="bg-amber-500 h-full" />
                                       </div>
-                                      <span className="text-[10px] text-slate-400 font-mono">{itemPct}%</span>
+                                      <span className="text-[10px] text-slate-500 font-mono">{itemPct}%</span>
                                     </div>
                                   </td>
-                                  <td className="py-2 px-2.5 text-right font-black text-sm text-blue-950 border-r border-slate-200 bg-blue-50/20">
+                                  <td className="py-2 px-2 text-right font-bold text-emerald-900 border-r border-slate-200 bg-emerald-50/20">
+                                    {fmt(it.qty1)}
+                                  </td>
+                                  <td className="py-2 px-2 text-right font-bold text-indigo-900 border-r border-slate-200 bg-indigo-50/20">
+                                    {fmt(it.qty2)}
+                                  </td>
+                                  <td className="py-2 px-2.5 text-right font-black text-sm text-blue-950 border-r border-slate-200 bg-blue-50/25">
                                     {fmt(it.qty)}
                                   </td>
                                   <td className="py-2 px-2.5 text-right font-bold text-slate-800">
@@ -1032,13 +1112,19 @@ export const OrderSummaryGsrView: React.FC = () => {
                           <tfoot className="bg-[#fef9c3] font-mono font-bold text-slate-900 border-t-2 border-slate-300 sticky bottom-0 z-10 shadow-sm">
                             <tr>
                               <td colSpan={2} className="py-2 px-3 font-sans font-black text-center border-r border-slate-300">
-                                센터 합계 ({filteredCenterItems.length}종)
+                                합계 ({filteredCenterItems.length}종)
+                              </td>
+                              <td className="py-2 px-2 text-right font-black text-emerald-950 border-r border-slate-300">
+                                {fmt(filteredCenterItems.reduce((s, it) => s + it.qty1, 0))}
+                              </td>
+                              <td className="py-2 px-2 text-right font-black text-indigo-950 border-r border-slate-300">
+                                {fmt(filteredCenterItems.reduce((s, it) => s + it.qty2, 0))}
                               </td>
                               <td className="py-2 px-2.5 text-right text-sm font-black text-blue-950 border-r border-slate-300">
-                                {fmt(centerItemsTotalQty)}
+                                {fmt(filteredCenterItems.reduce((s, it) => s + it.qty, 0))}
                               </td>
                               <td className="py-2 px-2.5 text-right font-black text-slate-950">
-                                {fmt(centerItemsTotalAmt)}
+                                {fmt(filteredCenterItems.reduce((s, it) => s + it.amt, 0))}
                               </td>
                             </tr>
                           </tfoot>
@@ -1059,11 +1145,21 @@ export const OrderSummaryGsrView: React.FC = () => {
                     <span className="font-black text-sm text-slate-900">
                       품목군별 종합 집계 (정기 vs 추가 · 1편 vs 2편)
                     </span>
-                    <span className="text-xs bg-indigo-100 text-indigo-800 font-black px-2 py-0.5 rounded-full">
-                      클릭 시 해당 품목 수주 목록 드릴다운
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (expandedKinds.size >= kindSummary.length) {
+                          setExpandedKinds(new Set());
+                        } else {
+                          setExpandedKinds(new Set(kindSummary.map((k) => k.kind)));
+                        }
+                      }}
+                      className="text-xs bg-indigo-100 hover:bg-indigo-200 text-indigo-900 font-black px-2.5 py-0.5 rounded-full transition cursor-pointer"
+                    >
+                      {expandedKinds.size >= kindSummary.length ? '전체 접기' : '전체 품목 펼치기'}
+                    </button>
                   </div>
-                  <span className="text-xs text-slate-500 font-mono">단위: EA, 원</span>
+                  <span className="text-xs text-slate-500 font-mono">행 클릭: 상세 팝업 · 화살표: 품목 펼치기 · 단위: EA, 원</span>
                 </div>
 
                 <div className="flex-1 overflow-auto">
@@ -1071,8 +1167,8 @@ export const OrderSummaryGsrView: React.FC = () => {
                     <table className="w-full min-w-full text-xs sm:text-[13px] border-collapse font-sans">
                       <thead className="bg-slate-100 text-slate-800 sticky top-0 border-b border-slate-300 z-10 font-bold whitespace-nowrap text-center">
                         <tr className="border-b border-slate-200">
-                          <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-200 min-w-[90px]">
-                            품목군
+                          <th rowSpan={2} className="py-2.5 px-3 border-r border-slate-200 min-w-[130px]">
+                            품목군 / 품명
                           </th>
                           <th rowSpan={2} className="py-2.5 px-2 border-r border-slate-200 min-w-[55px]">
                             품목수
@@ -1081,10 +1177,10 @@ export const OrderSummaryGsrView: React.FC = () => {
                             총합계
                           </th>
                           <th colSpan={6} className="py-2 px-2 border-r border-slate-200 bg-emerald-50/70 text-emerald-950">
-                            1편 (야간)
+                            1편 (오후)
                           </th>
                           <th colSpan={6} className="py-2 px-2 border-r border-slate-200 bg-indigo-50/70 text-indigo-950">
-                            2편 (주간)
+                            2편 (오전)
                           </th>
                           <th rowSpan={2} className="py-2.5 px-2.5 min-w-[70px]" title="직전 동일 기간 대비 증감률">
                             전일비
@@ -1118,66 +1214,110 @@ export const OrderSummaryGsrView: React.FC = () => {
                       <tbody className="divide-y divide-slate-200 font-mono">
                         {kindSummary.map((row) => {
                           const dod = dayOverDay(row.kind, row.totalQty);
+                          const isExpanded = expandedKinds.has(row.kind);
+                          const subItems = kindItemsMap[row.kind] || [];
                           return (
-                            <tr
-                              key={row.kind}
-                              onClick={() => setDrillKind(row.kind)}
-                              className="hover:bg-blue-50/70 cursor-pointer transition-colors"
-                              title="클릭하면 구성 수주 목록 표시"
-                            >
-                              <td className="py-2 px-3 font-sans font-black text-center text-sm text-slate-900 border-r border-slate-200 bg-slate-50/50">
-                                {row.kind}
-                              </td>
-                              <td className="py-2 px-2 text-center text-slate-600 border-r border-slate-200">
-                                {row.itemCount}
-                              </td>
-                              <td className={`${cellCls} font-black text-sm text-blue-950 bg-blue-50/40`}>
-                                {fmt(row.totalQty)}
-                              </td>
-                              <td className={`${cellCls} font-black text-slate-900 bg-blue-50/20`}>
-                                {fmt(row.totalAmt)}
-                              </td>
-                              <td className={cellCls}>{fmt(row.reg1Qty)}</td>
-                              <td className={cellCls}>{fmt(row.reg1Amt)}</td>
-                              <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
-                                {fmt(row.ext1Qty)}
-                              </td>
-                              <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
-                                {fmt(row.ext1Amt)}
-                              </td>
-                              <td className={`${cellCls} font-black text-emerald-950 bg-emerald-100/40`}>
-                                {fmt(row.reg1Qty + row.ext1Qty)}
-                              </td>
-                              <td className={`${cellCls} font-black text-emerald-950 bg-emerald-100/40`}>
-                                {fmt(row.reg1Amt + row.ext1Amt)}
-                              </td>
-                              <td className={cellCls}>{fmt(row.reg2Qty)}</td>
-                              <td className={cellCls}>{fmt(row.reg2Amt)}</td>
-                              <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
-                                {fmt(row.ext2Qty)}
-                              </td>
-                              <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
-                                {fmt(row.ext2Amt)}
-                              </td>
-                              <td className={`${cellCls} font-black text-indigo-950 bg-indigo-100/40`}>
-                                {fmt(row.reg2Qty + row.ext2Qty)}
-                              </td>
-                              <td className={`${cellCls} font-black text-indigo-950 bg-indigo-100/40`}>
-                                {fmt(row.reg2Amt + row.ext2Amt)}
-                              </td>
-                              <td
-                                className={`py-2 px-2 text-center text-xs font-black ${
-                                  dod.up === true
-                                    ? 'text-rose-600 bg-rose-50/50'
-                                    : dod.up === false
-                                    ? 'text-blue-600 bg-blue-50/50'
-                                    : 'text-slate-400'
-                                }`}
-                                title={dod.title}
+                            <React.Fragment key={row.kind}>
+                              <tr
+                                onClick={() => {
+                                  setDrillTab('ITEM');
+                                  setDrillKind(row.kind);
+                                }}
+                                className="hover:bg-blue-50/70 cursor-pointer transition-colors"
+                                title="클릭하면 품목별 상세 팝업 표시"
                               >
-                                {dod.text}
-                              </td>
-                            </tr>
+                                <td className="py-2 px-2.5 font-sans font-black text-left text-sm text-slate-900 border-r border-slate-200 bg-slate-50/50">
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        toggleKindExpand(row.kind);
+                                      }}
+                                      className="p-0.5 rounded hover:bg-slate-200 text-slate-500 hover:text-indigo-700 cursor-pointer"
+                                      title={isExpanded ? '접기' : '품목 펼치기'}
+                                    >
+                                      {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+                                    </button>
+                                    <span>{row.kind}</span>
+                                  </div>
+                                </td>
+                                <td className="py-2 px-2 text-center text-slate-600 border-r border-slate-200">
+                                  {row.itemCount}
+                                </td>
+                                <td className={`${cellCls} font-black text-sm text-blue-950 bg-blue-50/40`}>
+                                  {fmt(row.totalQty)}
+                                </td>
+                                <td className={`${cellCls} font-black text-slate-900 bg-blue-50/20`}>
+                                  {fmt(row.totalAmt)}
+                                </td>
+                                <td className={cellCls}>{fmt(row.reg1Qty)}</td>
+                                <td className={cellCls}>{fmt(row.reg1Amt)}</td>
+                                <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
+                                  {fmt(row.ext1Qty)}
+                                </td>
+                                <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
+                                  {fmt(row.ext1Amt)}
+                                </td>
+                                <td className={`${cellCls} font-black text-emerald-950 bg-emerald-100/40`}>
+                                  {fmt(row.reg1Qty + row.ext1Qty)}
+                                </td>
+                                <td className={`${cellCls} font-black text-emerald-950 bg-emerald-100/40`}>
+                                  {fmt(row.reg1Amt + row.ext1Amt)}
+                                </td>
+                                <td className={cellCls}>{fmt(row.reg2Qty)}</td>
+                                <td className={cellCls}>{fmt(row.reg2Amt)}</td>
+                                <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
+                                  {fmt(row.ext2Qty)}
+                                </td>
+                                <td className={`${cellCls} text-amber-800 font-bold bg-amber-50/30`}>
+                                  {fmt(row.ext2Amt)}
+                                </td>
+                                <td className={`${cellCls} font-black text-indigo-950 bg-indigo-100/40`}>
+                                  {fmt(row.reg2Qty + row.ext2Qty)}
+                                </td>
+                                <td className={`${cellCls} font-black text-indigo-950 bg-indigo-100/40`}>
+                                  {fmt(row.reg2Amt + row.ext2Amt)}
+                                </td>
+                                <td
+                                  className={`py-2 px-2 text-center text-xs font-black ${
+                                    dod.up === true
+                                      ? 'text-rose-600 bg-rose-50/50'
+                                      : dod.up === false
+                                      ? 'text-blue-600 bg-blue-50/50'
+                                      : 'text-slate-400'
+                                  }`}
+                                  title={dod.title}
+                                >
+                                  {dod.text}
+                                </td>
+                              </tr>
+                              {isExpanded &&
+                                subItems.map((it) => {
+                                  const subAmt1 = Math.round(it.qty1 * it.unitPrice);
+                                  const subAmt2 = Math.round(it.qty2 * it.unitPrice);
+                                  return (
+                                    <tr key={`${row.kind}-${it.partNo}`} className="bg-slate-50/70 hover:bg-indigo-50/40 text-slate-700">
+                                      <td colSpan={2} className="py-1.5 pl-8 pr-2 font-sans text-left text-xs font-bold text-slate-800 border-r border-slate-200">
+                                        <span className="text-slate-400 mr-1.5">└</span>
+                                        <span>{it.partName}</span>
+                                        <span className="ml-1.5 text-[10px] font-mono text-slate-400">{it.partNo}</span>
+                                      </td>
+                                      <td className={`${cellCls} font-bold text-blue-900 bg-blue-50/20`}>{fmt(it.qty)}</td>
+                                      <td className={`${cellCls} text-slate-700`}>{fmt(it.amt)}</td>
+                                      <td className={`${cellCls} text-slate-400`} colSpan={4}></td>
+                                      <td className={`${cellCls} font-bold text-emerald-900 bg-emerald-50/30`}>{fmt(it.qty1)}</td>
+                                      <td className={`${cellCls} text-emerald-800 bg-emerald-50/20`}>{fmt(subAmt1)}</td>
+                                      <td className={`${cellCls} text-slate-400`} colSpan={4}></td>
+                                      <td className={`${cellCls} font-bold text-indigo-900 bg-indigo-50/30`}>{fmt(it.qty2)}</td>
+                                      <td className={`${cellCls} text-indigo-800 bg-indigo-50/20`}>{fmt(subAmt2)}</td>
+                                      <td className="py-1.5 px-2 text-center text-[11px] text-slate-400">
+                                        {row.totalQty > 0 ? `${((it.qty / row.totalQty) * 100).toFixed(1)}%` : '-'}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                            </React.Fragment>
                           );
                         })}
                       </tbody>
@@ -1320,71 +1460,184 @@ export const OrderSummaryGsrView: React.FC = () => {
         )}
       </div>
 
-      {/* 드릴다운 팝업 모달 (품목 구성 수주 목록) */}
-      {drillKind !== null && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-2xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-[680px] max-w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in-50 zoom-in-95 duration-150">
-            <div className="px-5 py-3.5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-4 bg-blue-500 rounded-2xs inline-block" />
-                <span className="font-black text-base">
-                  [{drillKind}] 구성 수주 상세 내역 ({drillRows.length}건)
+      {/* 드릴다운 팝업 모달 (품목별 상세 / 구성 수주 전표) */}
+      {drillKind !== null && (() => {
+        const modalItems = kindItemsMap[drillKind] || [];
+        const modalTotalQty = modalItems.reduce((s, it) => s + it.qty, 0);
+        const modalTotalQty1 = modalItems.reduce((s, it) => s + it.qty1, 0);
+        const modalTotalQty2 = modalItems.reduce((s, it) => s + it.qty2, 0);
+        const modalTotalAmt = modalItems.reduce((s, it) => s + it.amt, 0);
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-2xs flex items-center justify-center p-4"
+            onClick={() => setDrillKind(null)}
+          >
+            <div
+              className="bg-white rounded-2xl shadow-2xl border border-slate-300 w-[860px] max-w-full max-h-[85vh] flex flex-col overflow-hidden animate-in fade-in-50 zoom-in-95 duration-150"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-3.5 bg-gradient-to-r from-slate-900 to-slate-800 text-white flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-2.5 h-4 bg-blue-500 rounded-2xs inline-block" />
+                  <span className="font-black text-base">
+                    [{drillKind}] 상세 집계 내역 ({modalItems.length}개 품목 · {fmt(modalTotalQty)} EA)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDrillKind(null)}
+                  className="px-3 py-1 rounded-xl bg-white/15 hover:bg-rose-500 font-bold text-xs text-white transition cursor-pointer"
+                >
+                  닫기
+                </button>
+              </div>
+
+              {/* 모달 내 탭 전환: 품목별 상세 vs 수주 전표별 */}
+              <div className="px-5 pt-2.5 bg-slate-100 border-b border-slate-300 flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDrillTab('ITEM')}
+                    className={`px-3.5 py-1.5 rounded-t-lg text-xs font-black cursor-pointer transition ${
+                      drillTab === 'ITEM'
+                        ? 'bg-white text-blue-900 border-t-2 border-blue-600'
+                        : 'text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    품목별 상세 ({modalItems.length}종)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrillTab('ORDER')}
+                    className={`px-3.5 py-1.5 rounded-t-lg text-xs font-black cursor-pointer transition ${
+                      drillTab === 'ORDER'
+                        ? 'bg-white text-blue-900 border-t-2 border-blue-600'
+                        : 'text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    수주 전표별 ({drillRows.length}건)
+                  </button>
+                </div>
+                <span className="text-[11px] font-mono text-slate-500 pb-1">
+                  1편 {fmt(modalTotalQty1)} / 2편 {fmt(modalTotalQty2)} EA
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => setDrillKind(null)}
-                className="px-3 py-1 rounded-xl bg-white/15 hover:bg-rose-500 font-bold text-xs text-white transition cursor-pointer"
-              >
-                닫기 (ESC)
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto">
-              <table className="w-full text-xs sm:text-[13px] border-collapse font-sans">
-                <thead className="bg-slate-100 text-slate-800 sticky top-0 border-b border-slate-300 text-center font-bold whitespace-nowrap">
-                  <tr>
-                    <th className="py-2 px-3 border-r border-slate-200">주문번호</th>
-                    <th className="py-2 px-2 border-r border-slate-200">일자</th>
-                    <th className="py-2 px-3 border-r border-slate-200 text-left">납품 센터</th>
-                    <th className="py-2 px-2.5 border-r border-slate-200 text-right">수량 (EA)</th>
-                    <th className="py-2 px-2.5 text-right">금액 (원)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 font-mono">
-                  {drillRows.map((r, i) => (
-                    <tr key={`${r.orderNo}-${i}`} className="hover:bg-blue-50/60 transition-colors">
-                      <td className="py-2 px-3 border-r border-slate-200 text-slate-600">{r.orderNo}</td>
-                      <td className="py-2 px-2 text-center border-r border-slate-200">{r.orderDate}</td>
-                      <td className="py-2 px-3 font-sans font-bold text-left border-r border-slate-200 text-slate-900">
-                        {r.centerCode}
-                      </td>
-                      <td className="py-2 px-2.5 text-right font-black text-sm text-blue-950 border-r border-slate-200 bg-blue-50/20">
-                        {r.qty.toLocaleString('ko-KR')}
-                      </td>
-                      <td className="py-2 px-2.5 text-right font-bold text-slate-800">
-                        {r.amt.toLocaleString('ko-KR')}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-[#fef9c3] font-mono font-bold border-t-2 border-slate-300 sticky bottom-0">
-                  <tr>
-                    <td colSpan={3} className="py-2.5 px-3 font-sans font-black text-center border-r border-slate-300">
-                      합계 ({drillRows.length}건)
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right text-base font-black text-blue-950 border-r border-slate-300">
-                      {drillRows.reduce((s, r) => s + r.qty, 0).toLocaleString('ko-KR')}
-                    </td>
-                    <td className="py-2.5 px-2.5 text-right text-sm font-black text-slate-950">
-                      {drillRows.reduce((s, r) => s + r.amt, 0).toLocaleString('ko-KR')}
-                    </td>
-                  </tr>
-                </tfoot>
-              </table>
+
+              <div className="flex-1 overflow-y-auto">
+                {drillTab === 'ITEM' ? (
+                  <table className="w-full text-xs sm:text-[13px] border-collapse font-sans">
+                    <thead className="bg-slate-100 text-slate-800 sticky top-0 border-b border-slate-300 text-center font-bold whitespace-nowrap">
+                      <tr>
+                        <th className="py-2 px-2 border-r border-slate-200 w-[44px]">No</th>
+                        <th className="py-2 px-3 border-r border-slate-200 text-left">품명 (품번)</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right bg-emerald-50/60 text-emerald-900">1편 (오후)</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right bg-indigo-50/60 text-indigo-900">2편 (오전)</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right bg-blue-50/60 text-blue-950">합계 (EA)</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right">단가</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right">금액 (원)</th>
+                        <th className="py-2 px-2 text-center">비중</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono">
+                      {modalItems.map((it, i) => {
+                        const pct = modalTotalQty > 0 ? ((it.qty / modalTotalQty) * 100).toFixed(1) : '0.0';
+                        return (
+                          <tr key={`${it.partNo}-${i}`} className="hover:bg-blue-50/60 transition-colors">
+                            <td className="py-2 px-2 text-center text-slate-500 border-r border-slate-200">{i + 1}</td>
+                            <td className="py-2 px-3 font-sans font-bold text-left border-r border-slate-200 text-slate-900">
+                              <div>{it.partName}</div>
+                              <div className="text-[10px] font-mono text-slate-400">{it.partNo}</div>
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-bold text-emerald-900 border-r border-slate-200 bg-emerald-50/20">
+                              {fmt(it.qty1)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-bold text-indigo-900 border-r border-slate-200 bg-indigo-50/20">
+                              {fmt(it.qty2)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-black text-sm text-blue-950 border-r border-slate-200 bg-blue-50/25">
+                              {fmt(it.qty)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right text-slate-600 border-r border-slate-200">
+                              {fmt(it.unitPrice)}
+                            </td>
+                            <td className="py-2 px-2.5 text-right font-bold text-slate-800 border-r border-slate-200">
+                              {fmt(it.amt)}
+                            </td>
+                            <td className="py-2 px-2 text-center text-xs text-slate-600">{pct}%</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-[#fef9c3] font-mono font-bold border-t-2 border-slate-300 sticky bottom-0">
+                      <tr>
+                        <td colSpan={2} className="py-2.5 px-3 font-sans font-black text-center border-r border-slate-300">
+                          합계 ({modalItems.length}종)
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right font-black text-emerald-950 border-r border-slate-300">
+                          {fmt(modalTotalQty1)}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right font-black text-indigo-950 border-r border-slate-300">
+                          {fmt(modalTotalQty2)}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-base font-black text-blue-950 border-r border-slate-300">
+                          {fmt(modalTotalQty)}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-slate-400 border-r border-slate-300">-</td>
+                        <td className="py-2.5 px-2.5 text-right text-sm font-black text-slate-950 border-r border-slate-300">
+                          {fmt(modalTotalAmt)}
+                        </td>
+                        <td className="py-2.5 px-2 text-center text-xs font-sans font-black">100%</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                ) : (
+                  <table className="w-full text-xs sm:text-[13px] border-collapse font-sans">
+                    <thead className="bg-slate-100 text-slate-800 sticky top-0 border-b border-slate-300 text-center font-bold whitespace-nowrap">
+                      <tr>
+                        <th className="py-2 px-3 border-r border-slate-200">주문번호</th>
+                        <th className="py-2 px-2 border-r border-slate-200">일자</th>
+                        <th className="py-2 px-3 border-r border-slate-200 text-left">납품 센터</th>
+                        <th className="py-2 px-2.5 border-r border-slate-200 text-right">수량 (EA)</th>
+                        <th className="py-2 px-2.5 text-right">금액 (원)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 font-mono">
+                      {drillRows.map((r, i) => (
+                        <tr key={`${r.orderNo}-${i}`} className="hover:bg-blue-50/60 transition-colors">
+                          <td className="py-2 px-3 border-r border-slate-200 text-slate-600">{r.orderNo}</td>
+                          <td className="py-2 px-2 text-center border-r border-slate-200">{r.orderDate}</td>
+                          <td className="py-2 px-3 font-sans font-bold text-left border-r border-slate-200 text-slate-900">
+                            {r.centerCode}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-black text-sm text-blue-950 border-r border-slate-200 bg-blue-50/20">
+                            {r.qty.toLocaleString('ko-KR')}
+                          </td>
+                          <td className="py-2 px-2.5 text-right font-bold text-slate-800">
+                            {r.amt.toLocaleString('ko-KR')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-[#fef9c3] font-mono font-bold border-t-2 border-slate-300 sticky bottom-0">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 px-3 font-sans font-black text-center border-r border-slate-300">
+                          합계 ({drillRows.length}건)
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-base font-black text-blue-950 border-r border-slate-300">
+                          {drillRows.reduce((s, r) => s + r.qty, 0).toLocaleString('ko-KR')}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-right text-sm font-black text-slate-950">
+                          {drillRows.reduce((s, r) => s + r.amt, 0).toLocaleString('ko-KR')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

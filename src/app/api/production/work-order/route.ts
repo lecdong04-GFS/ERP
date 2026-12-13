@@ -719,7 +719,7 @@ export async function GET(req: NextRequest) {
       const d = new Date(Date.now() + 9 * 3600 * 1000 - 14 * 86400 * 1000);
       return d.toISOString().slice(0, 10);
     })();
-    const [targetSnapshots, latestSnapshots, allInventories] = await Promise.all([
+    const [targetSnapshots, latestSnapshots, allInventories, savedOrders, bomHeaders] = await Promise.all([
       prisma.inventorySnapshot.findMany({
         where: { snapshotDate: targetDate },
         select: { snapshotDate: true, warehouse: true, productName: true, productCode: true, currentQty: true },
@@ -739,6 +739,50 @@ export async function GET(req: NextRequest) {
           currentQty: true,
           product: { select: { name: true } },
         },
+      }),
+      refresh
+        ? Promise.resolve([])
+        : prisma.workOrder.findMany({
+            where: {
+              workDate: targetDate,
+              ...(shift && shift !== '전체' ? { shift } : {}),
+              ...(line && line !== 'ALL' ? { gyeName: { contains: line } } : {}),
+              ...(status ? { status } : {}),
+            },
+            include: {
+              gye: { select: { id: true, name: true } },
+              product: { select: { id: true, productCode: true, name: true, spec: true, unit: true, warehouse: true } },
+            },
+            orderBy: { workSeq: 'asc' },
+          }),
+      prisma.bomHeader.findMany({
+        where: { isUsed: true },
+        select: {
+          id: true,
+          parentProductId: true,
+          parentProduct: { select: { id: true, name: true, category: true, productCode: true, spec: true } },
+          details: {
+            select: {
+              unitQty: true,
+              unit: true,
+              yieldRate: true,
+              sortOrder: true,
+              childProduct: {
+                select: {
+                  id: true,
+                  productCode: true,
+                  name: true,
+                  spec: true,
+                  unit: true,
+                  category: true,
+                },
+              },
+              gye: { select: { id: true, name: true } },
+            },
+            orderBy: { sortOrder: 'asc' },
+          },
+        },
+        orderBy: { id: 'asc' },
       }),
     ]);
 
@@ -780,42 +824,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 3) DB에 이미 저장된 WorkOrder가 있는지 확인 (refresh 요청 시 저장본을 우회하고 최신 수주 기반 재계산)
-    const savedOrders = refresh
-      ? []
-      : await prisma.workOrder.findMany({
-          where: {
-            workDate: targetDate,
-            ...(shift && shift !== '전체' ? { shift } : {}),
-            ...(line && line !== 'ALL' ? { gyeName: { contains: line } } : {}),
-            ...(status ? { status } : {}),
-          },
-          include: {
-            gye: true,
-            product: {
-              include: { inventories: true },
-            },
-          },
-          orderBy: { workSeq: 'asc' },
-        });
-
-    // 4) 활성 정본 BOM 전체 로드 (공통 캐시 인덱싱 및 정밀 룩업 구축)
-    const bomHeaders = await prisma.bomHeader.findMany({
-      where: { isUsed: true },
-      include: {
-        parentProduct: true,
-        details: {
-          include: {
-            childProduct: {
-              include: { inventories: true },
-            },
-            gye: true,
-          },
-          orderBy: { sortOrder: 'asc' },
-        },
-      },
-      orderBy: { id: 'asc' },
-    });
+    // 3~4) savedOrders 및 bomHeaders는 위에서 병렬 조회 완료
 
     // 정본(g/매/장) BOM 헤더를 .xls 다단계 더미 포함 헤더보다 우선 배치
     bomHeaders.sort((a, b) => {
@@ -888,7 +897,7 @@ export async function GET(req: NextRequest) {
       const formatted = savedOrders.map((w, idx) => {
         const inv = stockMapByNorm.get(normName(w.productName)) || (w.productCode ? stockMapByCode.get(w.productCode) : undefined);
         const wh = inv ? normalizeWarehouse(inv.warehouse) : determineWarehouse(w.product, w.gyeName);
-        const liveStock = inv ? inv.currentQty : (w.product?.inventories?.[0]?.currentQty || 0);
+        const liveStock = inv ? inv.currentQty : 0;
 
         // BOM 자재 정밀 매핑
         const bom = findBom(w.productName);

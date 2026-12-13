@@ -442,6 +442,8 @@ export async function buildOrderSheet(params?: {
       liveBomUsage: liveBomVal ?? null,
       surveyDailyUsage: surveyDaily,
       suppressedSurveyDailyUsage,
+      simWeekdayUsages: liveBomUsage?.simWeekdayUsageByProductId?.get(p.id),
+      simTargetDateActualUsage: liveBomUsage?.simTargetDateUsageByProductId?.get(p.id),
       isDormant,
       dormantTier,
       activeBomCount: activity?.activeBomCount ?? 0,

@@ -56,7 +56,10 @@ interface AdminContextType {
 
 const AdminContext = createContext<AdminContextType | null>(null);
 
-export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const AdminProvider: React.FC<{ children: React.ReactNode; enabled?: boolean }> = ({
+  children,
+  enabled = true,
+}) => {
   const { data: session, status: sessionStatus } = useSession();
   const isAdminSession = useMemo(() => {
     const user = session?.user as Record<string, any> | undefined;
@@ -67,9 +70,9 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // 1. Users
   const [users, setUsers] = useState<AdminUserItem[]>(INITIAL_ADMIN_USERS);
 
-  // DB 사용자 로드 (관리자 세션일 때만 호출 — 비관리자 403 오류 방지)
+  // DB 사용자 로드 (관리자 세션 + Admin 화면 활성화 시에만 호출)
   useEffect(() => {
-    if (sessionStatus !== 'authenticated' || !isAdminSession) return;
+    if (!enabled || sessionStatus !== 'authenticated' || !isAdminSession) return;
     fetch('/api/admin/user')
       .then((res) => res.json())
       .then((res) => {
@@ -103,7 +106,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       })
       .catch((err) => console.error('Failed to load admin users from DB:', err));
-  }, [sessionStatus, isAdminSession]);
+  }, [enabled, sessionStatus, isAdminSession]);
 
   const updateUser = useCallback((updated: AdminUserItem) => {
     setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
@@ -247,7 +250,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [changeRequests, setChangeRequests] = useState<ChangeRequestItem[]>(INITIAL_CHANGE_REQUESTS);
 
   useEffect(() => {
-    if (sessionStatus !== 'authenticated' || !isAdminSession) return;
+    if (!enabled || sessionStatus !== 'authenticated' || !isAdminSession) return;
     fetch('/api/admin/change-request')
       .then((res) => res.json())
       .then((json) => {
@@ -269,7 +272,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       })
       .catch((err) => console.error('Fetch change requests failed:', err));
-  }, [sessionStatus, isAdminSession]);
+  }, [enabled, sessionStatus, isAdminSession]);
 
   const addChangeRequest = useCallback((req: ChangeRequestItem) => {
     setChangeRequests((prev) => [req, ...prev]);
@@ -299,7 +302,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedSummaryPageCode, setSelectedSummaryPageCode] = useState<string | null>('Uc_BOM');
 
   useEffect(() => {
-    if (sessionStatus !== 'authenticated' || !isAdminSession) return;
+    if (!enabled || sessionStatus !== 'authenticated' || !isAdminSession) return;
     fetch('/api/admin/system-log')
       .then((res) => res.json())
       .then((json) => {
@@ -317,7 +320,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       })
       .catch((err) => console.error('Fetch system logs failed:', err));
-  }, [selectedDate, sessionStatus, isAdminSession]);
+  }, [enabled, selectedDate, sessionStatus, isAdminSession]);
 
   return (
     <AdminContext.Provider

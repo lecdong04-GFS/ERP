@@ -192,7 +192,7 @@ export async function runAiSystemInspection(options?: {
   }
 
   // ---------------------------------------------------------------------------
-  // 2. 발주일수(targetOrderDays) 누락 점검
+  // 2. 확보일수(targetOrderDays) 누락 점검
   // ---------------------------------------------------------------------------
   {
     const t0 = Date.now();
@@ -213,13 +213,13 @@ export async function runAiSystemInspection(options?: {
       checks.push({
         id: 'order_days',
         category: '발주·BOM',
-        title: '품목별 발주일수(targetOrderDays) 누락 점검',
+        title: '품목별 확보일수(targetOrderDays) 누락 점검',
         status,
         count: missingDays.length,
         summary:
           missingDays.length === 0
-            ? 'BOM 연결 활성 자재 전체에 발주일수가 정상 설정되어 있습니다.'
-            : `BOM 연결 자재 ${missingDays.length}종의 발주일수가 0일입니다 (추천발주 0박스 위험).`,
+            ? 'BOM 연결 활성 자재 전체에 확보일수가 정상 설정되어 있습니다.'
+            : `BOM 연결 자재 ${missingDays.length}종의 확보일수가 0일입니다 (추천발주 0박스 위험).`,
         durationMs: Date.now() - t0,
         actionTabId: 'pur-mat-order-day',
         actionLabel: '자재발주 열기',
@@ -233,7 +233,7 @@ export async function runAiSystemInspection(options?: {
       checks.push({
         id: 'order_days',
         category: '발주·BOM',
-        title: '품목별 발주일수(targetOrderDays) 누락 점검',
+        title: '품목별 확보일수(targetOrderDays) 누락 점검',
         status: 'danger',
         summary: `점검 오류: ${err?.message || err}`,
         durationMs: Date.now() - t0,

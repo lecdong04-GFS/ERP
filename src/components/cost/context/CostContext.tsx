@@ -49,7 +49,10 @@ interface CostContextType {
 
 const CostContext = createContext<CostContextType | null>(null);
 
-export const CostProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const CostProvider: React.FC<{ children: React.ReactNode; enabled?: boolean }> = ({
+  children,
+  enabled = true,
+}) => {
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [selectedMonth, setSelectedMonth] = useState<number>(10);
 
@@ -106,8 +109,9 @@ export const CostProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [recipeCostRates, setRecipeCostRates] =
     useState<RecipeCostRateItem[]>(INITIAL_RECIPE_COST_RATES);
 
-  // Fetch live data from cost APIs with graceful fallback
+  // Fetch live data from cost APIs only when Cost screens are activated
   useEffect(() => {
+    if (!enabled) return;
     const monthStr = `${selectedYear}-${String(selectedMonth).padStart(2, '0')}`;
 
     // 1. Fetch Product P&L
@@ -205,7 +209,7 @@ export const CostProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       })
       .catch((err) => console.error('Fetch overhead failed:', err));
-  }, [selectedYear, selectedMonth]);
+  }, [enabled, selectedYear, selectedMonth]);
 
   // Overhead Allocation Execution
   const allocateOverheadToProducts = useCallback(() => {
