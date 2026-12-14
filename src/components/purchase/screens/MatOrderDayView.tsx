@@ -6173,12 +6173,12 @@ export const MatOrderDayView: React.FC = () => {
                               }`}
                             >
                               <td colSpan={14} className="pl-[4.8%] pr-3 pt-0 pb-2.5">
-                                <div className="flex items-center gap-3">
+                                <div className="flex items-center gap-2.5 max-w-[980px]">
                                   {/* 좌측: 차분한 상태 지표 */}
                                   <button
                                     type="button"
                                     onClick={() => setSimTargetRowId(r.id)}
-                                    className={`shrink-0 w-[134px] inline-flex items-center gap-2 text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
+                                    className={`shrink-0 w-[116px] inline-flex items-center gap-1.5 text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
                                       isShort
                                         ? 'text-rose-700 font-bold'
                                         : isWarn
@@ -6218,6 +6218,7 @@ export const MatOrderDayView: React.FC = () => {
                                     {rowSim.days.map((d, dIdx) => {
                                       const dayShort = d.status === 'shortage';
                                       const dayWarn = d.status === 'warning';
+                                      const hasIncoming = d.totalIncomingBoxes > 0;
                                       const isFirstShort = firstShortDay?.date === d.date;
                                       const dayNum = Number(d.date.slice(8, 10));
                                       const shortVal =
@@ -6225,29 +6226,33 @@ export const MatOrderDayView: React.FC = () => {
                                       const fillPct =
                                         d.closingBags <= 0
                                           ? 0
-                                          : Math.min(100, Math.max(12, Math.round((d.closingBags / maxScaleBags) * 100)));
+                                          : Math.min(100, Math.max(14, Math.round((d.closingBags / maxScaleBags) * 100)));
                                       return (
                                         <div
                                           key={d.date}
-                                          className="relative h-full px-2 flex items-center justify-between gap-1 select-none"
+                                          className={`relative h-full px-1.5 flex items-center justify-between gap-0.5 select-none ${
+                                            dIdx === 0 ? 'bg-indigo-50/45' : ''
+                                          }`}
                                           title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}봉 · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}봉) · 소진 -${d.expectedUsageBags}봉 · 기말 ${d.closingBags}봉 (${d.remainingDays}일치)`}
                                         >
-                                          {/* 배경 수위 게이지 (재고 증감 흐름을 눈으로 바로 파악) */}
+                                          {/* 배경 수위 게이지 (상태별 색상 구분: 입고=블루, 여유=민트, 주의=앰버, 쇼트=로즈) */}
                                           {dayShort ? (
                                             <div
                                               className={`absolute inset-0 pointer-events-none ${
                                                 isFirstShort
-                                                  ? 'bg-rose-500/[0.16] border-b-2 border-rose-600'
-                                                  : 'bg-rose-500/[0.08] border-b-2 border-rose-400/70'
+                                                  ? 'bg-rose-500/[0.22] border-b-2 border-rose-600'
+                                                  : 'bg-rose-400/[0.10] border-b-2 border-rose-300'
                                               }`}
                                             />
                                           ) : (
                                             <div
                                               style={{ height: `${fillPct}%` }}
                                               className={`absolute inset-x-0 bottom-0 pointer-events-none transition-all ${
-                                                dayWarn
-                                                  ? 'bg-amber-400/[0.20] border-t-2 border-amber-500/80'
-                                                  : 'bg-emerald-500/[0.10] border-t-2 border-emerald-500/40'
+                                                hasIncoming
+                                                  ? 'bg-sky-500/[0.20] border-t-2 border-sky-500/85'
+                                                  : dayWarn
+                                                  ? 'bg-amber-400/[0.28] border-t-2 border-amber-500'
+                                                  : 'bg-emerald-500/[0.16] border-t-2 border-emerald-500/65'
                                               }`}
                                             />
                                           )}
@@ -6256,10 +6261,12 @@ export const MatOrderDayView: React.FC = () => {
                                           <span
                                             className={`relative z-[1] text-[11px] whitespace-nowrap ${
                                               dIdx === 0
-                                                ? 'text-slate-800 font-semibold'
+                                                ? 'text-indigo-700 font-extrabold'
                                                 : d.weekday === '일'
-                                                ? 'text-slate-400'
-                                                : 'text-slate-500'
+                                                ? 'text-rose-400/90 font-medium'
+                                                : d.weekday === '토'
+                                                ? 'text-sky-600/80 font-medium'
+                                                : 'text-slate-600'
                                             }`}
                                           >
                                             {dayNum}({d.weekday})
@@ -6267,20 +6274,26 @@ export const MatOrderDayView: React.FC = () => {
 
                                           {/* 핵심 수치: 입고(+Nb) / 쇼트(-N) / 기말재고 */}
                                           <span className="relative z-[1] font-mono tabular-nums whitespace-nowrap">
-                                            {d.totalIncomingBoxes > 0 ? (
-                                              <span className="px-1 py-[1px] rounded bg-blue-600/10 text-blue-700 text-[10.5px] font-bold">
+                                            {hasIncoming ? (
+                                              <span className="px-1 py-[1px] rounded bg-sky-600 text-white text-[10px] font-bold shadow-2xs">
                                                 +{d.totalIncomingBoxes}b
                                               </span>
                                             ) : dayShort ? (
-                                              <span className="text-[11.5px] font-bold text-rose-700">
+                                              <span
+                                                className={`text-[11.5px] ${
+                                                  isFirstShort
+                                                    ? 'font-extrabold text-rose-800'
+                                                    : 'font-semibold text-rose-600'
+                                                }`}
+                                              >
                                                 {shortVal}
                                               </span>
                                             ) : dayWarn ? (
-                                              <span className="text-[11px] font-semibold text-amber-800">
+                                              <span className="text-[11px] font-bold text-amber-900">
                                                 {d.closingBags}
                                               </span>
                                             ) : (
-                                              <span className="text-[11px] text-slate-400">
+                                              <span className="text-[11px] font-medium text-emerald-800/85">
                                                 {d.closingBags}
                                               </span>
                                             )}
@@ -6291,7 +6304,7 @@ export const MatOrderDayView: React.FC = () => {
                                   </div>
 
                                   {/* 우측: 최저 재고 또는 즉시 보정 */}
-                                  <div className="shrink-0 w-[90px] flex justify-end">
+                                  <div className="shrink-0 w-[86px] flex justify-end">
                                     {canQuickFix && fix ? (
                                       <button
                                         type="button"
@@ -7850,10 +7863,13 @@ export const MatOrderDayView: React.FC = () => {
         entries={shortageScanData.entries}
         virtualPlans={virtual10DayPlans}
         totalScanned={shortageScanData.totalScanned}
+        startDate={simStartDate}
+        weekDates={weekDates}
         useWeekdayPattern={simUseWeekdayPattern}
         onToggleWeekdayPattern={setSimUseWeekdayPattern}
         weekdayNote={liveBomMeta.weekdayNote}
         onOpenItemSim={(rowId) => setSimTargetRowId(rowId)}
+        onAdjustOrderBoxes={handleApplySimDayBoxes}
         onApplySingleFix={(entry) => {
           const fix = entry.sim.recommendedFix;
           if (!fix || !fix.canFixWithNewOrder || fix.addBoxes <= 0) return;

@@ -69,7 +69,7 @@ export async function buildOrderSheet(params?: {
     await Promise.allSettled([
       prisma.product.findMany({
         where: {
-          isUsed: true,
+          OR: [{ isUsed: true }, { status: '발주제외' }],
           category: { notIn: ['완성품', '반제품'] },
         },
         include: {
@@ -330,19 +330,23 @@ export async function buildOrderSheet(params?: {
 
   for (const p of products) {
     const name = p.name || p.productCode;
-    if (isTerminalProductStatus(p.status)) continue;
-    if (isExcludedFromOrder(name, checkDate)) continue;
-    const discDate = p.discontinuedDate ? normalizeDateYmd(p.discontinuedDate) : '';
-    if (discDate && checkDate >= discDate) continue;
-
     const norm = normName(name);
     const code = p.productCode || '';
-    const invs = p.inventories || [];
 
     const liveBomVal = liveBomUsage
       ? liveBomUsage.byProductId.get(p.id) ?? (code ? liveBomUsage.byProductCode.get(code) : undefined)
       : undefined;
     const isBomDriven = liveBomVal !== undefined && Number(liveBomVal) > 0;
+
+    // '발주제외' 품목은 평소 숨기되, 당일 수주 BOM 소요가 다시 발생하면 자동으로 발주 목록에 복귀
+    const isExcludedStatus = p.status === '발주제외';
+    if (isExcludedStatus && !isBomDriven) continue;
+    if (!isExcludedStatus && isTerminalProductStatus(p.status)) continue;
+    if (isExcludedFromOrder(name, checkDate)) continue;
+    const discDate = p.discontinuedDate ? normalizeDateYmd(p.discontinuedDate) : '';
+    if (discDate && checkDate >= discDate) continue;
+
+    const invs = p.inventories || [];
 
     if (invs.length === 0 && !isBomDriven && !(Number(p.targetOrderDays) > 0)) continue;
 

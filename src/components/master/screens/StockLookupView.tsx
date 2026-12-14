@@ -653,6 +653,7 @@ export const StockLookupView: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveStatusMsg, setSaveStatusMsg] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [isDownloadingSurvey, setIsDownloadingSurvey] = useState(false);
   const [isLiving, setIsLiving] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isAddingItem, setIsAddingItem] = useState(false);
@@ -1644,6 +1645,7 @@ export const StockLookupView: React.FC = () => {
 
         // 헤더 행 탐색 (최대 상위 10행 스캔)
         let headerIdx = -1;
+        let isUpgradedSurveyTemplate = Boolean(wb.Sheets['요약']);
         let colMap = {
           name: 3,
           vendor: 1,
@@ -1668,7 +1670,27 @@ export const StockLookupView: React.FC = () => {
           });
           if (hasNameHeader) {
             headerIdx = r;
-            const newMap = { ...colMap };
+            const hasUpgradedHeader = row.some((c: any) => {
+              const s = String(c ?? '').replace(/\s+/g, '');
+              return /투입완제품|금일소요량|전일\(봉\)/.test(s);
+            });
+            if (hasUpgradedHeader) isUpgradedSurveyTemplate = true;
+            const newMap = isUpgradedSurveyTemplate
+              ? {
+                  name: -1,
+                  vendor: -1,
+                  code: -1,
+                  inbound: -1,
+                  daily: -1,
+                  expiry: -1,
+                  box: -1,
+                  piece: -1,
+                  current: -1,
+                  pack: -1,
+                  price: -1,
+                  wh: -1,
+                }
+              : { ...colMap };
             row.forEach((cellVal: any, cIdx: number) => {
               const s = String(cellVal ?? '').replace(/\s+/g, '');
               if (/제품명|품명|품목명|자재명|원부자재명/.test(s)) newMap.name = cIdx;
@@ -1678,7 +1700,7 @@ export const StockLookupView: React.FC = () => {
               else if (/일사용량|일일사용량|일사용/.test(s)) newMap.daily = cIdx;
               else if (/유통기한|소비기한|기한/.test(s)) newMap.expiry = cIdx;
               else if (/박스|box/i.test(s)) newMap.box = cIdx;
-              else if (/낱개|낱개\(봉\)|봉수량|^봉$|^ea$/i.test(s) && !/입수|단가/.test(s)) newMap.piece = cIdx;
+              else if (/낱개|낱개\(봉\)|봉수량|^봉$|^ea$/i.test(s) && !/입수|단가|전일/.test(s)) newMap.piece = cIdx;
               else if (/현재고|실사재고|재고수량|^재고$/i.test(s)) newMap.current = cIdx;
               else if (/입수량|포장단위|^입수$/i.test(s)) newMap.pack = cIdx;
               else if (/봉단가|매입단가|^단가$/i.test(s)) newMap.price = cIdx;
@@ -1697,7 +1719,7 @@ export const StockLookupView: React.FC = () => {
           냉동: 73,
           상온: 88,
         };
-        // 창고별 발주대상 마지노선 품목 (해당 행까지 처리 후 이후 행은 자동 차단)
+        // 창고별 발주대상 마지노선 품목 (구양식 하단 삭제/불용행 자동 차단; 신규 업그레이드 양식은 합계 행까지 전체 반영)
         const SHEET_CUTOFF_KEYWORDS: Record<string, string> = {
           상온: '곱창삼각김밥김소프트',
           냉동: '홍피망슬라이스',
@@ -1705,8 +1727,8 @@ export const StockLookupView: React.FC = () => {
           냉장1: '새콤한코울슬로우',
           부자재: '7칸공용뚜껑',
         };
-        const cutoffKeyword = SHEET_CUTOFF_KEYWORDS[sheetName] || '';
-        const maxRowLimit = SHEET_MAX_ROW[sheetName] || rows.length;
+        const cutoffKeyword = isUpgradedSurveyTemplate ? '' : (SHEET_CUTOFF_KEYWORDS[sheetName] || '');
+        const maxRowLimit = isUpgradedSurveyTemplate ? rows.length : (SHEET_MAX_ROW[sheetName] || rows.length);
         const effectiveEndRow = Math.min(rows.length, maxRowLimit);
 
         // 부자재 시트가 전량 0재고인 경우 기존 DB 부자재 재고 보존(A2 정책)
@@ -1737,7 +1759,8 @@ export const StockLookupView: React.FC = () => {
           const r = rows[i];
           if (!r) continue;
           if (r.some((c: any) => String(c ?? '').replace(/\s+/g, '') === '합계')) break;
-          const name = String(r[colMap.name] ?? '').trim();
+          const rawNameCell = String(r[colMap.name] ?? '').trim();
+          const name = rawNameCell.replace(/^\[신규\]\s*/, '').trim();
           if (name.length < 2 || name === 'None' || name === 'undefined') continue;
           // 부자재 다중행 메뉴 라벨(줄바꿈 포함) 및 헤더 반복행 차단
           if (/[\r\n]/.test(name) || /^(제품명|품명|품목명|자재명|합계|소계)$/.test(name)) continue;
@@ -1777,10 +1800,16 @@ export const StockLookupView: React.FC = () => {
             (pack === 30 && /혜자도시락김/.test(name) && (exist?.packUnit || 0) === 300);
           const effectivePack = hasNinePieceTypo ? (exist?.packUnit || pack) : pack;
 
-          const rawCurrent = colMap.current >= 0 && r[colMap.current] != null && !isNaN(Number(r[colMap.current]))
-            ? Number(r[colMap.current])
-            : null;
-          const current = rawCurrent !== null ? rawCurrent : (box * (effectivePack || 0) + piece);
+          const rawCurrentCell = colMap.current >= 0 ? r[colMap.current] : null;
+          const rawCurrent =
+            rawCurrentCell != null && String(rawCurrentCell).trim() !== '' && !isNaN(Number(rawCurrentCell))
+              ? Number(rawCurrentCell)
+              : null;
+          const calcFromBoxPiece = box * (effectivePack || 0) + piece;
+          const current =
+            rawCurrent !== null && !(isUpgradedSurveyTemplate && rawCurrent === 0 && calcFromBoxPiece > 0)
+              ? rawCurrent
+              : calcFromBoxPiece;
 
           if (exist && seenInUpload.has(exist.id)) {
             if (isDeletedRow && current <= 0) {
@@ -2832,6 +2861,40 @@ export const StockLookupView: React.FC = () => {
     },
   ];
 
+  const SURVEY_WAREHOUSE_LIST = ['부자재', '냉장1', '냉장2', '냉동', '상온'] as const;
+  const isSingleSurveyWh = (SURVEY_WAREHOUSE_LIST as readonly string[]).includes(selectedWh);
+
+  const handleDownloadSurveyTemplate = async () => {
+    if (isDownloadingSurvey) return;
+    setIsDownloadingSurvey(true);
+    try {
+      const params = new URLSearchParams({ date: targetDate });
+      if (isSingleSurveyWh) params.set('warehouse', selectedWh);
+      const res = await fetch(`/api/inventory/survey-template?${params.toString()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `서버 응답 오류 (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = isSingleSurveyWh
+        ? `일일_재고조사표_${selectedWh}_${targetDate}.xlsx`
+        : `일일_재고조사표_${targetDate}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      alert(`재고조사표 양식 다운로드 실패: ${err?.message || '알 수 없는 오류'}`);
+    } finally {
+      setIsDownloadingSurvey(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full bg-slate-50 text-[14px] select-none">
       {/* 1. Header Action Bar */}
@@ -2859,6 +2922,16 @@ export const StockLookupView: React.FC = () => {
               : '📤 재고조사표 업로드',
             icon: 'upload',
             onClick: () => fileRef.current?.click(),
+          },
+          {
+            key: 'survey-download',
+            label: isDownloadingSurvey
+              ? '조사표 생성 중...'
+              : isSingleSurveyWh
+              ? `📋 ${selectedWh} 조사표 받기`
+              : '📋 재고조사표 양식 받기',
+            icon: 'download',
+            onClick: handleDownloadSurveyTemplate,
           },
           {
             key: 'lock',
