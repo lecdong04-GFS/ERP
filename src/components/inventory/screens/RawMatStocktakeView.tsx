@@ -274,72 +274,28 @@ export const RawMatStocktakeView: React.FC = () => {
     setStatusMessage({ type: 'info', text: '조회 당시 초기 데이터로 복구되었습니다.' });
   };
 
-  // ── 7. 엑셀 템플릿(양식) 다운로드 ──
-  const handleDownloadTemplate = () => {
-    const wb = XLSX.utils.book_new();
-
-    // 5개 창고별 시트 생성
-    AUDIT_SHEETS.forEach((sheetName) => {
-      const sheetItems = rows.filter((r) => r.warehouse === sheetName);
-      const templateData = sheetItems.map((r, idx) => ({
-        'No': idx + 1,
-        '창고구분': r.warehouse,
-        '구분': r.category,
-        '거래처': r.supplier,
-        '품번(ID)': r.itemCode,
-        '제품명': r.itemName,
-        '유통기한': r.expiryDate,
-        '입수량': r.boxUnitQty,
-        '단가': r.unitPrice,
-        '장부재고': r.bookQty,
-        '실사_박스(BOX)': r.boxQty,
-        '실사_낱개(봉)': r.pieceQty,
-        '조정사유/비고': r.adjustReason,
-      }));
-
-      const ws = XLSX.utils.json_to_sheet(
-        templateData.length > 0
-          ? templateData
-          : [
-              {
-                'No': 1,
-                '창고구분': sheetName,
-                '구분': '원재료',
-                '거래처': '협력사',
-                '품번(ID)': 'CODE123',
-                '제품명': '샘플품목',
-                '유통기한': '2026-11-30',
-                '입수량': 10,
-                '단가': 1000,
-                '장부재고': 100,
-                '실사_박스(BOX)': 10,
-                '실사_낱개(봉)': 0,
-                '조정사유/비고': '정기실사일치',
-              },
-            ]
-      );
-
-      // 컬럼 폭 세팅
-      ws['!cols'] = [
-        { wch: 6 },
-        { wch: 10 },
-        { wch: 8 },
-        { wch: 18 },
-        { wch: 14 },
-        { wch: 30 },
-        { wch: 12 },
-        { wch: 8 },
-        { wch: 10 },
-        { wch: 10 },
-        { wch: 14 },
-        { wch: 14 },
-        { wch: 20 },
-      ];
-
-      XLSX.utils.book_append_sheet(wb, ws, sheetName);
-    });
-
-    XLSX.writeFile(wb, `원부재료_일일재고조사표_표준양식_${stockDate}.xlsx`);
+  // ── 7. 엑셀 템플릿(양식) 다운로드 (최신 v5 정리본 302개 양식) ──
+  const handleDownloadTemplate = async () => {
+    try {
+      const res = await fetch(`/api/inventory/survey-template?date=${stockDate}&mode=blank`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `서버 응답 오류 (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `일일_재고조사표_${stockDate}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      alert(`재고조사표 양식 다운로드 실패: ${err?.message || '알 수 없는 오류'}`);
+    }
   };
 
   // ── 8. 현재 그리드 엑셀 내보내기 ──

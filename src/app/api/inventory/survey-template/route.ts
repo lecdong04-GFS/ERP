@@ -13,7 +13,7 @@ import {
 } from '@/lib/gfs/bomMatch';
 import {
   SURVEY_WAREHOUSES,
-  CANONICAL_SURVEY_SHELF_ORDER,
+  CANONICAL_SURVEY_ITEMS,
   type SurveyWarehouse,
 } from '@/lib/gfs/surveyShelfOrder';
 import {
@@ -77,7 +77,7 @@ function formatRawQty(raw: number, unit: string): string {
   return `${rounded.toLocaleString()}${u}`;
 }
 
-// GET /api/inventory/survey-template?date=YYYY-MM-DD&warehouse=냉동(선택)
+// GET /api/inventory/survey-template?date=YYYY-MM-DD&warehouse=냉동(선택)&mode=blank|filled
 export async function GET(req: NextRequest) {
   const auth = await requireSession();
   if (auth.error) return auth.error;
@@ -88,6 +88,7 @@ export async function GET(req: NextRequest) {
     const dateStr = DATE_RE.test(rawDate) ? rawDate : kstToday();
     const rawWh = (searchParams.get('warehouse') || '').trim();
     const singleWarehouse: SurveyWarehouse | null = isSurveyWarehouse(rawWh) ? rawWh : null;
+    const mode: 'blank' | 'filled' = searchParams.get('mode') === 'filled' ? 'filled' : 'blank';
 
     // 1. 기준일 수주 조회 (해당일 수주가 없으면 직전 최신 수주일 자동 폴백)
     let orderDateUsed = dateStr;
@@ -167,6 +168,7 @@ export async function GET(req: NextRequest) {
         select: { orderProductId: true, reprProductId: true },
       }),
       prisma.bomHeader.findMany({
+        where: { isUsed: true },
         select: {
           id: true,
           parentProductId: true,
@@ -196,6 +198,7 @@ export async function GET(req: NextRequest) {
       prisma.product.findMany({
         select: {
           id: true,
+          productCode: true,
           name: true,
           spec: true,
           warehouse: true,
@@ -221,18 +224,56 @@ export async function GET(req: NextRequest) {
     ]);
 
     const snapDateUsed = latestSnapDateRow?.snapshotDate || null;
-    const snapRows = snapDateUsed
-      ? await prisma.inventorySnapshot.findMany({
-          where: { snapshotDate: snapDateUsed },
-          select: {
-            productName: true,
-            warehouse: true,
-            currentQty: true,
-            unitPrice: true,
-            packUnit: true,
-          },
-        })
-      : [];
+    const [snapRows, liveInvRows] = await Promise.all([
+      snapDateUsed
+        ? prisma.inventorySnapshot.findMany({
+            where: { snapshotDate: snapDateUsed },
+            select: {
+              productName: true,
+              warehouse: true,
+              currentQty: true,
+              unitPrice: true,
+              packUnit: true,
+              expiryDate: true,
+            },
+          })
+        : Promise.resolve([]),
+      mode === 'filled'
+        ? prisma.inventory.findMany({
+            select: {
+              productId: true,
+              warehouse: true,
+              currentQty: true,
+              expiryDate: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const liveInvByProdWh = new Map<string, { qty: number; expiryDate: string }>();
+    const liveInvByProd = new Map<number, { qty: number; expiryDate: string }>();
+    for (const inv of liveInvRows) {
+      if (inv.productId == null) continue;
+      const qty = Number(inv.currentQty) || 0;
+      const exp = String(inv.expiryDate || '').trim();
+      if (inv.warehouse) {
+        const k = `${inv.productId}|${inv.warehouse}`;
+        const prev = liveInvByProdWh.get(k);
+        if (prev) {
+          prev.qty += qty;
+          if (!prev.expiryDate && exp) prev.expiryDate = exp;
+        } else {
+          liveInvByProdWh.set(k, { qty, expiryDate: exp });
+        }
+      }
+      const prevAny = liveInvByProd.get(inv.productId);
+      if (prevAny) {
+        prevAny.qty += qty;
+        if (!prevAny.expiryDate && exp) prevAny.expiryDate = exp;
+      } else {
+        liveInvByProd.set(inv.productId, { qty, expiryDate: exp });
+      }
+    }
 
     // 3. 자재별 금일 수주 소요량 계산
     const reprMap = new Map<number, number>();
@@ -322,8 +363,8 @@ export async function GET(req: NextRequest) {
     }
 
     // 4. 스냅샷(전일 재고/단가 폴백) 맵 & 품목 정규화 인덱스 구축
-    const snapByWhNorm = new Map<string, { qty: number; price: number; pack: number }>();
-    const snapByNorm = new Map<string, { qty: number; price: number; pack: number }>();
+    const snapByWhNorm = new Map<string, { qty: number; price: number; pack: number; expiryDate: string }>();
+    const snapByNorm = new Map<string, { qty: number; price: number; pack: number; expiryDate: string }>();
     for (const s of snapRows) {
       const nk = normName(s.productName);
       if (!nk) continue;
@@ -331,6 +372,7 @@ export async function GET(req: NextRequest) {
         qty: Number(s.currentQty) || 0,
         price: Number(s.unitPrice) || 0,
         pack: Number(s.packUnit) || 0,
+        expiryDate: String((s as any).expiryDate || '').trim(),
       };
       if (s.warehouse) {
         const whKey = `${s.warehouse}|${nk}`;
@@ -346,7 +388,8 @@ export async function GET(req: NextRequest) {
       norm: string;
     };
     const productsByNorm = new Map<string, EnrichedProduct[]>();
-    const enrichedProducts: EnrichedProduct[] = allProducts.map((p) => {
+    const productsByCode = new Map<string, EnrichedProduct[]>();
+    for (const p of allProducts) {
       const latestP = pickLatestValidPrice(p.prices);
       const resolvedPrice = Math.max(
         Number(latestP?.purchasePrice ?? 0),
@@ -359,10 +402,17 @@ export async function GET(req: NextRequest) {
         if (arr) arr.push(ep);
         else productsByNorm.set(norm, [ep]);
       }
-      return ep;
-    });
+      if (p.productCode) {
+        const codeKey = p.productCode.trim();
+        if (codeKey) {
+          const arr = productsByCode.get(codeKey);
+          if (arr) arr.push(ep);
+          else productsByCode.set(codeKey, [ep]);
+        }
+      }
+    }
 
-    // 5. 창고별 진열 순서(정본) 유지 + 신규 BOM 활성 자재 자동 하단 추가
+    // 5. 창고별 정본(302개 정리본) 순서 및 내용 그대로 구성 + 금일 수주 BOM 소요량 자동 매칭
     const itemsByWarehouse: Record<SurveyWarehouse, SurveySheetItem[]> = {
       부자재: [],
       냉장1: [],
@@ -370,24 +420,27 @@ export async function GET(req: NextRequest) {
       냉동: [],
       상온: [],
     };
-    const usedProductIds = new Set<number>();
     let syntheticId = -1;
 
     for (const wh of SURVEY_WAREHOUSES) {
-      const shelfList = CANONICAL_SURVEY_SHELF_ORDER[wh];
+      const canonicalList = CANONICAL_SURVEY_ITEMS[wh];
       const out: SurveySheetItem[] = [];
 
-      for (const shelfName of shelfList) {
-        const nk = normName(shelfName);
-        const candidates = nk ? productsByNorm.get(nk) || [] : [];
+      for (const row of canonicalList) {
+        const nk = normName(row.name);
+        const candidates = [
+          ...(nk ? productsByNorm.get(nk) || [] : []),
+          ...(row.code ? productsByCode.get(row.code.trim()) || [] : []),
+        ];
 
         let matched: EnrichedProduct | null = null;
         if (candidates.length > 0) {
           let bestScore = -1;
           for (const c of candidates) {
             let score = 0;
+            if (c.norm === nk) score += 200;
             if (c.warehouse === wh) score += 100;
-            if (matOrderMap.has(c.id)) score += 20;
+            if (matOrderMap.has(c.id)) score += 30;
             if (c.isUsed && !isTerminalProductStatus(c.status)) score += 10;
             if (c.resolvedPrice > 0) score += 5;
             if (score > bestScore) {
@@ -397,73 +450,54 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        if (matched) usedProductIds.add(matched.id);
-
         const snap =
           (nk ? snapByWhNorm.get(`${wh}|${nk}`) : undefined) ||
           (nk ? snapByNorm.get(nk) : undefined);
 
         const bomInfo = matched ? matOrderMap.get(matched.id) : undefined;
         const price =
-          (matched?.resolvedPrice || 0) > 0
-            ? matched!.resolvedPrice
-            : (snap?.price || 0) > 0
-              ? snap!.price
-              : 0;
+          (row.price || 0) > 0
+            ? row.price!
+            : (matched?.resolvedPrice || 0) > 0
+              ? matched!.resolvedPrice
+              : (snap?.price || 0) > 0
+                ? snap!.price
+                : 0;
         const boxQty =
-          (matched?.boxQty || 0) > 0
-            ? Number(matched!.boxQty)
-            : (snap?.pack || 0) > 0
-              ? snap!.pack
-              : 1;
+          row.boxQty > 0
+            ? row.boxQty
+            : (matched?.boxQty || 0) > 0
+              ? Number(matched!.boxQty)
+              : (snap?.pack || 0) > 0
+                ? snap!.pack
+                : 1;
+
+        const liveInv =
+          mode === 'filled' && matched
+            ? liveInvByProdWh.get(`${matched.id}|${wh}`) || liveInvByProd.get(matched.id)
+            : undefined;
+        const prevBagsVal = mode === 'filled' && snap ? Math.round(snap.qty * 10) / 10 : 0;
+        const currentBagsVal =
+          mode === 'filled'
+            ? liveInv
+              ? Math.round(liveInv.qty * 10) / 10
+              : prevBagsVal
+            : undefined;
+        const expiryVal =
+          mode === 'filled' ? liveInv?.expiryDate || snap?.expiryDate || '' : undefined;
 
         out.push({
           id: matched ? matched.id : syntheticId--,
-          supplier: matched?.partner?.name || '',
-          name: shelfName,
+          supplier: row.supplier || matched?.partner?.name || '',
+          name: row.name,
           warehouse: wh,
           boxQty: boxQty > 0 ? boxQty : 1,
           price: Math.round(price),
-          prevBags: snap ? Math.round(snap.qty * 10) / 10 : 0,
+          prevBags: prevBagsVal,
           orderBoms: bomInfo?.orderBoms || [],
           totalOrderBags: bomInfo?.totalOrderBags || 0,
-        });
-      }
-
-      // 신규 BOM 활성 품목 자동 추가 (정본 목록에 없는 품목 중 금일 수주 BOM 소요량 > 0)
-      const extras = enrichedProducts
-        .filter(
-          (p) =>
-            p.warehouse === wh &&
-            p.isUsed &&
-            !usedProductIds.has(p.id) &&
-            !isTerminalProductStatus(p.status) &&
-            (matOrderMap.get(p.id)?.totalOrderBags || 0) > 0,
-        )
-        .sort((a, b) => {
-          const ba = matOrderMap.get(a.id)?.totalOrderBags || 0;
-          const bb = matOrderMap.get(b.id)?.totalOrderBags || 0;
-          if (bb !== ba) return bb - ba;
-          return a.name.localeCompare(b.name, 'ko');
-        });
-
-      for (const p of extras) {
-        usedProductIds.add(p.id);
-        const snap =
-          (p.norm ? snapByWhNorm.get(`${wh}|${p.norm}`) : undefined) ||
-          (p.norm ? snapByNorm.get(p.norm) : undefined);
-        const bomInfo = matOrderMap.get(p.id);
-        out.push({
-          id: p.id,
-          supplier: p.partner?.name || '',
-          name: p.name,
-          warehouse: wh,
-          boxQty: Number(p.boxQty) > 0 ? Number(p.boxQty) : (snap?.pack || 1),
-          price: Math.round(p.resolvedPrice > 0 ? p.resolvedPrice : snap?.price || 0),
-          prevBags: snap ? Math.round(snap.qty * 10) / 10 : 0,
-          orderBoms: bomInfo?.orderBoms || [],
-          totalOrderBags: bomInfo?.totalOrderBags || 0,
-          isNewItem: true,
+          currentBags: currentBagsVal,
+          expiryDate: expiryVal,
         });
       }
 
@@ -477,11 +511,13 @@ export async function GET(req: NextRequest) {
       orderTotalQty,
       itemsByWarehouse,
       singleWarehouse,
+      mode,
     });
 
+    const prefix = mode === 'filled' ? '현재고_보고서' : '일일_재고조사표';
     const filename = singleWarehouse
-      ? `일일_재고조사표_${singleWarehouse}_${dateStr}.xlsx`
-      : `일일_재고조사표_${dateStr}.xlsx`;
+      ? `${prefix}_${singleWarehouse}_${dateStr}.xlsx`
+      : `${prefix}_${dateStr}.xlsx`;
     const encodedFilename = encodeURIComponent(filename);
 
     return new NextResponse(new Uint8Array(xlsxBuf), {
@@ -489,7 +525,7 @@ export async function GET(req: NextRequest) {
       headers: {
         'Content-Type':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="daily_inventory_survey_${dateStr}.xlsx"; filename*=UTF-8''${encodedFilename}`,
+        'Content-Disposition': `attachment; filename="${mode === 'filled' ? 'stock_report' : 'daily_inventory_survey'}_${dateStr}.xlsx"; filename*=UTF-8''${encodedFilename}`,
         'Cache-Control': 'no-store',
       },
     });

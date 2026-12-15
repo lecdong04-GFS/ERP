@@ -204,39 +204,29 @@ export const StandardTemplateCenter: React.FC<StandardTemplateCenterProps> = ({ 
     },
   ];
 
-  // ── [표준 엑셀 다운로드 1] 5시트 정본 재고조사표 ──
-  const handleDownloadStocktakeTemplate = () => {
-    const wb = XLSX.utils.book_new();
-    const headers = [
-      '순번', '창고명', '거래처', '품번', '구분', '품명', '단위',
-      '입고일', '일사용량', '추정일사용량', '접수량', '박스', '낱개',
-      '입고수량', '전일재고', '현재고', '단가',
-    ];
-    const sheets: Record<string, any[][]> = {
-      '냉장': [
-        [1, '냉장', '선진FS(직매)', 'GFS-20261102-001', '원재료', '[냉장] 닭가슴살 훈제슬라이스(1kg*10봉)', '봉', 'D+1', 25.5, 24.0, 10, 2, 4, 24, 10, 14, 4500],
-        [2, '냉장', '대상(DS유통)', '30002511', '원재료', '[냉장] 고추장불고기(2kg*5봉)', '봉', 'D+2', 31.5, 30.0, 5, 10, 0, 50, 0, 50, 12670],
-      ],
-      '냉동': [
-        [1, '냉동', '푸른원(리테일)', '30001021', '원재료', '[냉동] 냉동 혼합야채 4종(1kg*10ea)', '봉', 'D+2', 5.0, 4.0, 10, 1, 6, 16, 0, 16, 2000],
-        [2, '냉동', '선진FS(직매)', 'GFS-20261102-005', '원재료', '[냉동] GS혜자너비아니 (70g*20ea)*8pk', 'box', 'D+2', 0, 0, 8, 0, 0, 0, 0, 0, 2800],
-      ],
-      '상온': [
-        [1, '상온', '현대그린푸드(네트)', '30003411', '원재료', '[상온] 면세우마늘볶음볶음(1kg*5ea)', '봉', 'D+2', 27.9, 13.5, 6, 5, 0, 48, 0, 30, 8190],
-        [2, '상온', '대한제분', '30001120', '원재료', '[상온] 하얀설탕(3kg*6봉)', '봉', 'D+3', 15.0, 12.0, 10, 2, 0, 20, 5, 15, 3200],
-      ],
-      '소분실': [
-        [1, '소분실', '자체생산', 'GFS-SUB-001', '반제품', '[소분] 다진마늘 분할팩(500g)', 'pk', 'D-0', 10.0, 10.0, 0, 0, 0, 0, 5, 5, 1500],
-      ],
-      '부자재': [
-        [1, '부자재', '상지인터내쇼날', '30003099', '부자재', '가성비뚜껑 (100ea*4pk/box) [PP]', 'box', 'D+2', 5.0, 4.0, 10, 3, 0, 3, 2, 5, 18500],
-      ],
-    };
-    Object.entries(sheets).forEach(([sName, rows]) => {
-      const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
-      XLSX.utils.book_append_sheet(wb, ws, sName);
-    });
-    XLSX.writeFile(wb, 'GFS_표준재고조사표_정본(5시트).xlsx');
+  // ── [표준 엑셀 다운로드 1] 5시트 정본 재고조사표 (최신 v5 정리본 302개 양식) ──
+  const handleDownloadStocktakeTemplate = async () => {
+    try {
+      const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const res = await fetch(`/api/inventory/survey-template?date=${today}&mode=blank`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `서버 응답 오류 (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `일일_재고조사표_${today}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err: any) {
+      alert(`재고조사표 양식 다운로드 실패: ${err?.message || '알 수 없는 오류'}`);
+    }
   };
 
   // ── [표준 엑셀 다운로드 2] GS리테일 수주서 ──
@@ -823,7 +813,7 @@ export const StandardTemplateCenter: React.FC<StandardTemplateCenterProps> = ({ 
                         <span className="px-1.5 py-0.2 bg-emerald-100 text-emerald-800 text-[10px] font-bold rounded">최신 정본</span>
                       </div>
                       <p className="text-[11.5px] text-slate-500 mt-1">
-                        냉장, 냉동, 상온, 소분실, 부자재 5개 창고 시트와 포장입수·단위·품번 완벽 내장
+                        요약 + 부자재·냉장1·냉장2·냉동·상온 5개 창고 시트 (정리본 302개 순서·금일 수주 BOM 반영·실사란 공란)
                       </p>
                     </div>
                     <button

@@ -654,6 +654,7 @@ export const StockLookupView: React.FC = () => {
   const [saveStatusMsg, setSaveStatusMsg] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [isDownloadingSurvey, setIsDownloadingSurvey] = useState(false);
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false);
   const [isLiving, setIsLiving] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isAddingItem, setIsAddingItem] = useState(false);
@@ -2864,11 +2865,13 @@ export const StockLookupView: React.FC = () => {
   const SURVEY_WAREHOUSE_LIST = ['부자재', '냉장1', '냉장2', '냉동', '상온'] as const;
   const isSingleSurveyWh = (SURVEY_WAREHOUSE_LIST as readonly string[]).includes(selectedWh);
 
-  const handleDownloadSurveyTemplate = async () => {
-    if (isDownloadingSurvey) return;
-    setIsDownloadingSurvey(true);
+  const handleDownloadSurveyTemplate = async (mode: 'blank' | 'filled' = 'blank') => {
+    const isFilled = mode === 'filled';
+    if (isFilled ? isDownloadingReport : isDownloadingSurvey) return;
+    if (isFilled) setIsDownloadingReport(true);
+    else setIsDownloadingSurvey(true);
     try {
-      const params = new URLSearchParams({ date: targetDate });
+      const params = new URLSearchParams({ date: targetDate, mode });
       if (isSingleSurveyWh) params.set('warehouse', selectedWh);
       const res = await fetch(`/api/inventory/survey-template?${params.toString()}`, {
         cache: 'no-store',
@@ -2881,17 +2884,21 @@ export const StockLookupView: React.FC = () => {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
+      const prefix = isFilled ? '현재고_보고서' : '일일_재고조사표';
       a.download = isSingleSurveyWh
-        ? `일일_재고조사표_${selectedWh}_${targetDate}.xlsx`
-        : `일일_재고조사표_${targetDate}.xlsx`;
+        ? `${prefix}_${selectedWh}_${targetDate}.xlsx`
+        : `${prefix}_${targetDate}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err: any) {
-      alert(`재고조사표 양식 다운로드 실패: ${err?.message || '알 수 없는 오류'}`);
+      alert(
+        `${isFilled ? '현재고 엑셀 보고서' : '재고조사표 양식'} 다운로드 실패: ${err?.message || '알 수 없는 오류'}`
+      );
     } finally {
-      setIsDownloadingSurvey(false);
+      if (isFilled) setIsDownloadingReport(false);
+      else setIsDownloadingSurvey(false);
     }
   };
 
@@ -2928,10 +2935,10 @@ export const StockLookupView: React.FC = () => {
             label: isDownloadingSurvey
               ? '조사표 생성 중...'
               : isSingleSurveyWh
-              ? `📋 ${selectedWh} 조사표 받기`
-              : '📋 재고조사표 양식 받기',
+              ? `📋 ${selectedWh} 조사표 양식`
+              : '📋 재고조사표 양식',
             icon: 'download',
-            onClick: handleDownloadSurveyTemplate,
+            onClick: () => void handleDownloadSurveyTemplate('blank'),
           },
           {
             key: 'lock',
@@ -2947,15 +2954,13 @@ export const StockLookupView: React.FC = () => {
           },
           {
             key: 'download',
-            label: '엑셀다운로드',
+            label: isDownloadingReport
+              ? '보고서 생성 중...'
+              : isSingleSurveyWh
+              ? `📊 ${selectedWh} 재고 보고서`
+              : '📊 현재고 엑셀 보고서',
             icon: 'download',
-            onClick: () =>
-              exportGridToExcel({
-                filename: `현재고조회_${targetDate}`,
-                sheetName: '현재고',
-                columns: columns,
-                data: filteredData,
-              }),
+            onClick: () => void handleDownloadSurveyTemplate('filled'),
           },
         ]}
         helpContent="창고별/품목별 실시간 재고를 조회하고 수정/저장할 수 있습니다. 엑셀이 채운 셀(창고명·유통기한·박스·낱개·현재고·단가)은 기본 잠금(🔒)이며, 수정모드에서만 편집됩니다. 이월·입고·출고·안전재고는 항상 수정 가능합니다. (Ctrl+S로 저장)"

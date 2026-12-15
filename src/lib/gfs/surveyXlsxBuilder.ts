@@ -19,6 +19,11 @@ export interface SurveySheetItem {
   orderBoms: SurveyOrderBomLine[];
   totalOrderBags: number;
   isNewItem?: boolean;
+  /** mode='filled' (현재고 보고서)용 현재고 데이터 */
+  currentBags?: number;
+  currentBoxes?: number;
+  currentPieces?: number;
+  expiryDate?: string;
 }
 
 export interface BuildSurveyXlsxParams {
@@ -27,6 +32,7 @@ export interface BuildSurveyXlsxParams {
   orderTotalQty: number;
   itemsByWarehouse: Record<SurveyWarehouse, SurveySheetItem[]>;
   singleWarehouse?: SurveyWarehouse | null;
+  mode?: 'blank' | 'filled';
 }
 
 /* ───────── Minimal Zero-Dependency ZIP Writer (STORE/DEFLATE) ───────── */
@@ -146,8 +152,12 @@ function cellNum(ref: string, val: number | null | undefined, style: number): st
   return `<c r="${ref}" s="${style}"><v>${val}</v></c>`;
 }
 
-function cellFormula(ref: string, formula: string, style: number): string {
-  return `<c r="${ref}" s="${style}"><f>${xmlEscape(formula)}</f><v>0</v></c>`;
+function cellFormula(ref: string, formula: string, style: number, cachedVal: number | string = 0): string {
+  if (typeof cachedVal === 'string') {
+    return `<c r="${ref}" t="str" s="${style}"><f>${xmlEscape(formula)}</f><v>${xmlEscape(cachedVal)}</v></c>`;
+  }
+  const safeVal = Number.isFinite(cachedVal) ? cachedVal : 0;
+  return `<c r="${ref}" s="${style}"><f>${xmlEscape(formula)}</f><v>${safeVal}</v></c>`;
 }
 
 function cellEmpty(ref: string, style: number): string {
@@ -278,13 +288,25 @@ function buildStylesXml(): string {
 </styleSheet>`;
 }
 
+interface WarehouseSheetResult {
+  xml: string;
+  lastDataRow: number;
+  filledCount: number;
+  sumPrevBags: number;
+  sumDemandBags: number;
+  sumCurBags: number;
+  sumAmount: number;
+}
+
 function buildWarehouseSheet(
   whName: SurveyWarehouse,
   items: SurveySheetItem[],
   dateStr: string,
   orderDateUsed: string,
-  orderTotalQty: number
-): { xml: string; lastDataRow: number } {
+  orderTotalQty: number,
+  mode: 'blank' | 'filled' = 'blank'
+): WarehouseSheetResult {
+  const isFilled = mode === 'filled';
   const colWidths = [5.0, 24.0, 46.0, 28.0, 6.5, 8.0, 9.5, 8.5, 8.5, 9.5, 8.0, 10.5, 9.5, 12.0];
   const colsXml =
     '<cols>' +
@@ -300,7 +322,7 @@ function buildWarehouseSheet(
   const rowsXml: string[] = [];
   rowsXml.push(
     `<row r="1" ht="28" customHeight="1">` +
-      cellStr('A1', `일일 재고조사표 — [${whName}]`, 1) +
+      cellStr('A1', isFilled ? `현재고 현황 보고서 — [${whName}]` : `일일 재고조사표 — [${whName}]`, 1) +
       cellStr('E1', orderSummaryLabel, 2) +
       cellEmpty('F1', 2) +
       cellEmpty('G1', 2) +
@@ -315,12 +337,14 @@ function buildWarehouseSheet(
   );
   rowsXml.push(
     `<row r="2" ht="22" customHeight="1">` +
-      cellStr('A2', '조사자:', 2) +
+      cellStr('A2', isFilled ? '출력구분: ERP 현재고' : '조사자:', 2) +
       cellEmpty('B2', 2) +
       cellEmpty('C2', 2) +
       cellStr(
         'D2',
-        '조사시간:       :       |  ※ 노란 칸만 기입 · 분홍 전일재고=금일소요 대비 부족 · 버팀일=현재고÷금일소요 자동계산',
+        isFilled
+          ? '※ ERP 실시간 재고 반영 · 분홍 표시=금일소요 대비 부족 또는 버팀일 2일 이하 주의 · 노란 칸 수정 후 재업로드 가능'
+          : '조사시간:       :       |  ※ 노란 칸만 기입 · 분홍 전일재고=금일소요 대비 부족 · 버팀일=현재고÷금일소요 자동계산',
         3
       ) +
       cellEmpty('L2', 5) +
@@ -344,8 +368,8 @@ function buildWarehouseSheet(
     ['E4', '입수량', 6],
     ['F4', '전일\n(봉)', 6],
     ['G4', '금일소요\n(봉)', 6],
-    ['H4', '박스\n(입력)', 7],
-    ['I4', '낱개(봉)\n(입력)', 7],
+    ['H4', isFilled ? '박스\n(현재)' : '박스\n(입력)', 7],
+    ['I4', isFilled ? '낱개(봉)\n(현재)' : '낱개(봉)\n(입력)', 7],
     ['J4', '현재고(봉)\n(자동)', 6],
     ['K4', '버팀일\n(일)', 6],
     ['L4', '유통기한\n/ 비고', 7],
@@ -355,6 +379,14 @@ function buildWarehouseSheet(
   rowsXml.push(
     `<row r="4" ht="36" customHeight="1">${headers.map(([ref, text, st]) => cellStr(ref, text, st)).join('')}</row>`
   );
+
+  let filledCount = 0;
+  let sumPrevBags = 0;
+  let sumDemandBags = 0;
+  let sumBoxes = 0;
+  let sumPieces = 0;
+  let sumCurBags = 0;
+  let sumAmount = 0;
 
   items.forEach((it, i) => {
     const idx = i + 1;
@@ -386,6 +418,53 @@ function buildWarehouseSheet(
     const daysFormula = `IF(OR(J${r}="",G${r}<=0),"",ROUND(J${r}/G${r},1))`;
     const amtFormula = `IF(J${r}="","",J${r}*M${r})`;
 
+    sumPrevBags += it.prevBags || 0;
+    sumDemandBags += it.totalOrderBags || 0;
+
+    let cellH: string;
+    let cellI: string;
+    let cellJ: string;
+    let cellK: string;
+    let cellL: string;
+    let cellN: string;
+
+    if (isFilled) {
+      const cBags = Math.round(((it.currentBags ?? it.prevBags) || 0) * 10) / 10;
+      const pack = it.boxQty > 0 ? it.boxQty : 1;
+      const cBoxes = it.currentBoxes != null ? it.currentBoxes : Math.floor(cBags / pack);
+      const cPieces =
+        it.currentPieces != null
+          ? it.currentPieces
+          : Math.round((cBags - cBoxes * pack) * 10) / 10;
+      const cDays =
+        it.totalOrderBags > 0 ? Math.round((cBags / it.totalOrderBags) * 10) / 10 : null;
+      const cAmt = Math.round(cBags * (it.price || 0));
+      const isLowDays = cDays !== null && cDays <= 2;
+
+      filledCount += 1;
+      sumBoxes += cBoxes;
+      sumPieces += cPieces;
+      sumCurBags += cBags;
+      sumAmount += cAmt;
+
+      cellH = cellNum(`H${r}`, cBoxes, 18);
+      cellI = cellNum(`I${r}`, cPieces, 18);
+      cellJ = cellFormula(`J${r}`, curFormula, stAuto, cBags);
+      cellK =
+        cDays !== null
+          ? cellFormula(`K${r}`, daysFormula, isLowDays ? 31 : 34, cDays)
+          : cellFormula(`K${r}`, daysFormula, 34, '');
+      cellL = it.expiryDate ? cellStr(`L${r}`, it.expiryDate, 19) : cellEmpty(`L${r}`, 19);
+      cellN = cellFormula(`N${r}`, amtFormula, stAuto, cAmt);
+    } else {
+      cellH = cellEmpty(`H${r}`, 18);
+      cellI = cellEmpty(`I${r}`, 18);
+      cellJ = cellFormula(`J${r}`, curFormula, stAuto, '');
+      cellK = cellFormula(`K${r}`, daysFormula, 34, '');
+      cellL = cellEmpty(`L${r}`, 19);
+      cellN = cellFormula(`N${r}`, amtFormula, stAuto, '');
+    }
+
     rowsXml.push(
       `<row r="${r}" ht="${rowHt.toFixed(1)}" customHeight="1">` +
         cellNum(`A${r}`, idx, stCenter) +
@@ -395,13 +474,13 @@ function buildWarehouseSheet(
         cellNum(`E${r}`, it.boxQty, stNumCenter) +
         cellNum(`F${r}`, it.prevBags, stPrev) +
         (it.totalOrderBags > 0 ? cellNum(`G${r}`, it.totalOrderBags, stDemand) : cellStr(`G${r}`, '-', stCenter)) +
-        cellEmpty(`H${r}`, 18) +
-        cellEmpty(`I${r}`, 18) +
-        cellFormula(`J${r}`, curFormula, stAuto) +
-        cellFormula(`K${r}`, daysFormula, 34) +
-        cellEmpty(`L${r}`, 19) +
+        cellH +
+        cellI +
+        cellJ +
+        cellK +
+        cellL +
         cellNum(`M${r}`, it.price, stNum) +
-        cellFormula(`N${r}`, amtFormula, stAuto) +
+        cellN +
         `</row>`
     );
   });
@@ -416,15 +495,15 @@ function buildWarehouseSheet(
       cellStr(`C${totR}`, `총 ${items.length}개 품목`, 22) +
       cellEmpty(`D${totR}`, 24) +
       cellEmpty(`E${totR}`, 24) +
-      cellFormula(`F${totR}`, sumRange('F'), 23) +
-      cellFormula(`G${totR}`, sumRange('G'), 23) +
-      cellFormula(`H${totR}`, sumRange('H'), 23) +
-      cellFormula(`I${totR}`, sumRange('I'), 23) +
-      cellFormula(`J${totR}`, sumRange('J'), 23) +
+      cellFormula(`F${totR}`, sumRange('F'), 23, Math.round(sumPrevBags * 10) / 10) +
+      cellFormula(`G${totR}`, sumRange('G'), 23, Math.round(sumDemandBags * 10) / 10) +
+      cellFormula(`H${totR}`, sumRange('H'), 23, isFilled ? sumBoxes : 0) +
+      cellFormula(`I${totR}`, sumRange('I'), 23, isFilled ? Math.round(sumPieces * 10) / 10 : 0) +
+      cellFormula(`J${totR}`, sumRange('J'), 23, isFilled ? Math.round(sumCurBags * 10) / 10 : 0) +
       cellEmpty(`K${totR}`, 24) +
       cellEmpty(`L${totR}`, 24) +
       cellEmpty(`M${totR}`, 24) +
-      cellFormula(`N${totR}`, sumRange('N'), 23) +
+      cellFormula(`N${totR}`, sumRange('N'), 23, isFilled ? Math.round(sumAmount) : 0) +
       `</row>`
   );
 
@@ -455,19 +534,39 @@ function buildWarehouseSheet(
   ${colsXml}
   <sheetData>${rowsXml.join('')}</sheetData>
   ${mergeXml}
-  <pageMargins left="0.2" right="0.2" top="0.3" bottom="0.3" header="0.15" footer="0.15"/>
+  <printOptions horizontalCentered="1"/>
+  <pageMargins left="0.2" right="0.2" top="0.2" bottom="0.2" header="0.08" footer="0.08"/>
   <pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 
-  return { xml, lastDataRow };
+  return {
+    xml,
+    lastDataRow,
+    filledCount,
+    sumPrevBags: Math.round(sumPrevBags * 10) / 10,
+    sumDemandBags: Math.round(sumDemandBags * 10) / 10,
+    sumCurBags: Math.round(sumCurBags * 10) / 10,
+    sumAmount: Math.round(sumAmount),
+  };
 }
 
 function buildSummarySheet(
-  whMeta: Array<{ wh: SurveyWarehouse; count: number; lastDataRow: number }>,
+  whMeta: Array<{
+    wh: SurveyWarehouse;
+    count: number;
+    lastDataRow: number;
+    filledCount: number;
+    sumPrevBags: number;
+    sumDemandBags: number;
+    sumCurBags: number;
+    sumAmount: number;
+  }>,
   dateStr: string,
   orderDateUsed: string,
-  orderTotalQty: number
+  orderTotalQty: number,
+  mode: 'blank' | 'filled' = 'blank'
 ): string {
+  const isFilled = mode === 'filled';
   const colWidths = [15.0, 14.0, 16.0, 17.0, 17.0, 18.0, 21.0];
   const colsXml =
     '<cols>' +
@@ -476,12 +575,20 @@ function buildSummarySheet(
 
   const rowsXml: string[] = [];
   rowsXml.push(
-    `<row r="1" ht="30" customHeight="1">${cellStr('A1', `(주)GFS 일일 재고조사표 — 창고별 통합 요약 (${dateStr})`, 1)}</row>`
+    `<row r="1" ht="30" customHeight="1">${cellStr(
+      'A1',
+      isFilled
+        ? `(주)GFS 현재고 현황 보고서 — 창고별 통합 요약 (${dateStr})`
+        : `(주)GFS 일일 재고조사표 — 창고별 통합 요약 (${dateStr})`,
+      1
+    )}</row>`
   );
   rowsXml.push(
     `<row r="2" ht="22" customHeight="1">${cellStr(
       'A2',
-      `※ ${orderDateUsed || dateStr} 수주 총 ${orderTotalQty.toLocaleString()}개 기준 · 각 창고 시트의 노란 칸(박스·낱개)을 기입하면 아래 집계가 자동 계산됩니다.`,
+      isFilled
+        ? `※ ${orderDateUsed || dateStr} 수주 총 ${orderTotalQty.toLocaleString()}개 기준 · ERP 실시간 현재고가 창고별로 자동 집계되어 있습니다.`
+        : `※ ${orderDateUsed || dateStr} 수주 총 ${orderTotalQty.toLocaleString()}개 기준 · 각 창고 시트의 노란 칸(박스·낱개)을 기입하면 아래 집계가 자동 계산됩니다.`,
       3
     )}</row>`
   );
@@ -489,13 +596,20 @@ function buildSummarySheet(
     `<row r="4" ht="30" customHeight="1">` +
       cellStr('A4', '보관창고', 6) +
       cellStr('B4', '활성 품목수', 6) +
-      cellStr('C4', '입력 완료 건수', 6) +
+      cellStr('C4', isFilled ? '집계 품목수' : '입력 완료 건수', 6) +
       cellStr('D4', '전일 총재고(봉)', 6) +
       cellStr('E4', '금일 총소요(봉)', 6) +
       cellStr('F4', '금일 총재고(봉)', 6) +
       cellStr('G4', '총 재고금액(원)', 6) +
       `</row>`
   );
+
+  let grandItems = 0;
+  let grandFilled = 0;
+  let grandPrev = 0;
+  let grandDemand = 0;
+  let grandCur = 0;
+  let grandAmt = 0;
 
   whMeta.forEach((m, i) => {
     const r = 5 + i;
@@ -504,15 +618,22 @@ function buildSummarySheet(
     const stN = odd ? 15 : 14;
     const stA = odd ? 21 : 20;
     const hasRows = m.count > 0;
+    grandItems += m.count;
+    grandFilled += m.filledCount;
+    grandPrev += m.sumPrevBags;
+    grandDemand += m.sumDemandBags;
+    grandCur += m.sumCurBags;
+    grandAmt += m.sumAmount;
+
     rowsXml.push(
       `<row r="${r}" ht="26" customHeight="1">` +
         cellStr(`A${r}`, m.wh, stC) +
         cellNum(`B${r}`, m.count, stN) +
-        cellFormula(`C${r}`, hasRows ? `COUNT('${m.wh}'!J5:J${m.lastDataRow})` : '0', stN) +
-        cellFormula(`D${r}`, hasRows ? `SUM('${m.wh}'!F5:F${m.lastDataRow})` : '0', stN) +
-        cellFormula(`E${r}`, hasRows ? `SUM('${m.wh}'!G5:G${m.lastDataRow})` : '0', stA) +
-        cellFormula(`F${r}`, hasRows ? `SUM('${m.wh}'!J5:J${m.lastDataRow})` : '0', stA) +
-        cellFormula(`G${r}`, hasRows ? `SUM('${m.wh}'!N5:N${m.lastDataRow})` : '0', stA) +
+        cellFormula(`C${r}`, hasRows ? `COUNT('${m.wh}'!J5:J${m.lastDataRow})` : '0', stN, m.filledCount) +
+        cellFormula(`D${r}`, hasRows ? `SUM('${m.wh}'!F5:F${m.lastDataRow})` : '0', stN, m.sumPrevBags) +
+        cellFormula(`E${r}`, hasRows ? `SUM('${m.wh}'!G5:G${m.lastDataRow})` : '0', stA, m.sumDemandBags) +
+        cellFormula(`F${r}`, hasRows ? `SUM('${m.wh}'!J5:J${m.lastDataRow})` : '0', stA, m.sumCurBags) +
+        cellFormula(`G${r}`, hasRows ? `SUM('${m.wh}'!N5:N${m.lastDataRow})` : '0', stA, m.sumAmount) +
         `</row>`
     );
   });
@@ -522,12 +643,12 @@ function buildSummarySheet(
   rowsXml.push(
     `<row r="${totR}" ht="30" customHeight="1">` +
       cellStr(`A${totR}`, '전체 합계', 22) +
-      cellFormula(`B${totR}`, `SUM(B5:B${lastSumR})`, 23) +
-      cellFormula(`C${totR}`, `SUM(C5:C${lastSumR})`, 23) +
-      cellFormula(`D${totR}`, `SUM(D5:D${lastSumR})`, 23) +
-      cellFormula(`E${totR}`, `SUM(E5:E${lastSumR})`, 23) +
-      cellFormula(`F${totR}`, `SUM(F5:F${lastSumR})`, 23) +
-      cellFormula(`G${totR}`, `SUM(G5:G${lastSumR})`, 23) +
+      cellFormula(`B${totR}`, `SUM(B5:B${lastSumR})`, 23, grandItems) +
+      cellFormula(`C${totR}`, `SUM(C5:C${lastSumR})`, 23, grandFilled) +
+      cellFormula(`D${totR}`, `SUM(D5:D${lastSumR})`, 23, Math.round(grandPrev * 10) / 10) +
+      cellFormula(`E${totR}`, `SUM(E5:E${lastSumR})`, 23, Math.round(grandDemand * 10) / 10) +
+      cellFormula(`F${totR}`, `SUM(F5:F${lastSumR})`, 23, Math.round(grandCur * 10) / 10) +
+      cellFormula(`G${totR}`, `SUM(G5:G${lastSumR})`, 23, Math.round(grandAmt)) +
       `</row>`
   );
 
@@ -539,28 +660,54 @@ function buildSummarySheet(
   ${colsXml}
   <sheetData>${rowsXml.join('')}</sheetData>
   <mergeCells count="2"><mergeCell ref="A1:G1"/><mergeCell ref="A2:G2"/></mergeCells>
-  <pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>
+  <printOptions horizontalCentered="1"/>
+  <pageMargins left="0.25" right="0.25" top="0.25" bottom="0.25" header="0.1" footer="0.1"/>
   <pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/>
 </worksheet>`;
 }
 
 export function buildSurveyXlsxBuffer(params: BuildSurveyXlsxParams): Buffer {
-  const { dateStr, orderDateUsed, orderTotalQty, itemsByWarehouse, singleWarehouse } = params;
+  const {
+    dateStr,
+    orderDateUsed,
+    orderTotalQty,
+    itemsByWarehouse,
+    singleWarehouse,
+    mode = 'blank',
+  } = params;
   const targetWarehouses: SurveyWarehouse[] = singleWarehouse ? [singleWarehouse] : [...SURVEY_WAREHOUSES];
 
   const whSheets: Array<{ name: string; xml: string }> = [];
-  const whMeta: Array<{ wh: SurveyWarehouse; count: number; lastDataRow: number }> = [];
+  const whMeta: Array<{
+    wh: SurveyWarehouse;
+    count: number;
+    lastDataRow: number;
+    filledCount: number;
+    sumPrevBags: number;
+    sumDemandBags: number;
+    sumCurBags: number;
+    sumAmount: number;
+  }> = [];
 
   for (const wh of targetWarehouses) {
     const list = itemsByWarehouse[wh] || [];
-    const { xml, lastDataRow } = buildWarehouseSheet(wh, list, dateStr, orderDateUsed, orderTotalQty);
-    whSheets.push({ name: wh, xml });
-    whMeta.push({ wh, count: list.length, lastDataRow });
+    const res = buildWarehouseSheet(wh, list, dateStr, orderDateUsed, orderTotalQty, mode);
+    whSheets.push({ name: wh, xml: res.xml });
+    whMeta.push({
+      wh,
+      count: list.length,
+      lastDataRow: res.lastDataRow,
+      filledCount: res.filledCount,
+      sumPrevBags: res.sumPrevBags,
+      sumDemandBags: res.sumDemandBags,
+      sumCurBags: res.sumCurBags,
+      sumAmount: res.sumAmount,
+    });
   }
 
   const allSheets: Array<{ name: string; xml: string }> = singleWarehouse
     ? whSheets
-    : [{ name: '요약', xml: buildSummarySheet(whMeta, dateStr, orderDateUsed, orderTotalQty) }, ...whSheets];
+    : [{ name: '요약', xml: buildSummarySheet(whMeta, dateStr, orderDateUsed, orderTotalQty, mode) }, ...whSheets];
 
   const sheetsEntries: string[] = [];
   const relsEntries: string[] = [];

@@ -109,62 +109,112 @@ export const ProductRegView: React.FC = () => {
   const [copyPreviewDetails, setCopyPreviewDetails] = useState<any[]>([]);
   const [isCopyLoading, setIsCopyLoading] = useState(false);
 
-  // Load Products from API
+  // --- 직접 신규 등록 모달 상태 ---
+  const [partners, setPartners] = useState<Array<{ id: string; name: string }>>([]);
+  const [newModalOpen, setNewModalOpen] = useState(false);
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [newForm, setNewForm] = useState({
+    category: '완성품',
+    itemCode: '',
+    itemName: '',
+    variety: '도시락',
+    spec: '',
+    unit: 'ea',
+    boxQty: '1',
+    warehouse: '',
+    partnerId: '',
+    price: '0',
+    orderCycle: '',
+    remark: '',
+  });
+
+  // --- 레시피 마스터(.csv/.xls/.xlsx) 업로드 모달 상태 ---
+  const recipeFileRef = useRef<HTMLInputElement>(null);
+  const [recipeModalOpen, setRecipeModalOpen] = useState(false);
+  const [recipeFiles, setRecipeFiles] = useState<File[]>([]);
+  const [recipePreview, setRecipePreview] = useState<any[]>([]);
+  const [recipeErrors, setRecipeErrors] = useState<Array<{ fileName: string; error: string }>>([]);
+  const [isRecipeLoading, setIsRecipeLoading] = useState(false);
+  const [isRecipeSaving, setIsRecipeSaving] = useState(false);
+
+  const reloadProducts = async (selectProductId?: number) => {
+    try {
+      const raw = await fetch(`/api/master/product${includeDiscontinued ? '?includeInactive=true' : ''}`);
+      const res = await raw.json();
+      if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+        const mapped: ProductItem[] = res.data.map((p: any, idx: number) => {
+          const pack = normalizePackUnit(p.boxQty);
+          const bagPrice =
+            Number(p.bagPrice ?? p.purchasePrice) ||
+            pickLatestValidPurchasePrice(p.prices) ||
+            0;
+          const boxPrice = Number(p.boxPrice) || calcBoxPrice(bagPrice, pack);
+          return {
+            id: p.id || idx + 1,
+            used: p.isUsed === false ? '미사용' : '사용',
+            autoVendor: true,
+            itemCode: p.productCode,
+            category: p.category || '완성품',
+            variety: p.kind || '',
+            itemName: p.name,
+            spec: p.spec || '',
+            unit: p.unit || 'ea',
+            boxQty: pack,
+            unitPrice: bagPrice,
+            boxPrice,
+            deliveryPrice: Number(p.deliveryPrice) || 0,
+            bomDivisor: Number(p.bomDivisor) || 1000,
+            bomMultiplier: Number(p.bomMultiplier) || 1,
+            gyeName: p.gyeName || '',
+            vendor: p.partnerName || '',
+            safetyStock: p.safetyStockQty || 0,
+            moq: p.minOrderQty || 0,
+            connectedCount: p.bomCount ?? 0,
+            remark: p.remark || '',
+            status: p.status || (p.isUsed === false ? '삭제' : '정상'),
+            discontinuedDate: p.discontinuedDate || '',
+            isUsed: p.isUsed !== false,
+            orderCycle: p.orderCycle || '',
+          };
+        });
+        setProducts(mapped);
+        if (selectProductId) {
+          const found = mapped.find((m) => m.id === selectProductId);
+          if (found) {
+            setSelectedProduct(found);
+            void loadBomForProduct(found.id, found.itemCode);
+            return;
+          }
+        }
+        setSelectedProduct((prev) => {
+          if (prev && mapped.some((m) => m.id === prev.id)) return prev;
+          const firstTarget = mapped.find((m) => m.category === '완성품' || m.category === '반제품') || mapped[0];
+          if (firstTarget) {
+            void loadBomForProduct(firstTarget.id, firstTarget.itemCode);
+          }
+          return firstTarget || null;
+        });
+      }
+    } catch (err) {
+      console.error('Failed to load products from API:', err);
+    }
+  };
+
+  // Load Products & Partners from API
   useEffect(() => {
-    fetch(`/api/master/product${includeDiscontinued ? '?includeInactive=true' : ''}`)
-      .then((res) => res.json())
-      .then((res) => {
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          const mapped: ProductItem[] = res.data.map((p: any, idx: number) => {
-            const pack = normalizePackUnit(p.boxQty);
-            const bagPrice =
-              Number(p.bagPrice ?? p.purchasePrice) ||
-              pickLatestValidPurchasePrice(p.prices) ||
-              0;
-            const boxPrice =
-              Number(p.boxPrice) || calcBoxPrice(bagPrice, pack);
-            return {
-              id: p.id || idx + 1,
-              used: p.isUsed === false ? '미사용' : '사용',
-              autoVendor: true,
-              itemCode: p.productCode,
-              category: p.category || '완성품',
-              variety: p.kind || '김밥',
-              itemName: p.name,
-              spec: p.spec || '230g*1줄',
-              unit: p.unit || 'ea',
-              boxQty: pack,
-              unitPrice: bagPrice,
-              boxPrice,
-              deliveryPrice: Number(p.deliveryPrice) || 0,
-              bomDivisor: Number(p.bomDivisor) || 1000,
-              bomMultiplier: Number(p.bomMultiplier) || 1,
-              gyeName: p.gyeName || '성형장(김밥)',
-              vendor: p.partnerName || '지에스리테일',
-              safetyStock: p.safetyStockQty || 100,
-              moq: p.minOrderQty || 50,
-              connectedCount: p.bomCount ?? 0,
-              remark: '',
-              status: p.status || (p.isUsed === false ? '삭제' : '정상'),
-              discontinuedDate: p.discontinuedDate || '',
-              isUsed: p.isUsed !== false,
-              orderCycle: p.orderCycle || '',
-            };
-          });
-          setProducts(mapped);
-          // Auto select first finished or semi product only if none selected yet
-          setSelectedProduct((prev) => {
-            if (prev && mapped.some((m) => m.id === prev.id)) return prev;
-            const firstTarget = mapped.find((m) => m.category === '완성품' || m.category === '반제품') || mapped[0];
-            if (firstTarget) {
-              void loadBomForProduct(firstTarget.id, firstTarget.itemCode);
-            }
-            return firstTarget || null;
-          });
+    void reloadProducts();
+  }, [includeDiscontinued]);
+
+  useEffect(() => {
+    fetch('/api/master/partner')
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.success && Array.isArray(j.data)) {
+          setPartners(j.data.map((pt: any) => ({ id: String(pt.id), name: String(pt.name || '') })));
         }
       })
-      .catch((err) => console.error('Failed to load products from API:', err));
-  }, [includeDiscontinued]);
+      .catch(() => {});
+  }, []);
 
   // Fetch BOM for a given product
   const loadBomForProduct = async (productId: number, productCode?: string) => {
@@ -331,33 +381,137 @@ export const ProductRegView: React.FC = () => {
   };
 
   const handleNew = () => {
-    const newId = Date.now();
-    const newItem: ProductItem = {
-      id: newId,
-      used: '사용',
-      autoVendor: true,
-      itemCode: String(10000000 + products.length + 1),
+    setNewForm({
       category: '완성품',
+      itemCode: '',
+      itemName: '',
       variety: '도시락',
-      itemName: '신규 제품(입력)',
-      spec: '규격입력',
+      spec: '',
       unit: 'ea',
-      boxQty: 1,
-      unitPrice: 0,
-      boxPrice: 0,
-      gyeName: '성형장(도시락)',
-      vendor: '지에스리테일',
-      safetyStock: 50,
-      moq: 20,
-      connectedCount: 0,
+      boxQty: '1',
+      warehouse: '',
+      partnerId: '',
+      price: '0',
+      orderCycle: '',
       remark: '',
-    };
-    setProducts((prev) => [newItem, ...prev]);
-    setDirtyRowIds((prev) => new Set(prev).add(newId));
-    setSelectedProduct(newItem);
-    setBomDetails([]);
-    setBomDirty(true);
-    setIsBomOpen(true);
+    });
+    setNewModalOpen(true);
+  };
+
+  const handleCreateNewProduct = async () => {
+    const trimmedName = newForm.itemName.trim();
+    if (!trimmedName) {
+      alert('품목명을 입력하세요.');
+      return;
+    }
+    const isFinished = newForm.category === '완성품' || newForm.category === '반제품';
+    const autoPrefix = newForm.category === '완성품' ? 'FG' : newForm.category === '반제품' ? 'SF' : newForm.category === '부자재' ? 'SUB' : 'RM';
+    const finalCode = newForm.itemCode.trim() || `${autoPrefix}-${Date.now().toString().slice(-6)}`;
+    const priceNum = Number(newForm.price) || 0;
+
+    setIsCreatingNew(true);
+    try {
+      const res = await fetch('/api/master/product', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productCode: finalCode,
+          name: trimmedName,
+          category: newForm.category,
+          kind: newForm.variety.trim(),
+          spec: newForm.spec.trim(),
+          unit: newForm.unit.trim() || (isFinished ? 'ea' : '봉'),
+          boxQty: normalizePackUnit(Number(newForm.boxQty) || 1),
+          warehouse: newForm.warehouse,
+          partnerId: newForm.partnerId || null,
+          ...(isFinished ? { deliveryPrice: priceNum } : { purchasePrice: priceNum }),
+          orderCycle: newForm.orderCycle.trim(),
+          remark: newForm.remark.trim(),
+          isUsed: true,
+          status: '정상',
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `등록 실패 (HTTP ${res.status})`);
+      }
+      const savedId = json.data?.id;
+      setNewModalOpen(false);
+      await reloadProducts(savedId);
+      if (isFinished) {
+        setIsBomOpen(true);
+      }
+      alert(
+        `[${trimmedName}] 제품이 등록되었습니다.` +
+          (isFinished ? '\n우측 BOM 패널에서 투입 원부자재를 바로 추가하실 수 있습니다.' : '')
+      );
+    } catch (err: any) {
+      alert(`제품 등록 실패: ${err?.message || '알 수 없는 오류'}`);
+    } finally {
+      setIsCreatingNew(false);
+    }
+  };
+
+  const handleRecipeFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    setRecipeFiles(files);
+    setRecipePreview([]);
+    setRecipeErrors([]);
+    setRecipeModalOpen(true);
+    setIsRecipeLoading(true);
+    try {
+      const fd = new FormData();
+      fd.set('dryRun', '1');
+      files.forEach((f) => fd.append('files', f));
+      const res = await fetch('/api/master/product/recipe-upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setRecipeErrors(json?.data?.errors || [{ fileName: files[0].name, error: json?.error || '파싱 실패' }]);
+      } else {
+        setRecipePreview(json.data?.results || []);
+        setRecipeErrors(json.data?.errors || []);
+      }
+    } catch (err: any) {
+      setRecipeErrors([{ fileName: files[0].name, error: err?.message || '네트워크 오류' }]);
+    } finally {
+      setIsRecipeLoading(false);
+      if (recipeFileRef.current) recipeFileRef.current.value = '';
+    }
+  };
+
+  const handleConfirmRecipeUpload = async () => {
+    if (recipeFiles.length === 0 || isRecipeSaving) return;
+    setIsRecipeSaving(true);
+    try {
+      const fd = new FormData();
+      fd.set('dryRun', '0');
+      recipeFiles.forEach((f) => fd.append('files', f));
+      const res = await fetch('/api/master/product/recipe-upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || `업로드 저장 실패 (HTTP ${res.status})`);
+      }
+      const savedResults = json.data?.results || [];
+      const firstId = savedResults[0]?.existingParentId;
+      setRecipeModalOpen(false);
+      await reloadProducts(firstId);
+      setIsBomOpen(true);
+      const summary = savedResults
+        .map((r: any) => `• ${r.parentName}: BOM ${r.matchedCount}건 연결${r.unmatchedCount > 0 ? ` (미매칭 ${r.unmatchedCount}건)` : ''}`)
+        .join('\n');
+      alert(`레시피 마스터 ${savedResults.length}건이 DB에 등록/갱신되었습니다.\n\n${summary}`);
+    } catch (err: any) {
+      alert(`레시피 저장 실패: ${err?.message || '알 수 없는 오류'}`);
+    } finally {
+      setIsRecipeSaving(false);
+    }
   };
 
   // Product Master Save
@@ -371,7 +525,9 @@ export const ProductRegView: React.FC = () => {
     try {
       const targetProducts = products.filter((p) => dirtyRowIds.has(p.id));
       let bomEnsured = 0;
+      const failed: string[] = [];
       for (const p of targetProducts) {
+        const isFinished = p.category === '완성품' || p.category === '반제품';
         const res = await fetch('/api/master/product', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -381,7 +537,9 @@ export const ProductRegView: React.FC = () => {
             spec: p.spec,
             unit: p.unit,
             boxQty: normalizePackUnit(p.boxQty),
-            purchasePrice: Number(p.unitPrice) || 0,
+            ...(isFinished
+              ? { deliveryPrice: Number(p.deliveryPrice ?? p.unitPrice) || 0 }
+              : { purchasePrice: Number(p.unitPrice) || 0 }),
             category: p.category,
             kind: p.variety,
             safetyStockQty: p.safetyStock,
@@ -394,8 +552,12 @@ export const ProductRegView: React.FC = () => {
           }),
         });
         const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          failed.push(`${p.itemName}: ${json?.error || `HTTP ${res.status}`}`);
+          continue;
+        }
         const savedId = json?.data?.id;
-        if (json?.success && savedId && (p.category === '완성품' || p.category === '반제품')) {
+        if (savedId && isFinished) {
           try {
             const chk = await fetch(`/api/master/bom?productId=${savedId}`).then((r) => r.json()).catch(() => null);
             if (chk?.success && Array.isArray(chk.data) && chk.data.length === 0) {
@@ -417,11 +579,16 @@ export const ProductRegView: React.FC = () => {
           }
         }
       }
-      setDirtyRowIds(new Set());
-      alert(
-        `총 ${targetProducts.length}건의 품목 마스터 정보가 데이터베이스에 성공적으로 저장되었습니다.` +
-          (bomEnsured > 0 ? `\n신메뉴 BOM ${bomEnsured}건 자동생성(v1.0)` : '')
-      );
+      if (failed.length > 0) {
+        alert(`일부 저장 실패 (${failed.length}건):\n${failed.join('\n')}`);
+      } else {
+        setDirtyRowIds(new Set());
+        await reloadProducts(selectedProduct?.id);
+        alert(
+          `총 ${targetProducts.length}건의 품목 마스터 정보가 데이터베이스에 성공적으로 저장되었습니다.` +
+            (bomEnsured > 0 ? `\n신메뉴 BOM ${bomEnsured}건 자동생성(v1.0)` : '')
+        );
+      }
     } catch (err: any) {
       alert('저장 중 오류 발생: ' + err.message);
     } finally {
@@ -788,8 +955,21 @@ export const ProductRegView: React.FC = () => {
             icon: 'save',
             onClick: handleSave,
           },
-          { key: 'reset', label: '초기화', icon: 'reset', onClick: () => setProducts(SAMPLE_PRODUCTS) },
-          { key: 'upload', label: '엑셀업로드', icon: 'upload', onClick: () => alert('제품 엑셀 업로드 파일을 선택하세요.') },
+          {
+            key: 'reset',
+            label: '초기화',
+            icon: 'reset',
+            onClick: () => {
+              setDirtyRowIds(new Set());
+              void reloadProducts(selectedProduct?.id);
+            },
+          },
+          {
+            key: 'upload',
+            label: '레시피 업로드',
+            icon: 'upload',
+            onClick: () => recipeFileRef.current?.click(),
+          },
           {
             key: 'template',
             label: '업로드양식',
@@ -1399,6 +1579,365 @@ export const ProductRegView: React.FC = () => {
               >
                 이 레시피를 복사하여 적용
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 숨겨진 레시피 마스터 파일 입력 */}
+      <input
+        ref={recipeFileRef}
+        type="file"
+        accept=".csv,.xls,.xlsx"
+        multiple
+        className="hidden"
+        onChange={(e) => void handleRecipeFilesSelected(e.target.files)}
+      />
+
+      {/* ───────── 신규 제품 직접 등록 모달 ───────── */}
+      {newModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4 backdrop-blur-[1px]"
+          onClick={() => !isCreatingNew && setNewModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white">
+              <div>
+                <h3 className="text-[15px] font-extrabold text-slate-900">신규 제품 직접 등록</h3>
+                <p className="text-[11.5px] text-slate-500 mt-0.5">
+                  완성품·원재료·부자재를 직접 입력해 DB에 등록합니다. (완성품은 등록 후 우측에서 BOM을 바로 편집할 수 있습니다.)
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isCreatingNew}
+                onClick={() => setNewModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">품목 구분 *</label>
+                  <select
+                    value={newForm.category}
+                    onChange={(e) => {
+                      const cat = e.target.value;
+                      const isFin = cat === '완성품' || cat === '반제품';
+                      setNewForm((prev) => ({
+                        ...prev,
+                        category: cat,
+                        unit: isFin ? 'ea' : '봉',
+                        warehouse: isFin ? '' : prev.warehouse || '상온',
+                      }));
+                    }}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="완성품">완성품 (도시락/김밥/삼각 등)</option>
+                    <option value="원재료">원재료</option>
+                    <option value="부자재">부자재</option>
+                    <option value="반제품">반제품</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">품목코드 (비우면 자동채번)</label>
+                  <input
+                    type="text"
+                    value={newForm.itemCode}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, itemCode: e.target.value }))}
+                    placeholder="예: 10520150 또는 자동생성"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">품목명 *</label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={newForm.itemName}
+                  onChange={(e) => setNewForm((prev) => ({ ...prev, itemName: e.target.value }))}
+                  placeholder="예: 혜자)갈비양념제육 또는 [냉장] OO소스(2kg*5봉)"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">품종/분류</label>
+                  <input
+                    type="text"
+                    value={newForm.variety}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, variety: e.target.value }))}
+                    placeholder="도시락/김밥/삼각"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">단위</label>
+                  <input
+                    type="text"
+                    value={newForm.unit}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, unit: e.target.value }))}
+                    placeholder="ea / 봉 / kg"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">입수량 (박스당)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={newForm.boxQty}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, boxQty: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-right text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">보관 창고</label>
+                  <select
+                    value={newForm.warehouse}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, warehouse: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">(선택 안 함)</option>
+                    <option value="냉장1">냉장1</option>
+                    <option value="냉장2">냉장2</option>
+                    <option value="냉동">냉동</option>
+                    <option value="상온">상온</option>
+                    <option value="부자재">부자재</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">거래처</label>
+                  <select
+                    value={newForm.partnerId}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, partnerId: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <option value="">(선택 안 함)</option>
+                    {partners.map((pt) => (
+                      <option key={pt.id} value={pt.id}>
+                        {pt.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">
+                    {newForm.category === '완성품' || newForm.category === '반제품'
+                      ? '납품단가 (원)'
+                      : '봉단가 (원)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={newForm.price}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, price: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono text-right text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">규격</label>
+                  <input
+                    type="text"
+                    value={newForm.spec}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, spec: e.target.value }))}
+                    placeholder="예: 1kg*10봉"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">발주주기</label>
+                  <input
+                    type="text"
+                    value={newForm.orderCycle}
+                    onChange={(e) => setNewForm((prev) => ({ ...prev, orderCycle: e.target.value }))}
+                    placeholder="예: D+2"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">비고</label>
+                <input
+                  type="text"
+                  value={newForm.remark}
+                  onChange={(e) => setNewForm((prev) => ({ ...prev, remark: e.target.value }))}
+                  placeholder="메모 (선택)"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50">
+              <button
+                type="button"
+                disabled={isCreatingNew}
+                onClick={() => setNewModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={isCreatingNew || !newForm.itemName.trim()}
+                onClick={() => void handleCreateNewProduct()}
+                className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-xs font-bold text-white cursor-pointer"
+              >
+                {isCreatingNew ? '등록 중...' : '등록 및 저장'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ───────── 레시피 마스터(.csv/.xls/.xlsx) 업로드 미리보기 모달 ───────── */}
+      {recipeModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4 backdrop-blur-[1px]"
+          onClick={() => !isRecipeSaving && setRecipeModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[85vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-white">
+              <div>
+                <h3 className="text-[15px] font-extrabold text-slate-900">레시피 마스터 BOM 업로드 미리보기</h3>
+                <p className="text-[11.5px] text-slate-500 mt-0.5">
+                  다단계 레시피를 완성품 1개당 원부자재 소요량으로 자동 평탄화하고 기존 DB 자재와 매칭했습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isRecipeSaving}
+                onClick={() => setRecipeModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 bg-slate-50/70 space-y-4 text-xs">
+              {isRecipeLoading ? (
+                <div className="py-12 text-center text-slate-500 font-semibold">
+                  레시피 파일을 분석하고 DB 자재와 매칭하는 중...
+                </div>
+              ) : (
+                <>
+                  {recipeErrors.length > 0 && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-800 space-y-1">
+                      <div className="font-bold">파싱 오류 ({recipeErrors.length}건)</div>
+                      {recipeErrors.map((e, i) => (
+                        <div key={i}>• {e.fileName}: {e.error}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  {recipePreview.map((r, idx) => (
+                    <div key={idx} className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="font-extrabold text-slate-900 text-[13px]">{r.parentName}</span>
+                          <span className="font-mono text-[11px] text-slate-500">({r.parentCode})</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10.5px] font-bold ${
+                              r.existingParentId
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            }`}
+                          >
+                            {r.existingParentId ? '기존 제품 BOM 갱신' : '신규 완성품 등록'}
+                          </span>
+                        </div>
+                        <div className="font-semibold text-slate-600">
+                          매칭 <strong className="text-emerald-700">{r.matchedCount}건</strong>
+                          {r.unmatchedCount > 0 && (
+                            <span className="ml-2 text-amber-700">미매칭 {r.unmatchedCount}건</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <table className="w-full text-left border-collapse">
+                        <thead className="bg-slate-50/60 text-slate-500 border-b border-slate-200">
+                          <tr>
+                            <th className="py-1.5 px-3 font-bold">레시피 원재료명</th>
+                            <th className="py-1.5 px-2 text-right font-bold">1개당 소요량</th>
+                            <th className="py-1.5 px-3 font-bold">매칭된 ERP 자재</th>
+                            <th className="py-1.5 px-2 text-center font-bold">상태</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {(r.items || []).map((it: any, i: number) => (
+                            <tr key={i} className={it.matchedProductId ? '' : 'bg-amber-50/50'}>
+                              <td className="py-1.5 px-3 text-slate-700">
+                                {it.rawName}
+                                <span className="ml-1 font-mono text-[10px] text-slate-400">{it.rawCode}</span>
+                              </td>
+                              <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-800">
+                                {it.unitQty} {it.unit}
+                              </td>
+                              <td className="py-1.5 px-3 font-semibold text-slate-900">
+                                {it.matchedProductName || <span className="text-amber-700 font-normal">DB 미등록 자재</span>}
+                              </td>
+                              <td className="py-1.5 px-2 text-center">
+                                {it.matchedProductId ? (
+                                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 font-bold text-[10.5px]">
+                                    연결됨
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10.5px]">
+                                    미매칭
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between px-5 py-3 border-t border-slate-200 bg-white">
+              <span className="text-[11.5px] text-slate-500">
+                미매칭 자재는 먼저 [신규제품]으로 원재료를 등록하거나, 저장 후 우측 BOM 패널에서 수동 추가할 수 있습니다.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isRecipeSaving}
+                  onClick={() => setRecipeModalOpen(false)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  취소
+                </button>
+                <button
+                  type="button"
+                  disabled={isRecipeSaving || isRecipeLoading || recipePreview.length === 0}
+                  onClick={() => void handleConfirmRecipeUpload()}
+                  className="px-4 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-xs font-bold text-white cursor-pointer"
+                >
+                  {isRecipeSaving ? 'DB 반영 중...' : `DB에 등록/반영 (${recipePreview.length}건)`}
+                </button>
+              </div>
             </div>
           </div>
         </div>
