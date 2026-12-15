@@ -1700,7 +1700,7 @@ export const StockLookupView: React.FC = () => {
               else if (/일사용량|일일사용량|일사용/.test(s)) newMap.daily = cIdx;
               else if (/유통기한|소비기한|기한/.test(s)) newMap.expiry = cIdx;
               else if (/박스|box/i.test(s)) newMap.box = cIdx;
-              else if (/낱개|낱개\(봉\)|봉수량|^봉$|^ea$/i.test(s) && !/입수|단가|전일/.test(s)) newMap.piece = cIdx;
+              else if (/낱개|낱개\(봉\)|봉수량|^봉$|^ea$/i.test(s) && !/입수|단가|전일|소요/.test(s)) newMap.piece = cIdx;
               else if (/현재고|실사재고|재고수량|^재고$/i.test(s)) newMap.current = cIdx;
               else if (/입수량|포장단위|^입수$/i.test(s)) newMap.pack = cIdx;
               else if (/봉단가|매입단가|^단가$/i.test(s)) newMap.price = cIdx;

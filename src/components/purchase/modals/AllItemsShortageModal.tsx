@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { CalendarRange, Check, CheckCircle2, Copy, Minus, Plus, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Minus, Plus, RefreshCw, X } from 'lucide-react';
 import { getWeekdayCharYmd, SheetRowInput } from '@/lib/gfs/orderCalc';
 import { ItemSimulationResult, VirtualOrderPlanResult } from '@/lib/gfs/itemSimulation';
 
@@ -203,98 +203,93 @@ export function AllItemsShortageModal({
   ).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
-      <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-900 px-5 py-4 text-white">
-          <div className="flex items-center gap-2.5">
-            {activeTab === 'shortage' ? (
-              <ShieldAlert className="h-5 w-5 text-rose-400" />
-            ) : (
-              <CalendarRange className="h-5 w-5 text-emerald-400" />
-            )}
-            <div>
-              <h2 className="text-base font-bold">
-                {activeTab === 'shortage'
-                  ? '10일 쇼트 일괄 점검 (오후 입고 기준)'
-                  : '10일 가상 발주 시뮬레이션 (안전 · 적정 기준)'}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[86vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header — 밝고 여유로운 화이트 톤 */}
+        <div className="border-b border-slate-200 bg-white px-6 pt-4 pb-0">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2 className="text-[17px] font-extrabold tracking-tight text-slate-900">
+                {activeTab === 'shortage' ? '쇼트 점검' : '10일 가상 발주'}
               </h2>
-              <p className="text-xs text-slate-300">
-                {activeTab === 'shortage' ? (
-                  <>
-                    활성 품목 {totalScanned}개 중 향후 10일 내 오후입고 전 재고 부족 위험 품목{' '}
-                    <strong className="text-rose-300">{entries.length}건</strong>
-                  </>
-                ) : (
-                  <>
-                    현재 룰(발주·납품요일, 리드타임, 오후입고 + 0.5일 안전여유)로 10일간 과잉 없이
-                    안전 분산 발주 시뮬레이션
-                  </>
-                )}
-              </p>
+              <span className="text-xs font-medium text-slate-400">
+                {activeTab === 'shortage'
+                  ? `전체 ${totalScanned}개 중 ${entries.length}건`
+                  : '10일 안전 분산 시뮬레이션'}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {onToggleWeekdayPattern && (
+                <button
+                  type="button"
+                  onClick={() => onToggleWeekdayPattern(!useWeekdayPattern)}
+                  title={weekdayNote || '최근 14일 요일별 수주 비중 반영 여부'}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    useWeekdayPattern
+                      ? 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                      : 'border-slate-200 bg-white text-slate-400 hover:text-slate-600'
+                  }`}
+                >
+                  {useWeekdayPattern ? '요일패턴 ON' : '요일패턴 OFF'}
+                </button>
+              )}
+              {activeTab === 'shortage' && fixableCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onApplyAllFixable}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 transition cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  자동 보정 {fixableCount}건 적용
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition cursor-pointer"
+                aria-label="닫기"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {onToggleWeekdayPattern && (
-              <button
-                type="button"
-                onClick={() => onToggleWeekdayPattern(!useWeekdayPattern)}
-                title={weekdayNote || '최근 14일 요일별 수주 비중 반영 여부'}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition cursor-pointer ${
-                  useWeekdayPattern
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'bg-slate-700 text-slate-200 hover:bg-slate-600'
-                }`}
-              >
-                {useWeekdayPattern ? '요일별 패턴 ON' : '오늘 100% 고정'}
-              </button>
-            )}
-            <div className="inline-flex rounded-lg bg-slate-800 p-0.5 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setActiveTab('shortage')}
-                className={`rounded-md px-3 py-1.5 transition cursor-pointer ${
-                  activeTab === 'shortage'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                쇼트 점검 ({entries.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('virtual')}
-                className={`rounded-md px-3 py-1.5 transition cursor-pointer ${
-                  activeTab === 'virtual'
-                    ? 'bg-emerald-500 text-white shadow-xs'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                10일 가상 발주
-              </button>
-            </div>
-            {activeTab === 'shortage' && fixableCount > 0 && (
-              <button
-                type="button"
-                onClick={onApplyAllFixable}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow hover:bg-rose-700 cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                자동 보정 {fixableCount}건 반영
-              </button>
-            )}
+
+          {/* 심플 언더라인 탭 */}
+          <div className="mt-3 flex items-center gap-5 text-[13px]">
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
+              onClick={() => setActiveTab('shortage')}
+              className={`pb-2.5 font-bold border-b-2 transition cursor-pointer ${
+                activeTab === 'shortage'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-400 hover:text-slate-700'
+              }`}
             >
-              <X className="h-5 w-5" />
+              쇼트 점검 <span className="ml-0.5 font-mono text-xs text-rose-600">{entries.length}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('virtual')}
+              className={`pb-2.5 font-bold border-b-2 transition cursor-pointer ${
+                activeTab === 'virtual'
+                  ? 'border-slate-900 text-slate-900'
+                  : 'border-transparent text-slate-400 hover:text-slate-700'
+              }`}
+            >
+              10일 가상 발주
             </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="flex-1 overflow-y-auto bg-slate-50/70 px-6 py-4">
           {activeTab === 'virtual' ? (
             <div className="space-y-4">
               {/* KPI 요약 */}
@@ -665,13 +660,13 @@ export function AllItemsShortageModal({
                           </div>
                         </div>
 
-                        {/* 하단 행: 10일 시뮬레이션 그래프 */}
+                        {/* 하단 행: 2단 캘린더형 10일 시뮬레이션 그래프 (날짜 상단 · 수치 하단) */}
                         <div
                           onClick={() => {
                             onClose();
                             onOpenItemSim(row.id);
                           }}
-                          className="mt-2 grid grid-cols-10 divide-x divide-slate-200/70 rounded-lg border border-slate-200/80 bg-slate-50/50 overflow-hidden h-8 cursor-pointer hover:border-slate-300 transition-colors"
+                          className="mt-2.5 grid grid-cols-10 divide-x divide-slate-200/70 rounded-xl border border-slate-200/80 bg-white overflow-hidden h-11 cursor-pointer hover:border-slate-300 transition-colors"
                           title="클릭하면 10일 상세 시뮬레이션 창을 엽니다."
                         >
                           {sim.days.map((d, dIdx) => {
@@ -692,7 +687,7 @@ export function AllItemsShortageModal({
                             return (
                               <div
                                 key={d.date}
-                                className={`relative h-full px-1.5 flex items-center justify-between gap-0.5 select-none ${
+                                className={`relative h-full px-1 flex flex-col items-center justify-center leading-tight select-none ${
                                   dIdx === 0 ? 'bg-indigo-50/45' : ''
                                 }`}
                                 title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}봉 · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}봉) · 소진 -${d.expectedUsageBags}봉 · 기말 ${d.closingBags}봉 (${d.remainingDays}일치)`}
@@ -701,8 +696,8 @@ export function AllItemsShortageModal({
                                   <div
                                     className={`absolute inset-0 pointer-events-none ${
                                       isFirstShort
-                                        ? 'bg-rose-500/[0.22] border-b-2 border-rose-600'
-                                        : 'bg-rose-400/[0.10] border-b-2 border-rose-300'
+                                        ? 'bg-rose-500/[0.18] border-b-2 border-rose-600'
+                                        : 'bg-rose-400/[0.08] border-b-2 border-rose-300'
                                     }`}
                                   />
                                 ) : (
@@ -710,49 +705,49 @@ export function AllItemsShortageModal({
                                     style={{ height: `${fillPct}%` }}
                                     className={`absolute inset-x-0 bottom-0 pointer-events-none transition-all ${
                                       hasIncoming
-                                        ? 'bg-sky-500/[0.20] border-t-2 border-sky-500/85'
+                                        ? 'bg-sky-500/[0.16] border-t-2 border-sky-500/80'
                                         : dayWarn
-                                        ? 'bg-amber-400/[0.28] border-t-2 border-amber-500'
-                                        : 'bg-emerald-500/[0.16] border-t-2 border-emerald-500/65'
+                                        ? 'bg-amber-400/[0.24] border-t-2 border-amber-500'
+                                        : 'bg-emerald-500/[0.13] border-t-2 border-emerald-500/55'
                                     }`}
                                   />
                                 )}
 
                                 <span
-                                  className={`relative z-[1] text-[10.5px] whitespace-nowrap ${
+                                  className={`relative z-[1] text-[10px] whitespace-nowrap ${
                                     dIdx === 0
-                                      ? 'text-indigo-700 font-extrabold'
+                                      ? 'text-indigo-700 font-bold'
                                       : d.weekday === '일'
-                                      ? 'text-rose-400/90 font-medium'
+                                      ? 'text-rose-400 font-medium'
                                       : d.weekday === '토'
                                       ? 'text-sky-600/80 font-medium'
-                                      : 'text-slate-600'
+                                      : 'text-slate-400'
                                   }`}
                                 >
                                   {dayNum}({d.weekday})
                                 </span>
 
-                                <span className="relative z-[1] font-mono tabular-nums whitespace-nowrap">
+                                <span className="relative z-[1] mt-0.5 font-mono tabular-nums whitespace-nowrap">
                                   {hasIncoming ? (
-                                    <span className="px-1 py-[1px] rounded bg-sky-600 text-white text-[10px] font-bold shadow-2xs">
+                                    <span className="px-1.5 py-[1px] rounded bg-sky-600 text-white text-[10px] font-bold">
                                       +{d.totalIncomingBoxes}b
                                     </span>
                                   ) : dayShort ? (
                                     <span
-                                      className={`text-[11px] ${
+                                      className={`text-[11.5px] ${
                                         isFirstShort
-                                          ? 'font-extrabold text-rose-800'
-                                          : 'font-semibold text-rose-600'
+                                          ? 'font-extrabold text-rose-700'
+                                          : 'font-semibold text-rose-500'
                                       }`}
                                     >
                                       {shortVal}
                                     </span>
                                   ) : dayWarn ? (
-                                    <span className="text-[11px] font-bold text-amber-900">
+                                    <span className="text-[11.5px] font-bold text-amber-800">
                                       {d.closingBags}
                                     </span>
                                   ) : (
-                                    <span className="text-[11px] font-medium text-emerald-800/85">
+                                    <span className="text-[11.5px] font-semibold text-slate-700">
                                       {d.closingBags}
                                     </span>
                                   )}
