@@ -72,7 +72,7 @@ export function parseRecipeWorkbookBuffer(buffer: Buffer, fileName: string): Rec
     const ratio = Number(row[col['비율']]) || 1;
     const masterYield = Number(row[col['마스터수율']]) || 100;
     const recipeYieldRaw = Number(row[col['레시피수율']]) || 100;
-    const recipeYield = recipeYieldRaw >= 10 && recipeYieldRaw <= 120 ? recipeYieldRaw : 100;
+    const recipeYield = recipeYieldRaw >= 1 && recipeYieldRaw <= 10000 ? recipeYieldRaw : 100;
 
     nodes.push({
       seq,

@@ -197,6 +197,7 @@ function getRicePrepOrder(name: string): number {
 const RECIPE_NAME_ALIAS: Record<string, string> = {
   [normName('참치마요꼬마김밥')]: '디핑)참치마요꼬마김밥',
   [normName('혜자)백설갈비양념제육')]: '혜자)갈비양념제육',
+  [normName('NEW혜자백설갈비양념제육')]: '혜자)갈비양념제육',
   [normName('이달의도시락11월')]: '이달의도시락11월(K세일편)',
   [normName('에드워드)치킨스테이크&계란장조림버터')]: '에드워드리)치킨스테이크',
   [normName('이벤트)에드)BBQ치킨도시락')]: '에드워드리)치킨스테이크',
@@ -282,6 +283,14 @@ function buildRecipeLookup(recipes: RecipeEntry[]) {
     const snn = normName(stripped);
     if (byExact.has(snn)) return byExact.get(snn)!;
     if (byFile.has(snn)) return byFile.get(snn)!;
+    const strippedAlias = RECIPE_NAME_ALIAS[snn];
+    if (strippedAlias) {
+      const sann = normName(strippedAlias);
+      if (byExact.has(sann)) return byExact.get(sann)!;
+      if (byFile.has(sann)) return byFile.get(sann)!;
+      const samk = menuKey(strippedAlias);
+      if (samk && byMenuKey.has(samk)) return byMenuKey.get(samk)!;
+    }
     const smk = menuKey(stripped);
     if (smk && byMenuKey.has(smk)) return byMenuKey.get(smk)!;
 
@@ -300,6 +309,10 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function round3(n: number): number {
+  return Math.round(n * 1000) / 1000;
+}
+
 const INTEGER_UNITS = new Set(['개', '장', '매']);
 
 function roundByUnit(n: number, unit: string): number {
@@ -307,7 +320,7 @@ function roundByUnit(n: number, unit: string): number {
   if (INTEGER_UNITS.has((unit || '').trim())) {
     return Math.ceil(n - 1e-6);
   }
-  return round2(n);
+  return round3(n);
 }
 
 export function buildRoomWorkOrder(params: {
@@ -415,7 +428,7 @@ export function buildRoomWorkOrder(params: {
         s1 = dem.shift1Ea;
       } else {
         const parentBase = parentEntry.node.baseQty > 0 ? parentEntry.node.baseQty : 1;
-        const yieldPct = node.recipeYield >= 10 && node.recipeYield <= 120 ? node.recipeYield : 100;
+        const yieldPct = node.recipeYield >= 1 && node.recipeYield <= 10000 ? node.recipeYield : 100;
         const factor = (node.inputQty / parentBase) * (100 / yieldPct);
         s2 = parentEntry.s2 * factor;
         s1 = parentEntry.s1 * factor;
@@ -555,7 +568,7 @@ export function buildRoomWorkOrder(params: {
       const isIntUnit = INTEGER_UNITS.has((t.unit || '').trim());
       const shift2Qty = roundByUnit(t.shift2Qty, t.unit);
       const shift1Qty = roundByUnit(t.shift1Qty, t.unit);
-      const totalQty = isIntUnit ? shift2Qty + shift1Qty : round2(t.totalQty);
+      const totalQty = isIntUnit ? shift2Qty + shift1Qty : round3(t.totalQty);
       const batchCount = t.baseQty > 1 && totalQty > 0 ? round2(totalQty / t.baseQty) : null;
       const ingredients = Array.from(t.ingMap.values())
         .map((ing) => {
@@ -564,7 +577,7 @@ export function buildRoomWorkOrder(params: {
           const s1 = roundByUnit(ing.shift1Qty, ing.unit);
           return {
             ...ing,
-            qty: ingInt ? s2 + s1 : round2(ing.qty),
+            qty: ingInt ? s2 + s1 : round3(ing.qty),
             shift2Qty: s2,
             shift1Qty: s1,
           };
@@ -665,7 +678,7 @@ export function buildRoomWorkOrder(params: {
         code: w.code,
         name: w.name,
         unit: w.unit,
-        totalQty: isInt ? shift2Qty + shift1Qty : round2(w.totalQty),
+        totalQty: isInt ? shift2Qty + shift1Qty : round3(w.totalQty),
         shift2Qty,
         shift1Qty,
         usedInTasks: Array.from(w.usedInTasks),

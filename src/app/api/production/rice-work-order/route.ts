@@ -79,7 +79,17 @@ async function loadBomByNormName(): Promise<Map<string, BomMaterialInput[]>> {
   return map;
 }
 
-async function loadSalesOrdersForDate(orderDate: string): Promise<RawOrderInput[]> {
+function prevCalendarDate(ymd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((ymd || '').trim());
+  if (!m) return '';
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1));
+  return dt.toISOString().slice(0, 10);
+}
+
+async function loadSalesOrdersForDate(
+  orderDate: string,
+  onlyShift?: '1편' | '2편'
+): Promise<RawOrderInput[]> {
   if (!orderDate) return [];
   const orders = await prisma.salesOrder.findMany({
     where: { orderDate, status: { not: '취소' } },
@@ -97,22 +107,41 @@ async function loadSalesOrdersForDate(orderDate: string): Promise<RawOrderInput[
     for (const d of so.details) {
       const name = d.product?.name || '';
       if (!name) continue;
-      if ((d.orderQty2 || 0) > 0) {
+      if ((!onlyShift || onlyShift === '2편') && (d.orderQty2 || 0) > 0) {
         rows.push({ productName: name, shiftType: '2편', eaQty: d.orderQty2 });
       }
-      if ((d.orderQty1 || 0) > 0) {
+      if ((!onlyShift || onlyShift === '1편') && (d.orderQty1 || 0) > 0) {
         rows.push({ productName: name, shiftType: '1편', eaQty: d.orderQty1 });
       }
       if ((d.orderQty2 || 0) === 0 && (d.orderQty1 || 0) === 0 && (d.totalQty || 0) > 0) {
-        rows.push({
-          productName: name,
-          shiftType: so.shift === '1편' ? '1편' : '2편',
-          eaQty: d.totalQty,
-        });
+        const inferred: '1편' | '2편' = so.shift === '1편' ? '1편' : '2편';
+        if (!onlyShift || onlyShift === inferred) {
+          rows.push({
+            productName: name,
+            shiftType: inferred,
+            eaQty: d.totalQty,
+          });
+        }
       }
     }
   }
   return rows;
+}
+
+async function loadProductionDayOrders(workDate: string): Promise<RawOrderInput[]> {
+  const prevDate = prevCalendarDate(workDate);
+  const [prevShift2, currShift1] = await Promise.all([
+    prevDate ? loadSalesOrdersForDate(prevDate, '2편') : Promise.resolve([]),
+    loadSalesOrdersForDate(workDate, '1편'),
+  ]);
+  if (prevShift2.length > 0 || currShift1.length > 0) {
+    if (prevShift2.length === 0 && currShift1.length > 0) {
+      const currShift2 = await loadSalesOrdersForDate(workDate, '2편');
+      return [...currShift2, ...currShift1];
+    }
+    return [...prevShift2, ...currShift1];
+  }
+  return [];
 }
 
 async function findBaselineOrderDate(workDate: string): Promise<string> {
@@ -134,11 +163,11 @@ export async function GET(req: NextRequest) {
 
     const [bomByNormName, confirmedOrders, baselineDate] = await Promise.all([
       loadBomByNormName(),
-      loadSalesOrdersForDate(workDate),
+      loadProductionDayOrders(workDate),
       findBaselineOrderDate(workDate),
     ]);
 
-    const baselineOrders = baselineDate ? await loadSalesOrdersForDate(baselineDate) : [];
+    const baselineOrders = baselineDate ? await loadProductionDayOrders(baselineDate) : [];
 
     const pre10 = generateRiceWorkOrder({
       mode: 'pre10',
@@ -187,7 +216,7 @@ export async function POST(req: NextRequest) {
       loadBomByNormName(),
       findBaselineOrderDate(workDate),
     ]);
-    const baselineOrders = baselineDate ? await loadSalesOrdersForDate(baselineDate) : [];
+    const baselineOrders = baselineDate ? await loadProductionDayOrders(baselineDate) : [];
 
     const pre10 = generateRiceWorkOrder({
       mode: 'pre10',

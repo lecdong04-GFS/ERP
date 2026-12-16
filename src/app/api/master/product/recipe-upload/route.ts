@@ -167,7 +167,7 @@ function parseRecipeBuffer(buf: Buffer, fileName: string): {
     const baseQty = col.baseQty >= 0 ? Number(row[col.baseQty]) || 0 : 1;
     const inputQty = col.inputQty >= 0 ? Number(row[col.inputQty]) || 0 : 0;
     const rawYield = col.recipeYield >= 0 ? Number(row[col.recipeYield]) || 100 : 100;
-    const recipeYield = rawYield > 0 && rawYield <= 200 ? rawYield : 100;
+    const recipeYield = rawYield >= 1 && rawYield <= 10000 ? rawYield : 100;
 
     treeRows.push({
       level,
@@ -215,7 +215,8 @@ function parseRecipeBuffer(buf: Buffer, fileName: string): {
       effectiveQty = parent.effectiveQty;
       effectiveUnit = parent.unit;
     } else {
-      effectiveQty = parent.batches * node.inputQty;
+      const yieldFactor = node.recipeYield > 0 ? 100 / node.recipeYield : 1;
+      effectiveQty = parent.batches * node.inputQty * yieldFactor;
       effectiveUnit = node.unit;
     }
 

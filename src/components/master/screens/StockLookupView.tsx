@@ -26,6 +26,7 @@ import {
 import { exportGridToExcel } from '@/lib/excelExport';
 import { ProductSubstituteModal } from '../modals/ProductSubstituteModal';
 import { StockItemDetailModal, type StockDetailItem } from '../modals/StockItemDetailModal';
+import { MonthlyClosingReportView } from '../../inventory/screens/MonthlyClosingReportView';
 import { matchesSearchKeyword, normName } from '@/lib/gfs/norm';
 import {
   isTerminalProductStatus,
@@ -655,6 +656,7 @@ export const StockLookupView: React.FC = () => {
   const [isUploading, setIsUploading] = useState(false);
   const [isDownloadingSurvey, setIsDownloadingSurvey] = useState(false);
   const [isDownloadingReport, setIsDownloadingReport] = useState(false);
+  const [isMonthlyReportOpen, setIsMonthlyReportOpen] = useState(false);
   const [isLiving, setIsLiving] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isAddingItem, setIsAddingItem] = useState(false);
@@ -2962,6 +2964,12 @@ export const StockLookupView: React.FC = () => {
             icon: 'download',
             onClick: () => void handleDownloadSurveyTemplate('filled'),
           },
+          {
+            key: 'monthly-closing',
+            label: '📑 월말 보고서',
+            icon: 'template',
+            onClick: () => setIsMonthlyReportOpen(true),
+          },
         ]}
         helpContent="창고별/품목별 실시간 재고를 조회하고 수정/저장할 수 있습니다. 엑셀이 채운 셀(창고명·유통기한·박스·낱개·현재고·단가)은 기본 잠금(🔒)이며, 수정모드에서만 편집됩니다. 이월·입고·출고·안전재고는 항상 수정 가능합니다. (Ctrl+S로 저장)"
       />
@@ -3755,6 +3763,36 @@ export const StockLookupView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 월말 기말재고·원부재료 사용률 보고서 모달 */}
+      {isMonthlyReportOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-3 md:p-6 print:p-0 print:bg-white"
+          onClick={() => setIsMonthlyReportOpen(false)}
+        >
+          <div
+            className="relative w-[96vw] max-w-6xl h-[92vh] bg-slate-50 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col print:w-full print:h-auto print:max-w-none print:rounded-none print:shadow-none print:border-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="print:hidden flex items-center justify-between px-5 py-3 bg-white border-b border-slate-200 shrink-0">
+              <span className="text-sm font-black text-slate-900">
+                📑 월말 기말재고조사 · 원부재료 사용률 보고서
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMonthlyReportOpen(false)}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                title="닫기"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              <MonthlyClosingReportView />
+            </div>
           </div>
         </div>
       )}

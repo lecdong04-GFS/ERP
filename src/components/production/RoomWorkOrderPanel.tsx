@@ -74,7 +74,7 @@ const TIME_STORAGE_PREFIX = 'gfs-room-wo-time-v1::';
 
 function fmtNum(n: number): string {
   if (!Number.isFinite(n) || n === 0) return '-';
-  return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return Number.isInteger(n) ? n.toLocaleString() : n.toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
 function getCondensedStyle(text: string): React.CSSProperties {
@@ -93,6 +93,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [uploading, setUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const tableScrollRef = useRef<HTMLDivElement>(null);
 
   const [shiftFilter, setShiftFilter] = useState<'전체' | '2편' | '1편'>('전체');
   const [selectedGroup, setSelectedGroup] = useState<RoomGroupKey>('성형장');
@@ -100,6 +101,12 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [selectedWhKey, setSelectedWhKey] = useState<string>('ALL');
   const [search, setSearch] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [selectedGroup, selectedGyeKey, selectedWhKey, shiftFilter, workDate]);
 
   // 작업자 수동 순서 & 수기 시간 메모 (일자별 localStorage 영구 저장)
   const [customOrderIds, setCustomOrderIds] = useState<string[]>([]);
@@ -938,7 +945,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
       )}
 
       {/* 메인 테이블 */}
-      <div className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl overflow-auto shadow-2xs">
+      <div ref={tableScrollRef} className="flex-1 min-h-0 bg-white border border-slate-200 rounded-xl overflow-auto shadow-2xs">
         {loading && !data ? (
           <div className="p-10 text-center text-slate-500 text-[15px]">실별 작업지시서를 계산하는 중입니다...</div>
         ) : error ? (
