@@ -9,6 +9,11 @@ import {
   Send,
   CheckCircle2,
   Circle,
+  Image as ImageIcon,
+  Download,
+  Printer,
+  ChevronRight,
+  UserCheck,
 } from 'lucide-react';
 import {
   buildOrderMethodGuide,
@@ -16,6 +21,13 @@ import {
   type OrderGuideItem,
   type ResolvedOrderMethod,
 } from '@/lib/gfs/orderMethodHelper';
+import {
+  GFS_BUYER_INFO,
+  buildGfsPoPrintHtml,
+  renderGfsPoToPngBlob,
+  splitNameAndSpec,
+  type GfsPoDocumentData,
+} from '@/lib/gfs/poImageRenderer';
 
 export interface BatchDispatchSupplier {
   supplier: string;
@@ -34,30 +46,45 @@ interface Props {
 
 const CHANNEL_TABS: Array<{ key: 'ALL' | OrderChannelKind; label: string }> = [
   { key: 'ALL', label: '전체' },
+  { key: '카톡', label: '카톡' },
+  { key: '이메일', label: '이메일' },
   { key: '발주고(GS)', label: '발주고(GS)' },
   { key: '발주고(네트웍스)', label: '발주고(네트웍스)' },
   { key: '발주고', label: '발주고(기타)' },
-  { key: '카톡', label: '카톡' },
   { key: '통합구매', label: '통합구매' },
   { key: '자사전산', label: '자사전산' },
-  { key: '이메일', label: '이메일' },
   { key: '전화', label: '전화' },
   { key: '기타', label: '기타' },
 ];
 
+const ISSUER_STORAGE_KEY = 'gfs-po-issuer-name-v1';
+
+function fmtDeliveryMmDd(raw?: string): string {
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw.slice(5, 10);
+  return raw;
+}
+
 export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose }: Props) {
   const [channelTab, setChannelTab] = useState<'ALL' | OrderChannelKind>('ALL');
   const [onlyConfirmed, setOnlyConfirmed] = useState(false);
-  const [copiedSupplier, setCopiedSupplier] = useState<string | null>(null);
+  const [selectedSupplierName, setSelectedSupplierName] = useState<string | null>(null);
+  const [issuer, setIssuer] = useState<string>('하진연');
+  const [showPrice, setShowPrice] = useState<boolean>(false);
   const [sentMap, setSentMap] = useState<Record<string, boolean>>({});
+
+  const [actionToast, setActionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [copyingImage, setCopyingImage] = useState(false);
 
   const storageKey = `gfs-dispatch-sent::${orderDate}`;
 
   useEffect(() => {
     if (!isOpen) return;
     try {
-      const saved = window.localStorage.getItem(storageKey);
-      setSentMap(saved ? JSON.parse(saved) : {});
+      const savedSent = window.localStorage.getItem(storageKey);
+      setSentMap(savedSent ? JSON.parse(savedSent) : {});
+      const savedIssuer = window.localStorage.getItem(ISSUER_STORAGE_KEY);
+      if (savedIssuer !== null) setIssuer(savedIssuer);
     } catch {
       setSentMap({});
     }
@@ -72,13 +99,32 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
-  const toggleSent = (supplier: string) => {
+  const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
+    setActionToast({ kind, text });
+    window.setTimeout(() => setActionToast(null), 2400);
+  };
+
+  const handleIssuerChange = (val: string) => {
+    setIssuer(val);
+    try {
+      window.localStorage.setItem(ISSUER_STORAGE_KEY, val);
+    } catch {
+      // ignore
+    }
+  };
+
+  const toggleSent = (supplier: string, autoAdvance = false) => {
     setSentMap((prev) => {
-      const next = { ...prev, [supplier]: !prev[supplier] };
+      const nextVal = autoAdvance ? true : !prev[supplier];
+      const next = { ...prev, [supplier]: nextVal };
       try {
         window.localStorage.setItem(storageKey, JSON.stringify(next));
       } catch {
-        // ignore storage errors
+        // ignore
+      }
+      if (autoAdvance) {
+        const nextUnsent = visibleSuppliers.find((s) => s.supplier !== supplier && !next[s.supplier]);
+        if (nextUnsent) setSelectedSupplierName(nextUnsent.supplier);
       }
       return next;
     });
@@ -104,195 +150,491 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
     });
   }, [scopedSuppliers, channelTab, sentMap]);
 
+  const activeSupplier = useMemo(() => {
+    if (visibleSuppliers.length === 0) return null;
+    if (selectedSupplierName) {
+      const found = visibleSuppliers.find((s) => s.supplier === selectedSupplierName);
+      if (found) return found;
+    }
+    return visibleSuppliers[0];
+  }, [visibleSuppliers, selectedSupplierName]);
+
+  const poDoc = useMemo<GfsPoDocumentData | null>(() => {
+    if (!activeSupplier) return null;
+    return {
+      orderDate,
+      supplier: activeSupplier.supplier,
+      issuer: issuer.trim(),
+      showPrice,
+      items: activeSupplier.items.map((it) => {
+        const { name, spec } = splitNameAndSpec(it.name, it.spec);
+        return {
+          name,
+          spec,
+          unit: it.unit || 'box',
+          qty: it.boxes,
+          unitPrice: Number(it.boxPrice) || 0,
+          deliveryDate: fmtDeliveryMmDd(it.deliveryDate),
+        };
+      }),
+    };
+  }, [activeSupplier, orderDate, issuer, showPrice]);
+
   if (!isOpen) return null;
 
   const sentCount = scopedSuppliers.filter((s) => sentMap[s.supplier]).length;
 
+  const handleCopyPoImage = async () => {
+    if (!poDoc) return;
+    setCopyingImage(true);
+    try {
+      const blob = await renderGfsPoToPngBlob(poDoc);
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast('발주서 이미지가 복사되었습니다. 카톡방에서 Ctrl+V(⌘+V) 하세요!');
+      } else {
+        // Fallback: download PNG
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `발주서_${poDoc.supplier}_${poDoc.orderDate}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('브라우저 클립보드 이미지 미지원으로 PNG 파일로 저장했습니다.');
+      }
+    } catch (e: any) {
+      showToast(e?.message || '이미지 복사 중 오류가 발생했습니다.', 'err');
+    } finally {
+      setCopyingImage(false);
+    }
+  };
+
+  const handleDownloadPng = async () => {
+    if (!poDoc) return;
+    try {
+      const blob = await renderGfsPoToPngBlob(poDoc);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `발주서_${poDoc.supplier}_${poDoc.orderDate}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast(`발주서_${poDoc.supplier}_${poDoc.orderDate}.png 저장 완료`);
+    } catch (e: any) {
+      showToast(e?.message || 'PNG 저장 실패', 'err');
+    }
+  };
+
+  const handlePrintPdf = () => {
+    if (!poDoc) return;
+    const html = buildGfsPoPrintHtml(poDoc);
+    const w = window.open('', '_blank', 'width=960,height=800');
+    if (!w) {
+      showToast('팝업 차단을 해제해 주세요.', 'err');
+      return;
+    }
+    w.document.open();
+    w.document.write(html);
+    w.document.close();
+    w.focus();
+    window.setTimeout(() => w.print(), 250);
+  };
+
+  const handleCopyText = () => {
+    if (!activeSupplier) return;
+    const guide = buildOrderMethodGuide({
+      supplier: activeSupplier.supplier,
+      orderDate,
+      info: activeSupplier.info,
+      items: activeSupplier.items,
+    });
+    navigator.clipboard?.writeText(guide.copyText).catch(() => {});
+    showToast('발주 텍스트가 복사되었습니다.');
+  };
+
+  const activeGuide = activeSupplier
+    ? buildOrderMethodGuide({
+        supplier: activeSupplier.supplier,
+        orderDate,
+        info: activeSupplier.info,
+        items: activeSupplier.items,
+      })
+    : null;
+
+  const totalAmount = poDoc
+    ? poDoc.items.reduce((s, it) => s + Math.round(it.qty * (it.unitPrice || 0)), 0)
+    : 0;
+
   return (
     <div
-      className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+      className="fixed inset-0 z-[250] flex items-center justify-center bg-slate-900/55 backdrop-blur-[1px] p-3"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl max-h-[88vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+        className="w-full max-w-[1280px] h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* ── 상단 헤더 ── */}
-        <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        {/* ── 상단 헤더: 제목 + 발행자(수시확인/수정) + 단가표기 토글 ── */}
+        <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
-              <Send className="w-4 h-4 text-slate-800" />
+              <Send className="w-4 h-4 text-slate-900" />
               <h2 className="text-[16px] font-black text-slate-900">
-                오늘 발주 전송 모음 ({orderDate})
+                발주서 전송 센터 ({orderDate})
               </h2>
-              <span className="px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-slate-200 text-slate-800">
-                전송 완료 {sentCount} / {scopedSuppliers.length}곳
+              <span className="px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-slate-900 text-white tabular-nums">
+                전송 {sentCount} / {scopedSuppliers.length}곳
               </span>
             </div>
-            <p className="text-[12.5px] text-slate-500 mt-0.5">
-              발주방법별로 모아 한 번에 복사·전송하고 완료 체크로 누락을 방지합니다. (마감시각순)
-            </p>
-          </div>
 
-          <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[12.5px] font-bold text-slate-700 cursor-pointer">
+            {/* 발행자 즉시 확인/수정 입력칸 */}
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[12.5px]">
+              <UserCheck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span className="font-bold text-slate-600">발행자</span>
+              <input
+                type="text"
+                value={issuer}
+                onChange={(e) => handleIssuerChange(e.target.value)}
+                placeholder="발행자명"
+                className="w-20 font-bold text-slate-900 focus:outline-none border-b border-transparent focus:border-blue-500 text-center"
+              />
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showPrice}
+                onChange={(e) => setShowPrice(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-slate-300 cursor-pointer"
+              />
+              단가·금액 표기
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-slate-700 cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={onlyConfirmed}
                 onChange={(e) => setOnlyConfirmed(e.target.checked)}
-                className="w-3.5 h-3.5 accent-slate-900 cursor-pointer"
+                className="w-3.5 h-3.5 rounded border-slate-300 cursor-pointer"
               />
-              <span>확정(PO)·바구니만 보기</span>
+              확정·바구니만
             </label>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
-              aria-label="닫기"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-200 transition cursor-pointer"
+            aria-label="닫기"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* ── 채널별 탭 ── */}
-        <div className="px-5 py-2.5 bg-white border-b border-slate-200 flex items-center gap-1.5 flex-wrap">
+        {/* ── 채널 필터 탭 ── */}
+        <div className="px-5 py-2 bg-white border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
           {CHANNEL_TABS.map((t) => {
-            const cnt =
+            const count =
               t.key === 'ALL'
                 ? scopedSuppliers.length
                 : scopedSuppliers.filter((s) => s.info.channel === t.key).length;
-            if (t.key !== 'ALL' && cnt === 0) return null;
+            if (t.key !== 'ALL' && count === 0) return null;
+            const active = channelTab === t.key;
             return (
               <button
                 key={t.key}
                 type="button"
                 onClick={() => setChannelTab(t.key)}
-                className={`px-3 py-1 rounded-full text-[12.5px] font-bold border transition cursor-pointer ${
-                  channelTab === t.key
+                className={`px-2.5 py-1 rounded-full text-[12px] font-bold transition cursor-pointer whitespace-nowrap border ${
+                  active
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 {t.label}{' '}
-                <span className={`ml-0.5 font-mono text-[11.5px] ${channelTab === t.key ? 'text-slate-300' : 'text-slate-400'}`}>
-                  {cnt}
+                <span className={`font-mono ${active ? 'text-slate-300' : 'text-slate-400'}`}>
+                  {count}
                 </span>
               </button>
             );
           })}
         </div>
 
-        {/* ── 거래처별 카드 리스트 ── */}
-        <div className="flex-1 overflow-y-auto p-5 bg-slate-50/50 space-y-3">
-          {visibleSuppliers.length === 0 ? (
-            <div className="py-16 text-center text-sm font-bold text-slate-400">
-              표시할 발주 대상 거래처가 없습니다.
+        {/* ── 본문 2단 레이아웃: 좌측 거래처 목록 / 우측 공식 발주서 미리보기 & 액션 ── */}
+        {visibleSuppliers.length === 0 ? (
+          <div className="flex-1 flex items-center justify-center text-slate-400 text-[14px]">
+            해당 조건에 발주 수량이 있는 거래처가 없습니다.
+          </div>
+        ) : (
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* 좌측: 거래처 리스트 */}
+            <div className="w-72 sm:w-80 border-r border-slate-200 overflow-y-auto bg-slate-50/50 divide-y divide-slate-200/80 shrink-0">
+              {visibleSuppliers.map((sup) => {
+                const isSent = Boolean(sentMap[sup.supplier]);
+                const isSelected = activeSupplier?.supplier === sup.supplier;
+                const totalBoxes = sup.items.reduce((sum, it) => sum + it.boxes, 0);
+                return (
+                  <button
+                    key={sup.supplier}
+                    type="button"
+                    onClick={() => setSelectedSupplierName(sup.supplier)}
+                    className={`w-full text-left px-4 py-3 transition cursor-pointer flex items-start gap-2.5 ${
+                      isSelected
+                        ? 'bg-blue-50/90 border-l-4 border-l-blue-600'
+                        : isSent
+                        ? 'bg-slate-100/60 opacity-65 hover:opacity-100'
+                        : 'bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSent(sup.supplier);
+                      }}
+                      className="mt-0.5 shrink-0 cursor-pointer"
+                      title={isSent ? '전송 완료 해제' : '전송 완료 표시'}
+                    >
+                      {isSent ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      ) : (
+                        <Circle className="w-4 h-4 text-slate-300 hover:text-slate-600" />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span
+                          className={`text-[13.5px] font-bold truncate ${
+                            isSent ? 'line-through text-slate-500' : 'text-slate-900'
+                          }`}
+                        >
+                          {sup.supplier}
+                        </span>
+                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                          {sup.info.channel}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[11.5px] text-slate-500 tabular-nums">
+                        <span>
+                          {sup.items.length}품목 · <strong className="text-slate-800">{totalBoxes}박스</strong>
+                        </span>
+                        {sup.info.cutoffTime && <span>{sup.info.cutoffTime} 마감</span>}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
-          ) : (
-            visibleSuppliers.map((s) => {
-              const isSent = Boolean(sentMap[s.supplier]);
-              const guide = buildOrderMethodGuide({
-                info: s.info,
-                supplier: s.supplier,
-                orderDate,
-                items: s.items,
-              });
-              const totalBoxes = s.items.reduce((sum, it) => sum + it.boxes, 0);
 
-              return (
+            {/* 우측: 공식 발주서 미리보기 + 원클릭 발송 바 */}
+            <div className="flex-1 min-w-0 flex flex-col bg-slate-100/70 overflow-hidden">
+              {/* 우측 상단 액션 바 */}
+              <div className="px-5 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyPoImage}
+                    disabled={copyingImage}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-bold shadow-2xs transition cursor-pointer disabled:opacity-60"
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <span>{copyingImage ? '이미지 생성 중...' : '발주서 이미지 복사 (카톡 ⌘V)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadPng}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PNG 저장</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handlePrintPdf}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>인쇄 / PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyText}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12.5px] font-bold transition cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>텍스트 복사</span>
+                  </button>
+
+                  {activeSupplier?.partnerEmail && activeGuide?.emailSubject && (
+                    <a
+                      href={`mailto:${activeSupplier.partnerEmail}?subject=${encodeURIComponent(
+                        activeGuide.emailSubject
+                      )}&body=${encodeURIComponent(activeGuide.copyText)}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12.5px] font-bold transition"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>이메일 열기</span>
+                    </a>
+                  )}
+                </div>
+
+                {activeSupplier && (
+                  <button
+                    type="button"
+                    onClick={() => toggleSent(activeSupplier.supplier, true)}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold transition cursor-pointer"
+                  >
+                    <Check className="w-4 h-4 text-emerald-400" />
+                    <span>전송 완료 & 다음</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* 토스트 알림 */}
+              {actionToast && (
                 <div
-                  key={s.supplier}
-                  className={`rounded-xl border p-4 transition ${
-                    isSent
-                      ? 'bg-slate-100/70 border-slate-200 opacity-70'
-                      : 'bg-white border-slate-200 shadow-2xs'
+                  className={`px-5 py-2 text-[12.5px] font-bold border-b shrink-0 ${
+                    actionToast.kind === 'err'
+                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                      : 'bg-emerald-50 text-emerald-900 border-emerald-200'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <button
-                        type="button"
-                        onClick={() => toggleSent(s.supplier)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[12px] font-bold border cursor-pointer transition ${
-                          isSent
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                        }`}
-                      >
-                        {isSent ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                        ) : (
-                          <Circle className="w-3.5 h-3.5 text-slate-400" />
-                        )}
-                        <span>{isSent ? '전송완료' : '전송대기'}</span>
-                      </button>
-
-                      <span className="text-[15px] font-black text-slate-900">{s.supplier}</span>
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[12px] font-bold">
-                        {s.info.channelLabel || '일반'}
-                        {s.info.cutoffTime ? ` · ${s.info.cutoffTime} 마감` : ''}
-                        {s.info.tempTag ? ` (${s.info.tempTag})` : ''}
-                      </span>
-                      <span className="text-[12.5px] font-mono font-bold text-slate-600">
-                        {s.items.length}품목 · 총 {totalBoxes.toLocaleString()}박스
-                      </span>
-                      {s.isConfirmed && (
-                        <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[11px] font-bold">
-                          확정/담김
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {s.info.channel === '이메일' && s.partnerEmail && (
-                        <a
-                          href={`mailto:${s.partnerEmail}?subject=${encodeURIComponent(
-                            guide.emailSubject || `[GFS 발주] ${s.supplier}`
-                          )}&body=${encodeURIComponent(guide.copyText)}`}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-[12.5px] font-bold"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                          메일 열기
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(guide.copyText);
-                          setCopiedSupplier(s.supplier);
-                          window.setTimeout(() => {
-                            setCopiedSupplier((cur) => (cur === s.supplier ? null : cur));
-                          }, 1600);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-black cursor-pointer transition"
-                      >
-                        {copiedSupplier === s.supplier ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                        {copiedSupplier === s.supplier ? '복사됨!' : guide.copyLabel}
-                      </button>
-                    </div>
-                  </div>
-
-                  {s.info.note && (
-                    <div className="mb-2 text-[12px] font-bold text-amber-800 bg-amber-50/70 border border-amber-200/80 rounded-lg px-2.5 py-1">
-                      ※ {s.info.note}
-                    </div>
-                  )}
-
-                  <pre className="text-[12.5px] font-sans whitespace-pre-wrap text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-3 leading-relaxed">
-                    {guide.copyText}
-                  </pre>
+                  {actionToast.text}
                 </div>
-              );
-            })
-          )}
-        </div>
+              )}
+
+              {/* 공식 발주서 실시간 미리보기 (업로드 양식 1:1 재현) */}
+              {poDoc && (
+                <div className="flex-1 overflow-auto p-5 flex justify-center items-start">
+                  <div className="w-full max-w-[860px] bg-white border border-slate-300 shadow-sm p-6 text-slate-900">
+                    <h3 className="text-center text-[24px] font-bold tracking-[0.35em] mb-5">
+                      발 주 서
+                    </h3>
+
+                    <div className="flex flex-col sm:flex-row items-stretch justify-between gap-4">
+                      {/* 좌측: 일자 / 거래처 귀하 */}
+                      <div className="sm:w-[38%] flex flex-col justify-end pb-2">
+                        <div className="text-center text-[14px] border-b border-slate-700 pb-1.5 mb-3 tabular-nums">
+                          {poDoc.orderDate}
+                        </div>
+                        <div className="flex items-baseline justify-between px-3 mb-6">
+                          <span />
+                          <span className="text-[18px] font-bold">{poDoc.supplier}</span>
+                          <span className="text-[14px]">귀하</span>
+                        </div>
+                        <div className="text-[13.5px]">아래와 같이 발주합니다.</div>
+                      </div>
+
+                      {/* 우측: 발주자 정보 박스 */}
+                      <table className="flex-1 border-collapse text-[12.5px]">
+                        <tbody>
+                          <tr>
+                            <td
+                              rowSpan={5}
+                              className="border border-slate-800 w-9 text-center leading-7 font-medium"
+                            >
+                              발<br />주<br />자
+                            </td>
+                            <td className="border border-slate-800 w-24 text-center py-1.5">상호</td>
+                            <td colSpan={3} className="border border-slate-800 text-center font-semibold py-1.5">
+                              {GFS_BUYER_INFO.companyName}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="border border-slate-800 text-center py-1.5">등록번호</td>
+                            <td className="border border-slate-800 text-center py-1.5 tabular-nums">
+                              {GFS_BUYER_INFO.bizNo}
+                            </td>
+                            <td className="border border-slate-800 w-16 text-center py-1.5">성명</td>
+                            <td className="border border-slate-800 w-24 text-center py-1.5">
+                              {GFS_BUYER_INFO.ceoName}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="border border-slate-800 text-center py-1.5">사업장소재지</td>
+                            <td colSpan={3} className="border border-slate-800 px-2.5 py-1.5">
+                              {GFS_BUYER_INFO.address}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="border border-slate-800 text-center py-1.5">업태</td>
+                            <td className="border border-slate-800 py-1.5" />
+                            <td className="border border-slate-800 text-center py-1.5">종목</td>
+                            <td className="border border-slate-800 py-1.5" />
+                          </tr>
+                          <tr>
+                            <td className="border border-slate-800 text-center py-1.5">전화번호</td>
+                            <td className="border border-slate-800 py-1.5" />
+                            <td className="border border-slate-800 text-center py-1.5">발행자</td>
+                            <td className="border border-slate-800 text-center font-semibold py-1.5">
+                              {poDoc.issuer || ''}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* 합계금액 바 */}
+                    <div className="border border-slate-800 px-3.5 py-1.5 text-[13.5px] font-medium -mt-[1px]">
+                      {poDoc.showPrice
+                        ? `합계금액: ₩${totalAmount.toLocaleString()} (부가세 별도)`
+                        : '합계금액: (표기안함)'}
+                    </div>
+
+                    {/* 품목 테이블 */}
+                    <table className="w-full border-collapse text-[13px] -mt-[1px]">
+                      <thead>
+                        <tr>
+                          <th className="border border-slate-800 py-1.5 w-11 text-center font-semibold">No</th>
+                          <th className="border border-slate-800 py-1.5 text-center font-semibold">품목</th>
+                          <th className="border border-slate-800 py-1.5 w-32 text-center font-semibold">규격</th>
+                          <th className="border border-slate-800 py-1.5 w-14 text-center font-semibold">단위</th>
+                          <th className="border border-slate-800 py-1.5 w-16 text-center font-semibold">수량</th>
+                          <th className="border border-slate-800 py-1.5 w-20 text-center font-semibold">단가</th>
+                          <th className="border border-slate-800 py-1.5 w-24 text-center font-semibold">발주금액</th>
+                          <th className="border border-slate-800 py-1.5 w-16 text-center font-semibold">납기</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {poDoc.items.map((it, idx) => {
+                          const lineAmt = Math.round(it.qty * (it.unitPrice || 0));
+                          return (
+                            <tr key={`${it.name}-${idx}`}>
+                              <td className="border border-slate-800 py-1.5 text-center tabular-nums">
+                                {idx + 1}
+                              </td>
+                              <td className="border border-slate-800 py-1.5 px-2">{it.name}</td>
+                              <td className="border border-slate-800 py-1.5 px-2 text-slate-700">
+                                {it.spec}
+                              </td>
+                              <td className="border border-slate-800 py-1.5 text-center">{it.unit}</td>
+                              <td className="border border-slate-800 py-1.5 px-2 text-right font-semibold tabular-nums">
+                                {it.qty.toLocaleString()}
+                              </td>
+                              <td className="border border-slate-800 py-1.5 px-2 text-right tabular-nums">
+                                {poDoc.showPrice && it.unitPrice > 0 ? it.unitPrice.toLocaleString() : ''}
+                              </td>
+                              <td className="border border-slate-800 py-1.5 px-2 text-right tabular-nums">
+                                {poDoc.showPrice && lineAmt > 0 ? lineAmt.toLocaleString() : ''}
+                              </td>
+                              <td className="border border-slate-800 py-1.5 text-center tabular-nums">
+                                {it.deliveryDate}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
-

@@ -71,10 +71,20 @@ export const PipelineProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // DB에 영구 적재된 작업지시 데이터가 있으면 복원 로드
   useEffect(() => {
-    fetch('/api/production/work-order')
-      .then((res) => res.json())
+    const controller = new AbortController();
+    fetch('/api/production/work-order', { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const text = await res.text();
+        if (!text) return null;
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      })
       .then((res) => {
-        if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+        if (res?.success && Array.isArray(res.data) && res.data.length > 0) {
           const restored: WorkOrderDispatchItem[] = res.data.map((wo: any, idx: number) => ({
             id: wo.id || idx + 1,
             gyeId: wo.gyeId,
@@ -95,7 +105,12 @@ export const PipelineProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           setDispatchedWorkOrders(restored);
         }
       })
-      .catch((err) => console.error('Failed to restore work orders from DB:', err));
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          console.warn('Failed to restore work orders from DB:', err);
+        }
+      });
+    return () => controller.abort();
   }, []);
 
   const openPipelineModal = useCallback(() => setIsPipelineModalOpen(true), []);

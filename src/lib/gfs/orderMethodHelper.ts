@@ -265,6 +265,10 @@ export interface OrderGuideItem {
   name: string;
   boxes: number;
   packUnit?: number;
+  spec?: string;
+  unit?: string;
+  boxPrice?: number;
+  deliveryDate?: string; // YYYY-MM-DD or MM-DD
 }
 
 export interface OrderMethodGuide {

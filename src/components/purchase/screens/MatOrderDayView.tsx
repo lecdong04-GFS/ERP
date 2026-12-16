@@ -86,6 +86,10 @@ import {
   type ShortageScanEntry,
   type VirtualPlanEntry,
 } from '@/components/purchase/modals/AllItemsShortageModal';
+import {
+  ExpectedOrderBriefingPanel,
+  type BriefingRowSource,
+} from '@/components/purchase/modals/ExpectedOrderBriefingPanel';
 import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
 import {
   simulateItemInventory,
@@ -320,6 +324,8 @@ export const MatOrderDayView: React.FC = () => {
 
   // ── 상단 메인 모드 (발주 vs 입고검수) ──
   const [mainMode, setMainMode] = useState<'order' | 'inbound'>('order');
+  // ── 발주 보기 모드 (예상발주 브리핑 3단분류 vs 전체 발주시트) ──
+  const [orderViewMode, setOrderViewMode] = useState<'briefing' | 'sheet'>('briefing');
 
   // ── 발주 제어 전략 모드 (⚡타이트 / ⚖️표준 / 🛡️보수적 안전) ──
   // 기본값은 항상 'standard'로 두어 품목 마스터(DB)의 확보일수를 그대로 반영
@@ -1510,6 +1516,23 @@ export const MatOrderDayView: React.FC = () => {
     });
     return { entries, byRowId, totalScanned: baseDayRows.length };
   }, [simScanReady, showShortageScanModal, baseDayRows, getItemWeekSimInputs, simStartDate, weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors]);
+
+  const briefingSources = useMemo<BriefingRowSource[]>(() => {
+    const nextIdx = (dayIdx + 1) % 7;
+    return rows.map((r) => {
+      const m = getRowMetrics(r, dayIdx);
+      const nextPlan = computeRowAutoPlan(r, nextIdx, strategyMode);
+      return {
+        row: r,
+        dayQty: m.dayQty,
+        autoDayQty: m.autoDayQty,
+        nextDayAutoQty: nextPlan.autoDayQty,
+        boxPrice: m.boxPrice,
+        isConfirmedToday: m.isConfirmedOnTargetDay,
+        sim: shortageScanData.byRowId.get(r.id),
+      };
+    });
+  }, [rows, dayIdx, getRowMetrics, computeRowAutoPlan, strategyMode, shortageScanData.byRowId]);
 
   const virtual10DayPlans = useMemo(() => {
     if (!showShortageScanModal) return [];
@@ -3537,18 +3560,37 @@ export const MatOrderDayView: React.FC = () => {
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-[13px]">
             <button
               type="button"
-              onClick={() => setMainMode('order')}
+              onClick={() => {
+                setMainMode('order');
+                setOrderViewMode('briefing');
+              }}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-black transition cursor-pointer whitespace-nowrap ${
-                mainMode === 'order'
+                mainMode === 'order' && orderViewMode === 'briefing'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>예상발주 브리핑</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMainMode('order');
+                setOrderViewMode('sheet');
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-black transition cursor-pointer whitespace-nowrap ${
+                mainMode === 'order' && orderViewMode === 'sheet'
                   ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white'
               }`}
             >
               <Package className="w-3.5 h-3.5" />
-              <span>① 오늘 발주</span>
+              <span>① 전체 발주시트</span>
               <span
                 className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
-                  mainMode === 'order' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                  mainMode === 'order' && orderViewMode === 'sheet' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                 }`}
               >
                 {dayRows.length}
@@ -3733,6 +3775,16 @@ export const MatOrderDayView: React.FC = () => {
                 </div>
 
                 <span className="h-4 w-px bg-slate-200" />
+
+                <button
+                  type="button"
+                  onClick={() => setShowBatchDispatchModal(true)}
+                  className="inline-flex items-center gap-1.5 h-7.5 px-2.5 rounded-lg text-[12.5px] font-bold bg-slate-900 hover:bg-slate-800 text-white transition cursor-pointer whitespace-nowrap"
+                  title="거래처별 (주)GFS 공식 발주서 이미지 복사(카톡 ⌘V) · PNG 저장 · 인쇄 · 이메일 전송"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>발주서 전송</span>
+                </button>
 
                 <div className="relative" ref={moreActionsRef}>
                   <button
@@ -4926,7 +4978,25 @@ export const MatOrderDayView: React.FC = () => {
             </div>
           </div>
         )}
-        {mainMode === 'order' ? (
+        {mainMode === 'order' && orderViewMode === 'briefing' ? (
+          <div className="flex-1 min-h-0 overflow-auto p-3">
+            <ExpectedOrderBriefingPanel
+              currentDayDate={currentDayDate}
+              items={briefingSources}
+              onChangeBoxes={(rowId, nextBoxes) => {
+                setOverrides((prev) => ({
+                  ...prev,
+                  [currentDayDate]: {
+                    ...(prev[currentDayDate] || {}),
+                    [rowId]: nextBoxes,
+                  },
+                }));
+              }}
+              onOpenSimulation={(row) => setSimTargetRowId(row.id)}
+              onOpenOrderSheet={() => setOrderViewMode('sheet')}
+            />
+          </div>
+        ) : mainMode === 'order' ? (
           /* ──────── ① 오늘 발주할 양 테이블 ──────── */
           <div className="flex-1 flex flex-col min-h-0">
             {/* 마감 시간대 필터 바 (상세 필터 열림 또는 마감 필터 활성 시에만 노출) */}
@@ -7803,9 +7873,19 @@ export const MatOrderDayView: React.FC = () => {
             if (effectiveBoxes <= 0) return;
 
             const isConfirmed = Boolean((staged && staged.qty > 0) || m.isConfirmedOnTargetDay);
+            const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
+            const deliveryDate = addDaysYmd(currentDayDate || orderDate, leadDays);
+            const itemPayload = {
+              name: r.name,
+              boxes: effectiveBoxes,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate,
+            };
             const existing = bySupplier.get(r.supplier);
             if (existing) {
-              existing.items.push({ name: r.name, boxes: effectiveBoxes, packUnit: r.packUnit });
+              existing.items.push(itemPayload);
               if (isConfirmed) existing.isConfirmed = true;
             } else {
               bySupplier.set(r.supplier, {
@@ -7821,7 +7901,7 @@ export const MatOrderDayView: React.FC = () => {
                   partnerContact: r.partnerContact,
                 }),
                 partnerEmail: r.partnerEmail,
-                items: [{ name: r.name, boxes: effectiveBoxes, packUnit: r.packUnit }],
+                items: [itemPayload],
                 isConfirmed,
               });
             }
