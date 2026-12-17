@@ -113,7 +113,7 @@ export function ItemSimulationDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[220] flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
       onClick={onClose}
     >
       <div

@@ -44,6 +44,7 @@ import {
   Mail,
   Send,
   Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { useTabs } from '@/context/TabContext';
 import { getMenuItemById } from '@/config/menuConfig';
@@ -121,6 +122,7 @@ import {
   calcStrategyOrderDays,
   getGfsWeekdayOrderingTip,
   parseLeadTimeDays,
+  getOrderAllowedDays,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -1416,8 +1418,13 @@ export const MatOrderDayView: React.FC = () => {
           }
           return { r, m, pattern };
         }
-        // showOnlyOrderable 가 true 일 때는 dayQty > 0 인 품목만 표시 (단, 검색어/상태필터/긴급필터 선택 시 0건 품목도 표시)
-        if (showOnlyOrderable && urgencyFilter === 'all' && !keyword.trim() && m.dayQty <= 0) return null;
+        // showOnlyOrderable 가 true 일 때는 선택한 요일(금일)에 발주 가능한 품목 전체 표시 (추천 0박스여도 오늘 발주 가능 거래처면 표시)
+        if (showOnlyOrderable && urgencyFilter === 'all' && !keyword.trim()) {
+          const leadDays = Number(r.leadDays) || parseLeadTimeDays(r.orderCycle) || 1;
+          const allowedDays = getOrderAllowedDays(r.supplier, r.orderDay, r.orderCycle, leadDays);
+          const canOrderToday = Boolean(allowedDays[dayIdx]);
+          if (!canOrderToday && m.dayQty <= 0 && !m.isConfirmedOnTargetDay) return null;
+        }
         return { r, m, pattern };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -4468,8 +4475,9 @@ export const MatOrderDayView: React.FC = () => {
                             ? 'bg-slate-900 text-white border-slate-900'
                             : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
                         }`}
+                        title="선택한 요일에 발주를 넣을 수 있는 품목 전체를 발주시트 순서대로 표시합니다 (클릭 시 전체품목 보기)"
                       >
-                        <span>{showOnlyOrderable && !showOnlyUrgentUnallocated ? '발주대상만' : '전체품목'}</span>
+                        <span>{showOnlyOrderable && !showOnlyUrgentUnallocated ? '금일 발주가능' : '전체품목'}</span>
                       </button>
 
                       {/* 분할·평준화 입고 컴팩트 토글 칩 */}
@@ -4518,6 +4526,17 @@ export const MatOrderDayView: React.FC = () => {
                           </span>
                         )}
                         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvancedFilters ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {/* 발주표 창 전체화면 크게 보기 토글 */}
+                      <button
+                        type="button"
+                        onClick={() => setShowLargeTableModal(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200"
+                        title="발주내용 표를 브라우저 창 전체 크기로 크게 봅니다 (ESC로 닫기)"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>전체화면</span>
                       </button>
 
                       {/* 발행 전표 목록 드로어 버튼 */}
@@ -4889,17 +4908,11 @@ export const MatOrderDayView: React.FC = () => {
         </div>
       )}
 
-      {/* ── 4. 메인 데이터 테이블 (발주 테이블 or 입고 검수 테이블 / 크게 보기 팝업 겸용) ── */}
-      {showLargeTableModal && (
-        <div
-          className="fixed inset-0 z-[190] bg-slate-900/50 backdrop-blur-[1px]"
-          onClick={() => setShowLargeTableModal(false)}
-        />
-      )}
+      {/* ── 4. 메인 데이터 테이블 (발주 테이블 or 입고 검수 테이블 / 창 전체화면 겸용) ── */}
       <div
         className={
           showLargeTableModal
-            ? 'fixed inset-2 sm:inset-4 z-[200] bg-white rounded-2xl border border-slate-300 shadow-2xl overflow-hidden flex flex-col'
+            ? 'fixed inset-0 z-[120] bg-white overflow-hidden flex flex-col'
             : 'flex-1 min-h-[420px] min-w-0 bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs flex flex-col'
         }
       >
@@ -4947,6 +4960,20 @@ export const MatOrderDayView: React.FC = () => {
                   ? '🚨 긴급순'
                   : '⏰ 마감시각순'}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowOnlyUrgentUnallocated(false);
+                  setShowOnlyOrderable((prev) => !prev);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                  showOnlyOrderable && !showOnlyUrgentUnallocated
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                {showOnlyOrderable && !showOnlyUrgentUnallocated ? '금일 발주가능' : '전체품목'}
+              </button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -4970,10 +4997,10 @@ export const MatOrderDayView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowLargeTableModal(false)}
-                className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[13px] font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[13px] font-bold cursor-pointer"
               >
-                <X className="w-4 h-4" />
-                <span>닫기 (ESC)</span>
+                <Minimize2 className="w-4 h-4" />
+                <span>원래대로 (ESC)</span>
               </button>
             </div>
           </div>

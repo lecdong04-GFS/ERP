@@ -174,7 +174,7 @@ export function PendingPoDetailModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[220] bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
