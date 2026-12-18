@@ -2,27 +2,51 @@
 
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   Clock,
+  Minus,
+  Plus,
   RefreshCw,
   ShieldAlert,
   TrendingUp,
   X,
 } from 'lucide-react';
 import {
+  addDaysYmd,
   getOrderAllowedDays,
   getWeekdayCharYmd,
+  parseDeliveryDays,
   parseLeadTimeDays,
   SheetRowInput,
 } from '@/lib/gfs/orderCalc';
 import {
+  resolveOrderArrivalDate,
   resolveSimOpeningBags,
   SimulationArrivalMode,
   simulateItemInventory,
 } from '@/lib/gfs/itemSimulation';
 
 const DAY_LABELS = ['월', '화', '수', '목', '금', '토', '일'] as const;
+
+function getMon0Dow(ymd: string): number {
+  const dt = new Date(`${ymd}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return 0;
+  return (dt.getUTCDay() + 6) % 7;
+}
+
+export interface ItemSimulationFormulaInfo {
+  targetDayDate: string;
+  targetDayIdx: number;
+  targetDays: number;
+  masterOrderDays: number;
+  lossRate: number;
+  targetStock: number;
+  totalStock: number;
+  shortageBags: number;
+  suggestedBoxes: number;
+  autoDayQty: number;
+}
 
 interface ItemSimulationDrawerProps {
   open: boolean;
@@ -36,6 +60,8 @@ interface ItemSimulationDrawerProps {
   confirmedDayFlags: boolean[];
   weekdayFactors?: number[];
   weekdayNote?: string;
+  /** 메인 발주표에서 계산된 추천 수량 근거 정보 */
+  formulaInfo?: ItemSimulationFormulaInfo | null;
   /** 발주표 특정 날짜의 수량을 직접 반영하는 콜백 */
   onApplyDayBoxes: (dateStr: string, productId: number, newBoxes: number) => void;
 }
@@ -50,6 +76,7 @@ export function ItemSimulationDrawer({
   confirmedDayFlags,
   weekdayFactors,
   weekdayNote,
+  formulaInfo,
   onApplyDayBoxes,
 }: ItemSimulationDrawerProps) {
   const [arrivalMode, setArrivalMode] = useState<SimulationArrivalMode>('afternoon');
@@ -84,6 +111,79 @@ export function ItemSimulationDrawer({
     excludedPoIds,
   ]);
 
+  // 다음 재발주 마지노선 자동 역산
+  const nextReorderGuide = useMemo(() => {
+    if (!row || !sim) return null;
+    const lead =
+      row.leadDays && row.leadDays > 0 ? row.leadDays : parseLeadTimeDays(row.orderCycle);
+    const arrivalMask = parseDeliveryDays(row.supplier || '', row.orderDay);
+    const allowedOrder = getOrderAllowedDays(
+      row.supplier || '',
+      row.orderDay,
+      row.orderCycle,
+      lead
+    );
+
+    if (sim.shortageCount === 0 || !sim.firstShortageDate) {
+      return {
+        type: 'safe' as const,
+        isToday: false,
+        headline: '향후 10일 전 구간 안전합니다',
+        detail: `최소 기말재고 ${sim.minClosingBags.toLocaleString()}봉 (${(
+          sim.minClosingBags / Math.max(1, Number(row.packUnit) || 1)
+        ).toFixed(1)}박스) 유지`,
+      };
+    }
+
+    const firstShort = sim.firstShortageDate;
+    const shortDow = getWeekdayCharYmd(firstShort);
+    const canCover = (arr: string) =>
+      arrivalMode === 'afternoon' ? arr < firstShort : arr <= firstShort;
+
+    let latestValidOrderDate: string | null = null;
+    let latestValidArrivalDate: string | null = null;
+    let firstTooLateOrderDate: string | null = null;
+    let firstTooLateArrivalDate: string | null = null;
+
+    for (let d = 0; d <= 12; d++) {
+      const od = addDaysYmd(startDate, d);
+      if (od > firstShort) break;
+      if (!allowedOrder[getMon0Dow(od)]) continue;
+      const arr = resolveOrderArrivalDate(od, lead, arrivalMask);
+      if (!arr) continue;
+      if (canCover(arr)) {
+        latestValidOrderDate = od;
+        latestValidArrivalDate = arr;
+      } else if (!firstTooLateOrderDate) {
+        firstTooLateOrderDate = od;
+        firstTooLateArrivalDate = arr;
+      }
+    }
+
+    if (latestValidOrderDate && latestValidArrivalDate) {
+      const odStr = `${latestValidOrderDate.slice(5)}(${getWeekdayCharYmd(latestValidOrderDate)})`;
+      const arrStr = `${latestValidArrivalDate.slice(5)}(${getWeekdayCharYmd(latestValidArrivalDate)})`;
+      const lateHint =
+        firstTooLateOrderDate && firstTooLateArrivalDate
+          ? `${firstTooLateOrderDate.slice(5)}(${getWeekdayCharYmd(firstTooLateOrderDate)})에 넣으면 ${firstTooLateArrivalDate.slice(5)}(${getWeekdayCharYmd(firstTooLateArrivalDate)}) 도착으로 ${firstShort.slice(5)}(${shortDow}) 쇼트 발생`
+          : `${firstShort.slice(5)}(${shortDow}) 쇼트 방지를 위해 ${arrStr}까지 입고 필요`;
+
+      return {
+        type: 'deadline' as const,
+        isToday: latestValidOrderDate === startDate,
+        headline: `다음 재발주 마지노선: ${odStr} 필수 (${arrStr} 입고)`,
+        detail: lateHint,
+      };
+    }
+
+    return {
+      type: 'urgent' as const,
+      isToday: true,
+      headline: `신규 발주로는 ${firstShort.slice(5)}(${shortDow}) 쇼트 방어 불가`,
+      detail: `리드타임(D-${lead}) 내 입고 불가 — 긴급 직납 또는 현장 실재고 재확인 필요`,
+    };
+  }, [row, sim, startDate, arrivalMode]);
+
   if (!open || !row || !sim) return null;
 
   const pack = Math.max(1, Number(row.packUnit) || 1);
@@ -98,6 +198,33 @@ export function ItemSimulationDrawer({
   const openingBags = resolveSimOpeningBags(row, startDate);
   const pendingList = (row.pendingDetails || []).filter((p) => Number(p.remainQty) > 0);
 
+  const activeDayIdx =
+    formulaInfo?.targetDayIdx !== undefined
+      ? formulaInfo.targetDayIdx
+      : Math.max(0, weekDates.indexOf(startDate));
+  const activeDayDate = formulaInfo?.targetDayDate || weekDates[activeDayIdx] || startDate;
+  const activeDayConfirmed = Boolean(confirmedDayFlags[activeDayIdx]);
+  const activeDayAllowed = Boolean(allowedOrderDays[activeDayIdx]);
+  const activeDayBoxes = Number(unconfirmedWeekBoxes[activeDayIdx]) || 0;
+  const canEditActiveDay = !activeDayConfirmed && activeDayAllowed && activeDayDate >= startDate;
+
+  const dailyUsage = Math.round((Number(row.dailyUsage) || 0) * 10) / 10;
+  const effectiveTargetDays =
+    formulaInfo?.targetDays ?? (Number((row as any).targetOrderDays || row.days) || leadDays + 2);
+  const masterOrderDays =
+    formulaInfo?.masterOrderDays ?? (Number((row as any).targetOrderDays || row.days) || effectiveTargetDays);
+  const lossRate = formulaInfo?.lossRate ?? 1.0;
+  const targetStock =
+    formulaInfo?.targetStock ?? Math.round(dailyUsage * effectiveTargetDays * lossRate);
+  const currentStockBags = Math.round(Number(row.currentStock) || 0);
+  const incomingBags = Math.round(Number(row.incoming) || 0);
+  const totalStock = formulaInfo?.totalStock ?? currentStockBags + incomingBags;
+  const shortageBags = formulaInfo?.shortageBags ?? Math.max(0, targetStock - totalStock);
+  const suggestedBoxes =
+    formulaInfo?.suggestedBoxes ?? (shortageBags > 0 ? Math.ceil(shortageBags / pack) : 0);
+  const recommendedTodayBoxes = formulaInfo?.autoDayQty ?? suggestedBoxes;
+  const isWeekendBoosted = effectiveTargetDays > masterOrderDays + 0.05;
+
   const togglePo = (poId: number) => {
     setExcludedPoIds((prev) =>
       prev.includes(poId) ? prev.filter((id) => id !== poId) : [...prev, poId]
@@ -111,164 +238,451 @@ export function ItemSimulationDrawer({
     onApplyDayBoxes(fix.targetOrderDate, row.id, curBoxes + fix.addBoxes);
   };
 
+  const updateActiveDayBoxes = (next: number) => {
+    if (!canEditActiveDay) return;
+    onApplyDayBoxes(activeDayDate, row.id, Math.max(0, Math.round(next)));
+  };
+
+  const maxGaugeBags = Math.max(
+    1,
+    dailyUsage * 4,
+    ...sim.days.map((d) => Math.max(0, d.closingBags))
+  );
+
   return (
     <div
-      className="fixed inset-0 z-[220] flex justify-end bg-slate-900/40 backdrop-blur-[1px]"
+      className="fixed inset-0 z-[220] flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl"
+        className="flex h-full w-full max-w-[840px] flex-col bg-white shadow-2xl overflow-x-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-start justify-between border-b border-slate-200 bg-slate-900 px-5 py-4 text-white">
+        {/* Header — 차분한 화이트 모노톤 + 선명한 타이포 */}
+        <div className="shrink-0 flex items-start justify-between border-b border-slate-200 bg-white px-6 py-4">
           <div className="min-w-0 pr-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-blue-600 px-2 py-0.5 text-[11px] font-bold">
-                10일 재고 시뮬레이션
-              </span>
-              <span className="rounded bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px] font-semibold text-slate-500">
+              <span className="text-slate-900 font-bold">10일 재고 시뮬레이션</span>
+              <span>·</span>
+              <span>
                 {row.supplier || '거래처 미지정'} · D-{leadDays} ({row.orderDay || '요일미정'})
               </span>
             </div>
-            <h2 className="mt-1.5 truncate text-lg font-bold text-white">{row.name}</h2>
-            <p className="mt-0.5 text-xs text-slate-300">
-              기초재고 <strong className="text-white">{openingBags.toLocaleString()}봉</strong> (
-              {(openingBags / pack).toFixed(1)}박스) · 일소진{' '}
-              <strong className="text-white">
-                {Math.round(row.dailyUsage || 0).toLocaleString()}봉/일
-              </strong>{' '}
-              · 입수 <strong className="text-white">{pack}봉/박스</strong>
-            </p>
+            <h2 className="mt-1 text-[20px] font-bold leading-snug text-slate-900 tracking-tight break-keep">
+              {row.name}
+            </h2>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13.5px] text-slate-600">
+              <span>
+                기초재고{' '}
+                <strong className="font-bold text-slate-900 tabular-nums">
+                  {openingBags.toLocaleString()}봉
+                </strong>{' '}
+                <span className="text-slate-500">({(openingBags / pack).toFixed(1)}박스)</span>
+              </span>
+              <span>
+                일소진{' '}
+                <strong className="font-bold text-slate-900 tabular-nums">
+                  {dailyUsage.toLocaleString()}봉/일
+                </strong>
+              </span>
+              <span>
+                입수{' '}
+                <strong className="font-bold text-slate-900 tabular-nums">
+                  {pack}봉/박스
+                </strong>
+              </span>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+            className="shrink-0 rounded-lg border border-slate-200 bg-white p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
             aria-label="닫기"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Scenario Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <div className="flex items-center gap-1.5">
-              <Clock className="h-4 w-4 text-slate-500" />
-              <span className="text-xs font-bold text-slate-700 mr-1">입고 기준:</span>
-              <button
-                type="button"
-                onClick={() => setArrivalMode('afternoon')}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                  arrivalMode === 'afternoon'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                오후 입고 (안전·기본)
-              </button>
-              <button
-                type="button"
-                onClick={() => setArrivalMode('morning')}
-                className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                  arrivalMode === 'morning'
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                오전 입고
-              </button>
+        {/* Body — 차분한 여백 + 좌우 스크롤 ZERO */}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-50/60 p-5 space-y-4">
+          {/* ① 추천 수량 계산 근거 + 즉석 박스 조절 */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[14.5px] font-bold text-slate-900">추천 수량 계산식</span>
+              <span className="text-[12.5px] font-semibold text-slate-600">
+                {isWeekendBoosted
+                  ? `주말·공백 방어 ${Number(effectiveTargetDays.toFixed(1))}일 적용 (기본 ${Number(masterOrderDays.toFixed(1))}일)`
+                  : `목표 발주일수 ${Number(effectiveTargetDays.toFixed(1))}일 기준`}
+                {lossRate > 1.001 ? ` · 여유 ×${lossRate.toFixed(2)}` : ''}
+              </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <TrendingUp className="h-4 w-4 text-slate-500" />
-              <span className="text-xs font-bold text-slate-700 mr-1">물량 가정:</span>
+            {/* 3단계 가로 수식 블록 (깔끔한 모노톤) */}
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr_auto_1.05fr] items-stretch gap-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
+                <div className="text-[12px] font-semibold text-slate-500">① 목표 필요량</div>
+                <div className="mt-1 text-[13px] text-slate-700 tabular-nums">
+                  {dailyUsage.toLocaleString()}봉 × {Number(effectiveTargetDays.toFixed(1))}일
+                </div>
+                <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
+                  {targetStock.toLocaleString()}
+                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">봉</span>
+                </div>
+              </div>
+
+              <div className="hidden sm:flex items-center justify-center text-[18px] font-semibold text-slate-400 px-0.5">
+                −
+              </div>
+
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
+                <div className="text-[12px] font-semibold text-slate-500">② 현재 확보재고</div>
+                <div className="mt-1 text-[13px] text-slate-700 tabular-nums">
+                  현재 {currentStockBags.toLocaleString()} + 기발주 {incomingBags.toLocaleString()}
+                </div>
+                <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
+                  {totalStock.toLocaleString()}
+                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">봉</span>
+                </div>
+              </div>
+
+              <div className="hidden sm:flex items-center justify-center text-[18px] font-semibold text-slate-400 px-0.5">
+                =
+              </div>
+
+              <div className="rounded-lg border border-slate-900/15 bg-slate-900/[0.03] px-3.5 py-2.5 flex flex-col justify-between">
+                <div className="text-[12px] font-semibold text-slate-600">③ 부족 → 추천 발주</div>
+                <div className="mt-1 text-[13px] text-slate-700 tabular-nums">
+                  {shortageBags > 0
+                    ? `${shortageBags.toLocaleString()}봉 ÷ ${pack}봉/박`
+                    : '부족 0봉 (재고 충분)'}
+                </div>
+                <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
+                  {recommendedTodayBoxes.toLocaleString()}
+                  <span className="ml-0.5 text-[13.5px] font-semibold text-slate-700">박스</span>
+                  {suggestedBoxes !== recommendedTodayBoxes && suggestedBoxes > 0 && (
+                    <span className="ml-1.5 text-[12px] font-medium text-slate-500">
+                      (주간 {suggestedBoxes}b)
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 금일 발주 수량 스텝퍼 (시력 배려 대형 버튼 · 차분한 차콜 톤) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+              <div>
+                <div className="text-[14px] font-bold text-slate-900">
+                  {activeDayDate.slice(5)}({getWeekdayCharYmd(activeDayDate)}) 발주량 조절
+                </div>
+                <div className="text-[12.5px] text-slate-500">
+                  {activeDayConfirmed
+                    ? '이미 확정된 요일입니다'
+                    : !activeDayAllowed
+                    ? '오늘 발주 가능 요일이 아닙니다'
+                    : '조절하면 아래 10일 표가 바로 바뀝니다'}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {canEditActiveDay ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => updateActiveDayBoxes(activeDayBoxes - 1)}
+                      disabled={activeDayBoxes <= 0}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-35 cursor-pointer"
+                      aria-label="1박스 감소"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={0}
+                        value={activeDayBoxes}
+                        onChange={(e) => updateActiveDayBoxes(Number(e.target.value) || 0)}
+                        className="h-10 w-16 rounded-lg border border-slate-400 bg-white text-center text-[18px] font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none"
+                      />
+                      <span className="text-[14px] font-bold text-slate-800">박스</span>
+                      <span className="text-[12.5px] text-slate-500 tabular-nums">
+                        ({(activeDayBoxes * pack).toLocaleString()}봉)
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateActiveDayBoxes(activeDayBoxes + 1)}
+                      className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
+                      aria-label="1박스 증가"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                    {activeDayBoxes !== recommendedTodayBoxes && (
+                      <button
+                        type="button"
+                        onClick={() => updateActiveDayBoxes(recommendedTodayBoxes)}
+                        className="ml-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[12.5px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer whitespace-nowrap"
+                      >
+                        추천({recommendedTodayBoxes}b)
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-[13px] font-semibold text-slate-600">
+                    {activeDayConfirmed ? '기확정 완료' : '비발주 요일'}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ② 다음 재발주 마지노선 가이드 (절제된 좌측 포인트 라인) */}
+          {nextReorderGuide && (
+            <div
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 border-l-4 ${
+                nextReorderGuide.type === 'safe'
+                  ? 'border-l-slate-700'
+                  : nextReorderGuide.type === 'deadline' && !nextReorderGuide.isToday
+                  ? 'border-l-amber-500'
+                  : 'border-l-rose-600'
+              }`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                {nextReorderGuide.type === 'safe' ? (
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-slate-700" />
+                ) : nextReorderGuide.type === 'deadline' && !nextReorderGuide.isToday ? (
+                  <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                ) : (
+                  <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                )}
+                <div className="min-w-0">
+                  <div className="text-[15px] font-bold leading-snug text-slate-900">
+                    {nextReorderGuide.headline}
+                  </div>
+                  <div className="mt-0.5 text-[13.5px] leading-snug text-slate-600">
+                    {nextReorderGuide.detail}
+                  </div>
+                </div>
+              </div>
+
+              {sim.shortageCount > 0 &&
+                sim.recommendedFix?.canFixWithNewOrder &&
+                sim.recommendedFix.addBoxes > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleApplyFix}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-[13px] font-bold text-white hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    +{sim.recommendedFix.addBoxes}박스 보정
+                  </button>
+                )}
+            </div>
+          )}
+
+          {/* 시나리오 옵션 바 (절제된 세그먼트 스타일) */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Clock className="h-4 w-4 text-slate-400" />
+              <span className="text-[13px] font-semibold text-slate-600 mr-1">입고:</span>
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setArrivalMode('afternoon')}
+                  className={`rounded-md px-2.5 py-1 text-[13px] font-semibold transition cursor-pointer ${
+                    arrivalMode === 'afternoon'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  오후 (안전)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArrivalMode('morning')}
+                  className={`rounded-md px-2.5 py-1 text-[13px] font-semibold transition cursor-pointer ${
+                    arrivalMode === 'morning'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  오전
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-slate-400" />
               {weekdayFactors && weekdayFactors.length === 7 && (
                 <button
                   type="button"
                   onClick={() => setUseWeekdayPattern((prev) => !prev)}
                   title={weekdayNote || '최근 14일 요일별 수주 비중 자동 반영'}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
+                  className={`rounded-lg border px-2.5 py-1 text-[13px] font-semibold transition cursor-pointer ${
                     useWeekdayPattern
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
-                  {useWeekdayPattern ? '요일별 패턴 ON' : '오늘 100% 고정'}
+                  {useWeekdayPattern ? '요일패턴 ON' : '고정 100%'}
                 </button>
               )}
-              {[
-                { label: '기본 100%', val: 1.0 },
-                { label: '+10% 급증', val: 1.1 },
-                { label: '+20% 급증', val: 1.2 },
-              ].map((opt) => (
-                <button
-                  key={opt.val}
-                  type="button"
-                  onClick={() => setUsageMultiplier(opt.val)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                    usageMultiplier === opt.val
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                {[
+                  { label: '기본', val: 1.0 },
+                  { label: '+10%', val: 1.1 },
+                  { label: '+20%', val: 1.2 },
+                ].map((opt) => (
+                  <button
+                    key={opt.val}
+                    type="button"
+                    onClick={() => setUsageMultiplier(opt.val)}
+                    className={`rounded-md px-2.5 py-1 text-[13px] font-semibold transition cursor-pointer ${
+                      usageMultiplier === opt.val
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* Status Banner */}
-          {sim.shortageCount > 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3">
-              <div className="flex items-start gap-2.5">
-                <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                <div>
-                  <div className="text-sm font-bold text-rose-800">
-                    10일 내 쇼트 위험 {sim.shortageCount}일 감지 (최초:{' '}
-                    {sim.firstShortageDate?.slice(5)}({getWeekdayCharYmd(sim.firstShortageDate)}))
-                  </div>
-                  {sim.recommendedFix && (
-                    <div className="mt-0.5 text-xs font-medium text-rose-700">
-                      {sim.recommendedFix.message}
-                    </div>
-                  )}
-                </div>
-              </div>
-              {sim.recommendedFix?.canFixWithNewOrder && sim.recommendedFix.addBoxes > 0 && (
-                <button
-                  type="button"
-                  onClick={handleApplyFix}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-rose-700"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  발주표에 +{sim.recommendedFix.addBoxes}박스 자동 보정
-                </button>
-              )}
-            </div>
-          ) : sim.warningCount > 0 ? (
-            <div className="flex items-center gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              쇼트는 없으나 기말재고 1일치 미만 주의 구간이 {sim.warningCount}일 있습니다. (최소 기말{' '}
-              {sim.minClosingBags.toLocaleString()}봉)
-            </div>
-          ) : (
-            <div className="flex items-center gap-2.5 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-              향후 10일간 {arrivalMode === 'afternoon' ? '오후 입고 기준' : '오전 입고 기준'} 전 구간
-              안전합니다. (최소 기말 {sim.minClosingBags.toLocaleString()}봉)
-            </div>
-          )}
+          {/* ③ 10일 시뮬레이션 테이블 — 차분한 화이트·슬레이트 + 큰 글씨 + 좌우 스크롤 ZERO */}
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <table className="w-full table-fixed border-collapse">
+              <colgroup>
+                <col className="w-[15%]" />
+                <col className="w-[11%]" />
+                <col className="w-[16%]" />
+                <col className="w-[10%]" />
+                <col className="w-[12%]" />
+                <col className="w-[23%]" />
+                <col className="w-[13%]" />
+              </colgroup>
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-100/80 text-slate-600 text-[13px]">
+                  <th className="px-3 py-2.5 text-left font-bold">날짜</th>
+                  <th className="px-2 py-2.5 text-right font-bold">기초</th>
+                  <th className="px-2 py-2.5 text-right font-bold">입고(박스)</th>
+                  <th className="px-2 py-2.5 text-right font-bold">소진</th>
+                  <th className="px-2 py-2.5 text-right font-bold">입고전</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold">기말(봉 · 버팀)</th>
+                  <th className="px-2 py-2.5 text-center font-bold">상태</th>
+                </tr>
+              </thead>
+              <tbody className="text-[13.5px] divide-y divide-slate-100">
+                {sim.days.map((d) => {
+                  const rowBg =
+                    d.status === 'shortage'
+                      ? 'bg-rose-50/45'
+                      : d.status === 'warning'
+                      ? 'bg-amber-50/35'
+                      : d.isSunday
+                      ? 'bg-slate-50/70'
+                      : 'bg-white';
+                  const leftAccent =
+                    d.status === 'shortage'
+                      ? 'border-l-[3px] border-l-rose-500'
+                      : d.status === 'warning'
+                      ? 'border-l-[3px] border-l-amber-400'
+                      : 'border-l-[3px] border-l-transparent';
+                  const gaugePct =
+                    d.closingBags <= 0
+                      ? 0
+                      : Math.min(100, Math.round((d.closingBags / maxGaugeBags) * 100));
+                  const barColor =
+                    d.status === 'shortage'
+                      ? 'bg-rose-500'
+                      : d.status === 'warning'
+                      ? 'bg-amber-400'
+                      : 'bg-slate-400';
 
-          {/* Inline Planned Order Editor for This Week */}
-          <div className="rounded-xl border border-slate-200 bg-white p-3">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">
-                이번 주 발주 수량 즉석 조정 (박스) — 수정 시 아래 표가 즉시 반영됩니다
+                  return (
+                    <tr key={d.date} className={rowBg}>
+                      <td className={`${leftAccent} px-3 py-2.5 font-semibold text-slate-900`}>
+                        <div>
+                          {d.date.slice(5)} ({d.weekday})
+                        </div>
+                        {d.isSunday && (
+                          <span className="text-[11.5px] font-medium text-slate-400">휴무</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
+                        {d.openingBags.toLocaleString()}
+                      </td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">
+                        {d.totalIncomingBoxes > 0 ? (
+                          <div>
+                            <div className="font-bold text-slate-900 text-[14px]">
+                              +{d.totalIncomingBoxes}박스
+                            </div>
+                            <div className="text-[11.5px] text-slate-500">
+                              {d.poIncomingBoxes > 0 ? `기발주 ${d.poIncomingBoxes}` : ''}
+                              {d.poIncomingBoxes > 0 && d.plannedIncomingBoxes > 0 ? '+' : ''}
+                              {d.plannedIncomingBoxes > 0 ? `신규 ${d.plannedIncomingBoxes}` : ''}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
+                        -{d.expectedUsageBags.toLocaleString()}
+                      </td>
+                      <td
+                        className={`px-2 py-2.5 text-right tabular-nums font-bold ${
+                          d.beforeDeliveryBags < 0 ? 'text-rose-700' : 'text-slate-700'
+                        }`}
+                      >
+                        {d.beforeDeliveryBags.toLocaleString()}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-right tabular-nums">
+                        <div
+                          className={`font-bold text-[14px] ${
+                            d.closingBags < 0 ? 'text-rose-700' : 'text-slate-900'
+                          }`}
+                        >
+                          {d.closingBags.toLocaleString()}봉{' '}
+                          <span className="text-[12px] font-medium text-slate-500">
+                            ({d.remainingDays}일)
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-200 ${barColor}`}
+                            style={{ width: `${gaugePct}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-2 py-2.5 text-center">
+                        {d.status === 'shortage' ? (
+                          <span className="inline-block rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[12px] font-bold text-rose-700 whitespace-nowrap">
+                            {d.shortageReason === 'before_delivery' ? '입고전쇼트' : '쇼트'}
+                          </span>
+                        ) : d.status === 'warning' ? (
+                          <span className="inline-block rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[12px] font-bold text-amber-800 whitespace-nowrap">
+                            주의
+                          </span>
+                        ) : (
+                          <span className="text-[12.5px] font-medium text-slate-400">안전</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* 이번 주 전체 요일별 수량 조정 */}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
+              <span className="text-[13.5px] font-bold text-slate-900">
+                이번 주 요일별 발주 수량 (박스)
               </span>
-              <span className="text-[11px] text-slate-500">기확정 요일은 PO에 이미 포함</span>
+              <span className="text-[12px] text-slate-500">기확정 요일은 기발주 PO에 포함됨</span>
             </div>
             <div className="grid grid-cols-7 gap-1.5">
               {weekDates.map((dStr, i) => {
@@ -283,19 +697,19 @@ export function ItemSimulationDrawer({
                     key={dStr}
                     className={`rounded-lg border p-1.5 text-center ${
                       isConfirmed
-                        ? 'border-emerald-200 bg-emerald-50'
+                        ? 'border-slate-200 bg-slate-100'
+                        : i === activeDayIdx
+                        ? 'border-slate-900 bg-white'
                         : disabled
-                        ? 'border-slate-100 bg-slate-50 opacity-60'
+                        ? 'border-slate-100 bg-slate-50 opacity-50'
                         : 'border-slate-200 bg-white'
                     }`}
                   >
-                    <div className="text-[11px] font-bold text-slate-700">
-                      {DAY_LABELS[i]} ({dStr.slice(5)})
+                    <div className="text-[12px] font-semibold text-slate-700">
+                      {DAY_LABELS[i]}({dStr.slice(8)})
                     </div>
                     {isConfirmed ? (
-                      <div className="mt-1 rounded bg-emerald-100 py-1 text-[11px] font-bold text-emerald-700">
-                        기확정
-                      </div>
+                      <div className="mt-1 py-1 text-[12px] font-semibold text-slate-500">확정</div>
                     ) : (
                       <input
                         type="number"
@@ -306,7 +720,7 @@ export function ItemSimulationDrawer({
                           const n = Math.max(0, Math.round(Number(e.target.value) || 0));
                           onApplyDayBoxes(dStr, row.id, n);
                         }}
-                        className="mt-1 w-full rounded border border-slate-300 px-1 py-0.5 text-center text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none disabled:bg-slate-100"
+                        className="mt-1 w-full rounded-md border border-slate-300 px-1 py-1 text-center text-[14px] font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
                       />
                     )}
                   </div>
@@ -315,146 +729,47 @@ export function ItemSimulationDrawer({
             </div>
           </div>
 
-          {/* 10-Day Simulation Table */}
-          <div className="overflow-hidden rounded-xl border border-slate-200">
-            <table className="w-full border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-100 text-slate-700">
-                  <th className="border-b border-slate-200 px-2.5 py-2 text-left font-bold">날짜</th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right font-bold">기초(봉)</th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right font-bold">
-                    입고(PO+금번)
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right font-bold">예상소진</th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right font-bold">
-                    오후입고전
-                  </th>
-                  <th className="border-b border-slate-200 px-2 py-2 text-right font-bold">
-                    기말(봉/박스)
-                  </th>
-                  <th className="border-b border-slate-200 px-2.5 py-2 text-center font-bold">상태</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sim.days.map((d) => {
-                  const rowBg =
-                    d.status === 'shortage'
-                      ? 'bg-rose-50/90'
-                      : d.status === 'warning'
-                      ? 'bg-amber-50/70'
-                      : d.isSunday
-                      ? 'bg-slate-50'
-                      : 'bg-white';
-                  return (
-                    <tr key={d.date} className={`${rowBg} border-b border-slate-100`}>
-                      <td className="px-2.5 py-2 font-semibold text-slate-800">
-                        {d.date.slice(5)} ({d.weekday})
-                        {d.isSunday && (
-                          <span className="ml-1 rounded bg-slate-200 px-1 py-0.5 text-[10px] text-slate-600">
-                            휴무
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums text-slate-700">
-                        {d.openingBags.toLocaleString()}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums">
-                        {d.totalIncomingBoxes > 0 ? (
-                          <span className="font-bold text-blue-700">
-                            +{d.totalIncomingBoxes}b
-                            <span className="ml-0.5 text-[10px] font-normal text-slate-500">
-                              ({d.poIncomingBoxes > 0 ? `PO ${d.poIncomingBoxes}` : ''}
-                              {d.poIncomingBoxes > 0 && d.plannedIncomingBoxes > 0 ? '+' : ''}
-                              {d.plannedIncomingBoxes > 0 ? `신규 ${d.plannedIncomingBoxes}` : ''})
-                            </span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">0</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2 text-right tabular-nums text-slate-700">
-                        -{d.expectedUsageBags.toLocaleString()}
-                      </td>
-                      <td
-                        className={`px-2 py-2 text-right tabular-nums font-semibold ${
-                          d.beforeDeliveryBags < 0 ? 'text-rose-600' : 'text-slate-600'
-                        }`}
-                      >
-                        {d.beforeDeliveryBags.toLocaleString()}
-                      </td>
-                      <td
-                        className={`px-2 py-2 text-right tabular-nums font-bold ${
-                          d.closingBags < 0 ? 'text-rose-700' : 'text-slate-900'
-                        }`}
-                      >
-                        {d.closingBags.toLocaleString()}봉{' '}
-                        <span className="text-[11px] font-normal text-slate-500">
-                          ({d.closingBoxes}b · {d.remainingDays}일)
-                        </span>
-                      </td>
-                      <td className="px-2.5 py-2 text-center">
-                        {d.status === 'shortage' ? (
-                          <span className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-700">
-                            {d.shortageReason === 'before_delivery' ? '오후전 쇼트' : '쇼트'}
-                          </span>
-                        ) : d.status === 'warning' ? (
-                          <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-700">
-                            주의
-                          </span>
-                        ) : (
-                          <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
-                            안전
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Pending PO Checklist */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">
-                미입고 기발주(PO) 포함 여부 테스트
+          {/* 미입고 기발주 PO 체크리스트 */}
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[13.5px] font-bold text-slate-900">
+                미입고 기발주(PO) 포함 테스트
               </span>
               {excludedPoIds.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setExcludedPoIds([])}
-                  className="text-[11px] font-semibold text-blue-600 hover:underline"
+                  className="text-[12.5px] font-semibold text-slate-700 underline cursor-pointer"
                 >
                   전체 다시 포함
                 </button>
               )}
             </div>
             {pendingList.length === 0 ? (
-              <p className="text-xs text-slate-500">현재 미입고 기발주 PO가 없습니다.</p>
+              <p className="text-[13px] text-slate-500">현재 미입고 기발주 PO가 없습니다.</p>
             ) : (
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 {pendingList.map((po) => {
                   const checked = !excludedPoIds.includes(po.purchaseOrderId);
                   return (
                     <label
                       key={po.detailId}
-                      className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs hover:bg-slate-50"
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-[13.5px] hover:bg-slate-50"
                     >
-                      <span className="flex items-center gap-2">
+                      <span className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
                           checked={checked}
                           onChange={() => togglePo(po.purchaseOrderId)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600"
+                          className="h-4 w-4 shrink-0 rounded border-slate-300 text-slate-900"
                         />
-                        <span className="font-bold text-slate-800">{po.orderNo}</span>
-                        <span className="text-slate-500">
-                          (입고예정 {po.deliveryDate || '미정'} · {po.status})
+                        <span className="font-semibold text-slate-900 truncate">{po.orderNo}</span>
+                        <span className="text-[12.5px] text-slate-500 whitespace-nowrap">
+                          (입고 {po.deliveryDate || '미정'})
                         </span>
                       </span>
-                      <span className="font-bold text-blue-700">
-                        잔량 {po.remainQty} {po.unit || 'box'}
+                      <span className="font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                        {po.remainQty} {po.unit || '박스'}
                       </span>
                     </label>
                   );

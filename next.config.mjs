@@ -3,14 +3,36 @@ const nextConfig = {
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   reactStrictMode: false,
   poweredByHeader: false,
+  compress: true,
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
+  serverExternalPackages: ['pg', 'bcryptjs'],
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts'],
   },
-  outputFileTracingIncludes: {
-    '/api/**/*': ['./26년도/**/*', './*.xlsx'],
+  outputFileTracingExcludes: {
+    '/api/**/*': [
+      './public/reports/**/*',
+      './graphify-out/**/*',
+      './pic/**/*',
+      './scripts/**/*',
+      './자재발주검토표/**/*',
+      './*.xlsx',
+      './*.xls',
+    ],
   },
   async headers() {
     return [
+      {
+        source: '/(logo\\.png|logo\\.jpg|pic/.*|reports/.*)',
+        headers: [
+          {
+            key: 'Cache-Control',
+            value: 'public, max-age=86400, stale-while-revalidate=604800',
+          },
+        ],
+      },
       {
         source: '/(.*)',
         headers: [

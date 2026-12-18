@@ -1,0 +1,18 @@
+# Local & non-runtime directories (keep Vercel upload tiny & fast)
+node_modules
+.next
+.git
+.env
+.env.local
+.env.*.local
+tsconfig.tsbuildinfo
+
+# Local analysis / scratch / temporary Excel exports
+graphify-out
+.graphifyignore
+scripts
+pic
+자재발주검토표
+*.xlsx
+*.xls
+*.log

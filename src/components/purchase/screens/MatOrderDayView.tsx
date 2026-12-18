@@ -7948,6 +7948,7 @@ export const MatOrderDayView: React.FC = () => {
         const simInputs = simRow
           ? getItemWeekSimInputs(simRow)
           : { unconfirmedWeekBoxes: [0, 0, 0, 0, 0, 0, 0], confirmedDayFlags: [false, false, false, false, false, false, false] };
+        const simMetrics = simRow ? getRowMetrics(simRow, dayIdx) : null;
         return (
           <ItemSimulationDrawer
             open={simRow !== null}
@@ -7959,6 +7960,22 @@ export const MatOrderDayView: React.FC = () => {
             confirmedDayFlags={simInputs.confirmedDayFlags}
             weekdayFactors={liveBomMeta.weekdayFactors}
             weekdayNote={liveBomMeta.weekdayNote}
+            formulaInfo={
+              simMetrics
+                ? {
+                    targetDayDate: simMetrics.targetDayDate,
+                    targetDayIdx: dayIdx,
+                    targetDays: simMetrics.targetDays,
+                    masterOrderDays: simMetrics.masterOrderDays,
+                    lossRate: simMetrics.lossRate,
+                    targetStock: simMetrics.targetStock,
+                    totalStock: simMetrics.totalStock,
+                    shortageBags: simMetrics.shortageBags,
+                    suggestedBoxes: simMetrics.suggestedBoxes,
+                    autoDayQty: simMetrics.autoDayQty,
+                  }
+                : null
+            }
             onApplyDayBoxes={handleApplySimDayBoxes}
           />
         );
