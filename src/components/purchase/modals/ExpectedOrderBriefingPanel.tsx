@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   addDaysYmd,
+  getDisplayUnit,
   getWeekdayCharYmd,
   parseLeadTimeDays,
   type SheetRowInput,
@@ -308,7 +309,8 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
       .filter((it) => (activeTier === 'today' ? it.src.dayQty > 0 : it.recommendedBoxes > 0))
       .map((it) => {
         const boxes = activeTier === 'today' ? it.src.dayQty : it.recommendedBoxes;
-        return `- ${it.src.row.name} : ${boxes}박스 (${fmtBags(boxes * it.packUnit)}봉) / 입고 ${fmtShortDate(it.arrivalDate)}`;
+        const uLabel = getDisplayUnit(it.src.row.unit);
+        return `- ${it.src.row.name} : ${boxes}박스 (${fmtBags(boxes * it.packUnit)}${uLabel}) / 입고 ${fmtShortDate(it.arrivalDate)}`;
       });
     if (lines.length === 0) return;
     const text = `[${group.supplier}] ${currentDayDate} 발주 요청\n${lines.join('\n')}`;
@@ -322,24 +324,25 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
   const renderRationaleLine = (it: ComputedBriefingItem) => {
     const shortage = it.netBagsAtArrival < 0;
     const diffAbs = Math.abs(it.netBagsAtArrival);
+    const uLabel = getDisplayUnit(it.src.row.unit);
     return (
       <div className="text-[12.5px] text-slate-600 leading-snug mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <span className="tabular-nums">
-          가용 <strong className="text-slate-900">{fmtBags(it.availBags)}봉</strong>
+          가용 <strong className="text-slate-900">{fmtBags(it.availBags)}{uLabel}</strong>
           <span className="text-slate-400">
             {' '}
             (재고 {fmtBags(it.stockBags)}
             {it.incomingBags > 0 ? ` + 입고예정 ${fmtBags(it.incomingBags)}` : ''})
           </span>{' '}
           − {it.effectiveLeadDays}일소요{' '}
-          <strong className="text-slate-900">{fmtBags(it.needUntilArrivalBags)}봉</strong> ={' '}
+          <strong className="text-slate-900">{fmtBags(it.needUntilArrivalBags)}{uLabel}</strong> ={' '}
           <strong className={shortage ? 'text-rose-700' : 'text-emerald-700'}>
-            {shortage ? `부족 ${fmtBags(diffAbs)}봉` : `여유 +${fmtBags(diffAbs)}봉`}
+            {shortage ? `부족 ${fmtBags(diffAbs)}${uLabel}` : `여유 +${fmtBags(diffAbs)}${uLabel}`}
           </strong>
         </span>
         <span className="text-slate-300">|</span>
         <span className="tabular-nums text-slate-500">
-          일소요 {fmtBags(it.dailyUsage)}봉 · 입수 {it.packUnit}봉/박스
+          일소요 {fmtBags(it.dailyUsage)}{uLabel} · 입수 {it.packUnit}{uLabel}/박스
         </span>
       </div>
     );
@@ -458,7 +461,7 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
               </button>
             ) : (
               <span>
-                권장 {it.recommendedBoxes}박스 ({fmtBags(curBoxes * it.packUnit)}봉)
+                권장 {it.recommendedBoxes}박스 ({fmtBags(curBoxes * it.packUnit)}{getDisplayUnit(r.unit)})
               </span>
             )}
           </div>

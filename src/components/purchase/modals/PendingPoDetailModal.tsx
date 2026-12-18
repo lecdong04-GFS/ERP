@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Trash2, Save, RotateCcw, CheckCircle2, Calendar, PackageCheck } from 'lucide-react';
-import { addDaysYmd, getWeekdayCharYmd, type PendingPoDetail, type SheetRowInput } from '@/lib/gfs/orderCalc';
+import { addDaysYmd, getDisplayUnit, getWeekdayCharYmd, type PendingPoDetail, type SheetRowInput } from '@/lib/gfs/orderCalc';
 
 interface PendingPoDetailModalProps {
   row: SheetRowInput | null;
@@ -202,7 +202,7 @@ export function PendingPoDetailModal({
             <div className="text-sm font-bold text-emerald-900 mt-1">
               미입고 합계: <span className="font-mono text-lg font-black">{totalRemainBoxes}박스</span>
               <span className="text-emerald-700 font-semibold ml-1.5">
-                ({totalRemainBags.toLocaleString()}봉 · 입수 {pack})
+                ({totalRemainBags.toLocaleString()}{getDisplayUnit(row.unit)} · 입수 {pack})
               </span>
               <span className="text-slate-600 font-semibold ml-2.5">총 {details.length}건</span>
             </div>

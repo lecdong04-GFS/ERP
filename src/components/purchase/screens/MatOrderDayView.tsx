@@ -123,6 +123,7 @@ import {
   getGfsWeekdayOrderingTip,
   parseLeadTimeDays,
   getOrderAllowedDays,
+  getDisplayUnit,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -5265,6 +5266,7 @@ export const MatOrderDayView: React.FC = () => {
                     </tr>
                   ) : (
                     dayRows.map(({ r, m, pattern }, idx) => {
+                      const uLabel = getDisplayUnit(r.unit);
                       const isBriefingOpen = activeBriefingId === r.id;
                       const rowStagedList = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
                       const isRowStaged = rowStagedList.length > 0;
@@ -5731,15 +5733,15 @@ export const MatOrderDayView: React.FC = () => {
                           {/* 현장 가용재고 (실재고 + 입고예정 - 당일예상소진) */}
                           <td
                             className="py-1.5 px-1.5 text-right bg-slate-50/70 font-mono"
-                            title={`실재고 ${r.currentStock.toLocaleString()}봉 + 입고예정 ${r.incoming.toLocaleString()}봉${
+                            title={`실재고 ${r.currentStock.toLocaleString()}${uLabel} + 입고예정 ${r.incoming.toLocaleString()}${uLabel}${
                               (Number(r.consumedSinceSnap) || 0) > 0
-                                ? ` - 당일예상소진 ${Math.round(Number(r.consumedSinceSnap)).toLocaleString()}봉`
+                                ? ` - 당일예상소진 ${Math.round(Number(r.consumedSinceSnap)).toLocaleString()}${uLabel}`
                                 : ''
                             }${(r.pendingBoxes || 0) > 0 ? ` (기발주 ${r.pendingBoxes}box 포함)` : ''}`}
                           >
                             <div className="font-black text-slate-900 text-[13.5px] 2xl:text-[14.5px] tabular-nums leading-tight">
                               {m.totalStock.toLocaleString()}
-                              <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">봉</span>
+                              <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
                             </div>
                             <div className="text-[11px] 2xl:text-[11.5px] text-slate-500 font-sans font-medium truncate leading-tight mt-0.5">
                               재{r.currentStock.toLocaleString()}+입{r.incoming.toLocaleString()}
@@ -5760,13 +5762,13 @@ export const MatOrderDayView: React.FC = () => {
                               <div className="flex flex-col items-end leading-tight">
                                 <span className="font-extrabold text-slate-800 text-[13.5px] 2xl:text-[14.5px] tabular-nums">
                                   {m.dailyUsage.toLocaleString()}
-                                  <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">봉</span>
+                                  <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
                                 </span>
                                 <div className="mt-0.5 flex items-center justify-end gap-1">
                                   {r.isBomDriven && (
                                     <span
                                       className="text-[10.5px] px-1 py-[1px] rounded bg-slate-100 text-slate-600 border border-slate-200 font-sans font-bold tracking-tight"
-                                      title={`오늘 GS25 수주 x 레시피 BOM 실시간 소요량: ${r.liveBomUsage?.toLocaleString()}봉/일 (엑셀 기준치: ${r.surveyDailyUsage?.toLocaleString()}봉/일)`}
+                                      title={`오늘 GS25 수주 x 레시피 BOM 실시간 소요량: ${r.liveBomUsage?.toLocaleString()}${uLabel}/일 (엑셀 기준치: ${r.surveyDailyUsage?.toLocaleString()}${uLabel}/일)`}
                                     >
                                       BOM
                                     </span>
@@ -5779,7 +5781,7 @@ export const MatOrderDayView: React.FC = () => {
                             ) : (r.suppressedSurveyDailyUsage || 0) > 0 ? (
                               <div
                                 className="flex flex-col items-end leading-tight"
-                                title={`최근 ${dormantDays}일 수주 BOM 소요와 재고 감소가 없어 과거 기준소진량(${r.suppressedSurveyDailyUsage}봉/일) 기반 자동발주를 차단했습니다.`}
+                                title={`최근 ${dormantDays}일 수주 BOM 소요와 재고 감소가 없어 과거 기준소진량(${r.suppressedSurveyDailyUsage}${uLabel}/일) 기반 자동발주를 차단했습니다.`}
                               >
                                 <span className="text-slate-400 font-bold">0</span>
                                 <span className="text-[10px] px-1 py-[1px] rounded bg-amber-50 text-amber-700 border border-amber-200 font-sans font-bold">
@@ -5861,7 +5863,7 @@ export const MatOrderDayView: React.FC = () => {
                                     }`}
                                     title={`오늘 ${m.dayQty}박스(${(
                                       m.dayQty * m.pack
-                                    ).toLocaleString()}봉) 발주 반영 시 예상 유지일: ${afterOrderDays.toFixed(
+                                    ).toLocaleString()}${uLabel}) 발주 반영 시 예상 유지일: ${afterOrderDays.toFixed(
                                       1
                                     )}일 (+${addedDays.toFixed(1)}일)`}
                                   >
@@ -5895,8 +5897,8 @@ export const MatOrderDayView: React.FC = () => {
                                 const subLabel = isShort
                                   ? fixBoxes > 0
                                     ? `+${fixBoxes}b 보정`
-                                    : `${rowSim.minBeforeDeliveryBags}봉`
-                                  : `최소 ${rowSim.minClosingBags}봉`;
+                                    : `${rowSim.minBeforeDeliveryBags}${uLabel}`
+                                  : `최소 ${rowSim.minClosingBags}${uLabel}`;
                                 return (
                                   <button
                                     type="button"
@@ -6000,11 +6002,11 @@ export const MatOrderDayView: React.FC = () => {
                                 className="text-[11px] 2xl:text-[11.5px] text-slate-600 font-mono font-bold"
                                 title={
                                   m.targetDays > 0
-                                    ? `확보일수 ${formatOrderDays(m.targetDays)} 기준 목표재고 (일소진 × 확보일수 × 로스율 = ${m.targetStock.toLocaleString()}봉)`
+                                    ? `확보일수 ${formatOrderDays(m.targetDays)} 기준 목표재고 (일소진 × 확보일수 × 로스율 = ${m.targetStock.toLocaleString()}${uLabel})`
                                     : '확보일수 미설정'
                                 }
                               >
-                                {m.targetDays > 0 ? `목표 ${m.targetStock.toLocaleString()}봉` : '미설정'}
+                                {m.targetDays > 0 ? `목표 ${m.targetStock.toLocaleString()}${uLabel}` : '미설정'}
                               </span>
                               {m.targetDays !== m.masterOrderDays && (
                                 <span
@@ -6105,7 +6107,7 @@ export const MatOrderDayView: React.FC = () => {
                           {/* 봉단가 / 박스단가 + 입수량 */}
                           <td
                             className="py-1.5 px-1.5 text-right font-mono text-slate-800 font-bold leading-tight"
-                            title={`봉단가: ₩${r.bagPrice.toLocaleString()} / 입수: ${m.pack}봉 / 박스단가: ₩${calcBoxPrice(r.bagPrice, m.pack).toLocaleString()}`}
+                            title={`${uLabel}단가: ₩${r.bagPrice.toLocaleString()} / 입수: ${m.pack}${uLabel} / 박스단가: ₩${calcBoxPrice(r.bagPrice, m.pack).toLocaleString()}`}
                           >
                             <div className="flex items-center justify-end gap-1">
                               <span className="text-[13px] 2xl:text-[14px] tabular-nums">
@@ -6191,11 +6193,11 @@ export const MatOrderDayView: React.FC = () => {
                                   <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-slate-700">
                                     <div className="font-bold text-slate-900">① 현장 총 가용재고</div>
                                     <div className="text-[11.5px] text-slate-600 font-mono mt-0.5">
-                                      실재고 {r.currentStock}봉 + 입고예정 {r.incoming}봉
+                                      실재고 {r.currentStock}{uLabel} + 입고예정 {r.incoming}{uLabel}
                                       {(Number(r.consumedSinceSnap) || 0) > 0
-                                        ? ` - 당일예상소진 ${Number(r.consumedSinceSnap).toLocaleString()}봉`
+                                        ? ` - 당일예상소진 ${Number(r.consumedSinceSnap).toLocaleString()}${uLabel}`
                                         : ''}{' '}
-                                      = <strong>{m.totalStock.toLocaleString()}봉</strong>
+                                      = <strong>{m.totalStock.toLocaleString()}{uLabel}</strong>
                                       <span className="ml-1 text-blue-700 font-bold">(Runway: {m.stockDays.toFixed(1)}일치)</span>
                                     </div>
                                   </div>
@@ -6203,7 +6205,7 @@ export const MatOrderDayView: React.FC = () => {
                                   <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-slate-700">
                                     <div className="font-bold text-slate-900">② 일소진량 및 확보일수</div>
                                     <div className="text-[11.5px] text-slate-600 font-mono mt-0.5">
-                                      일평균 {m.dailyUsage.toLocaleString()}봉/일 × 발주 {formatOrderDays(m.targetDays)}
+                                      일평균 {m.dailyUsage.toLocaleString()}{uLabel}/일 × 발주 {formatOrderDays(m.targetDays)}
                                       {m.targetDays !== m.masterOrderDays && (
                                         <span className="text-indigo-600 font-bold">
                                           {' '}(기준 {formatOrderDays(m.masterOrderDays)}
@@ -6222,15 +6224,15 @@ export const MatOrderDayView: React.FC = () => {
                                   <div className="p-2 rounded-lg bg-slate-50 border border-slate-100 text-slate-700">
                                     <div className="font-bold text-slate-900">③ 안전재고 목표 대비 부족분</div>
                                     <div className="text-[11.5px] text-slate-600 font-mono mt-0.5">
-                                      목표 {m.targetStock.toLocaleString()}봉 - 가용 {m.totalStock.toLocaleString()}봉 ={' '}
-                                      <strong className="text-rose-600 font-bold">{m.shortageBags.toLocaleString()}봉 부족</strong>
+                                      목표 {m.targetStock.toLocaleString()}{uLabel} - 가용 {m.totalStock.toLocaleString()}{uLabel} ={' '}
+                                      <strong className="text-rose-600 font-bold">{m.shortageBags.toLocaleString()}{uLabel} 부족</strong>
                                     </div>
                                   </div>
 
                                   <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200 text-blue-900">
                                     <div className="font-black text-blue-950">④ 박스 입수 단위 올림 추천</div>
                                     <div className="text-[11.5px] font-mono mt-0.5">
-                                      부족분 ÷ 입수({m.pack}봉) ➔ 올림{' '}
+                                      부족분 ÷ 입수({m.pack}{uLabel}) ➔ 올림{' '}
                                       <strong className="text-blue-700 font-black">[{m.suggestedBoxes}박스]</strong>
                                       <span className="block text-[11px] text-slate-500 font-sans mt-0.5">
                                         오늘({DAY_CHARS[dayIdx]}요일) 남은 납품일 가중 배정: <strong>{m.week[dayIdx]}박스</strong>
@@ -6330,7 +6332,7 @@ export const MatOrderDayView: React.FC = () => {
                                           className={`relative h-full px-1.5 flex items-center justify-between gap-0.5 select-none ${
                                             dIdx === 0 ? 'bg-indigo-50/45' : ''
                                           }`}
-                                          title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}봉 · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}봉) · 소진 -${d.expectedUsageBags}봉 · 기말 ${d.closingBags}봉 (${d.remainingDays}일치)`}
+                                          title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}${uLabel} · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}${uLabel}) · 소진 -${d.expectedUsageBags}${uLabel} · 기말 ${d.closingBags}${uLabel} (${d.remainingDays}일치)`}
                                         >
                                           {/* 배경 수위 게이지 (상태별 색상 구분: 입고=블루, 여유=민트, 주의=앰버, 쇼트=로즈) */}
                                           {dayShort ? (
@@ -6432,8 +6434,8 @@ export const MatOrderDayView: React.FC = () => {
                                         title="10일 구간 최저 재고 (클릭 시 상세 보기)"
                                       >
                                         {isShort
-                                          ? `최저 ${rowSim.minBeforeDeliveryBags}봉`
-                                          : `최소 ${rowSim.minClosingBags}봉`}
+                                          ? `최저 ${rowSim.minBeforeDeliveryBags}${uLabel}`
+                                          : `최소 ${rowSim.minClosingBags}${uLabel}`}
                                       </span>
                                     )}
                                   </div>

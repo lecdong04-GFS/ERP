@@ -171,6 +171,7 @@ export interface SheetRowInput {
   targetOrderDays?: number;
   supplier: string;
   name: string;
+  unit?: string;
   boxesBase: number;
   packUnit: number;
   packUnitAudit: number;
@@ -218,6 +219,17 @@ export interface SheetRowInput {
   historicalMaxBoxes?: number;
   historicalRcvCount?: number;
   minOrderQty?: number;
+}
+
+/** 화면 표시용 기본 소단위 정규화 (예: 캔/통/병/롤/매/개 등은 그대로, box/ea/빈값은 '봉') */
+export function getDisplayUnit(unit?: string | null): string {
+  const u = String(unit || '').trim();
+  if (!u) return '봉';
+  const lower = u.toLowerCase();
+  if (lower === 'box' || u === '박스' || lower === 'bx' || lower === 'ctn') return '봉';
+  if (u === '봉 (팩)') return '봉';
+  if (lower === 'ea') return '봉';
+  return u;
 }
 
 export const DAY_CHARS = ['월', '화', '수', '목', '금', '토', '일'] as const;

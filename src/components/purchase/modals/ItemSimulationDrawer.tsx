@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   addDaysYmd,
+  getDisplayUnit,
   getOrderAllowedDays,
   getWeekdayCharYmd,
   parseDeliveryDays,
@@ -111,6 +112,8 @@ export function ItemSimulationDrawer({
     excludedPoIds,
   ]);
 
+  const unitLabel = getDisplayUnit(row?.unit);
+
   // 다음 재발주 마지노선 자동 역산
   const nextReorderGuide = useMemo(() => {
     if (!row || !sim) return null;
@@ -129,7 +132,7 @@ export function ItemSimulationDrawer({
         type: 'safe' as const,
         isToday: false,
         headline: '향후 10일 전 구간 안전합니다',
-        detail: `최소 기말재고 ${sim.minClosingBags.toLocaleString()}봉 (${(
+        detail: `최소 기말재고 ${sim.minClosingBags.toLocaleString()}${unitLabel} (${(
           sim.minClosingBags / Math.max(1, Number(row.packUnit) || 1)
         ).toFixed(1)}박스) 유지`,
       };
@@ -275,20 +278,20 @@ export function ItemSimulationDrawer({
               <span>
                 기초재고{' '}
                 <strong className="font-bold text-slate-900 tabular-nums">
-                  {openingBags.toLocaleString()}봉
+                  {openingBags.toLocaleString()}{unitLabel}
                 </strong>{' '}
                 <span className="text-slate-500">({(openingBags / pack).toFixed(1)}박스)</span>
               </span>
               <span>
                 일소진{' '}
                 <strong className="font-bold text-slate-900 tabular-nums">
-                  {dailyUsage.toLocaleString()}봉/일
+                  {dailyUsage.toLocaleString()}{unitLabel}/일
                 </strong>
               </span>
               <span>
                 입수{' '}
                 <strong className="font-bold text-slate-900 tabular-nums">
-                  {pack}봉/박스
+                  {pack}{unitLabel}/박스
                 </strong>
               </span>
             </div>
@@ -322,11 +325,11 @@ export function ItemSimulationDrawer({
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 flex flex-col justify-between">
                 <div className="text-[12px] font-semibold text-slate-500">① 목표 필요량</div>
                 <div className="mt-1 text-[13px] text-slate-700 tabular-nums">
-                  {dailyUsage.toLocaleString()}봉 × {Number(effectiveTargetDays.toFixed(1))}일
+                  {dailyUsage.toLocaleString()}{unitLabel} × {Number(effectiveTargetDays.toFixed(1))}일
                 </div>
                 <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
                   {targetStock.toLocaleString()}
-                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">봉</span>
+                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">{unitLabel}</span>
                 </div>
               </div>
 
@@ -341,7 +344,7 @@ export function ItemSimulationDrawer({
                 </div>
                 <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
                   {totalStock.toLocaleString()}
-                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">봉</span>
+                  <span className="ml-0.5 text-[13px] font-medium text-slate-500">{unitLabel}</span>
                 </div>
               </div>
 
@@ -353,8 +356,8 @@ export function ItemSimulationDrawer({
                 <div className="text-[12px] font-semibold text-slate-600">③ 부족 → 추천 발주</div>
                 <div className="mt-1 text-[13px] text-slate-700 tabular-nums">
                   {shortageBags > 0
-                    ? `${shortageBags.toLocaleString()}봉 ÷ ${pack}봉/박`
-                    : '부족 0봉 (재고 충분)'}
+                    ? `${shortageBags.toLocaleString()}${unitLabel} ÷ ${pack}${unitLabel}/박`
+                    : `부족 0${unitLabel} (재고 충분)`}
                 </div>
                 <div className="mt-0.5 text-[18px] font-bold text-slate-900 tabular-nums">
                   {recommendedTodayBoxes.toLocaleString()}
@@ -405,7 +408,7 @@ export function ItemSimulationDrawer({
                       />
                       <span className="text-[14px] font-bold text-slate-800">박스</span>
                       <span className="text-[12.5px] text-slate-500 tabular-nums">
-                        ({(activeDayBoxes * pack).toLocaleString()}봉)
+                        ({(activeDayBoxes * pack).toLocaleString()}{unitLabel})
                       </span>
                     </div>
                     <button
@@ -568,7 +571,7 @@ export function ItemSimulationDrawer({
                   <th className="px-2 py-2.5 text-right font-bold">입고(박스)</th>
                   <th className="px-2 py-2.5 text-right font-bold">소진</th>
                   <th className="px-2 py-2.5 text-right font-bold">입고전</th>
-                  <th className="px-2.5 py-2.5 text-right font-bold">기말(봉 · 버팀)</th>
+                  <th className="px-2.5 py-2.5 text-right font-bold">기말({unitLabel} · 버팀)</th>
                   <th className="px-2 py-2.5 text-center font-bold">상태</th>
                 </tr>
               </thead>
@@ -644,7 +647,7 @@ export function ItemSimulationDrawer({
                             d.closingBags < 0 ? 'text-rose-700' : 'text-slate-900'
                           }`}
                         >
-                          {d.closingBags.toLocaleString()}봉{' '}
+                          {d.closingBags.toLocaleString()}{unitLabel}{' '}
                           <span className="text-[12px] font-medium text-slate-500">
                             ({d.remainingDays}일)
                           </span>

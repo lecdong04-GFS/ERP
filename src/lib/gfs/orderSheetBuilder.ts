@@ -434,6 +434,7 @@ export async function buildOrderSheet(params?: {
       productId: p.id,
       supplier,
       name,
+      unit: p.unit || '봉',
       norm,
       boxesBase: effectiveBoxesBase,
       packUnit: pack,
