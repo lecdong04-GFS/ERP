@@ -217,18 +217,26 @@ export async function GET(req: NextRequest) {
         },
       }),
       prisma.inventorySnapshot.findFirst({
-        where: { snapshotDate: { lte: dateStr } },
+        where: { snapshotDate: { lt: dateStr } },
         orderBy: { snapshotDate: 'desc' },
         select: { snapshotDate: true },
       }),
     ]);
 
-    const snapDateUsed = latestSnapDateRow?.snapshotDate || null;
+    const fallbackSnapDateRow = latestSnapDateRow
+      ? null
+      : await prisma.inventorySnapshot.findFirst({
+          where: { snapshotDate: { lte: dateStr } },
+          orderBy: { snapshotDate: 'desc' },
+          select: { snapshotDate: true },
+        });
+    const snapDateUsed = latestSnapDateRow?.snapshotDate || fallbackSnapDateRow?.snapshotDate || null;
     const [snapRows, liveInvRows] = await Promise.all([
       snapDateUsed
         ? prisma.inventorySnapshot.findMany({
             where: { snapshotDate: snapDateUsed },
             select: {
+              productId: true,
               productName: true,
               warehouse: true,
               currentQty: true,
@@ -363,17 +371,28 @@ export async function GET(req: NextRequest) {
     }
 
     // 4. 스냅샷(전일 재고/단가 폴백) 맵 & 품목 정규화 인덱스 구축
+    const snapByProdWh = new Map<string, { qty: number; price: number; pack: number; expiryDate: string }>();
+    const snapByProd = new Map<number, { qty: number; price: number; pack: number; expiryDate: string }>();
     const snapByWhNorm = new Map<string, { qty: number; price: number; pack: number; expiryDate: string }>();
     const snapByNorm = new Map<string, { qty: number; price: number; pack: number; expiryDate: string }>();
     for (const s of snapRows) {
-      const nk = normName(s.productName);
-      if (!nk) continue;
       const entry = {
         qty: Number(s.currentQty) || 0,
         price: Number(s.unitPrice) || 0,
         pack: Number(s.packUnit) || 0,
         expiryDate: String((s as any).expiryDate || '').trim(),
       };
+      if (s.productId != null) {
+        if (s.warehouse) {
+          const pwKey = `${s.productId}|${s.warehouse}`;
+          const prev = snapByProdWh.get(pwKey);
+          if (!prev || entry.qty > prev.qty) snapByProdWh.set(pwKey, entry);
+        }
+        const prevP = snapByProd.get(s.productId);
+        if (!prevP || entry.qty > prevP.qty) snapByProd.set(s.productId, entry);
+      }
+      const nk = normName(s.productName);
+      if (!nk) continue;
       if (s.warehouse) {
         const whKey = `${s.warehouse}|${nk}`;
         const prev = snapByWhNorm.get(whKey);
@@ -451,6 +470,8 @@ export async function GET(req: NextRequest) {
         }
 
         const snap =
+          (matched ? snapByProdWh.get(`${matched.id}|${wh}`) : undefined) ||
+          (matched ? snapByProd.get(matched.id) : undefined) ||
           (nk ? snapByWhNorm.get(`${wh}|${nk}`) : undefined) ||
           (nk ? snapByNorm.get(nk) : undefined);
 
@@ -476,7 +497,7 @@ export async function GET(req: NextRequest) {
           mode === 'filled' && matched
             ? liveInvByProdWh.get(`${matched.id}|${wh}`) || liveInvByProd.get(matched.id)
             : undefined;
-        const prevBagsVal = mode === 'filled' && snap ? Math.round(snap.qty * 10) / 10 : 0;
+        const prevBagsVal = snap ? Math.round(snap.qty * 10) / 10 : 0;
         const currentBagsVal =
           mode === 'filled'
             ? liveInv
