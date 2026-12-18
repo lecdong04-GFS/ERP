@@ -440,7 +440,7 @@ export function ItemSimulationDrawer({
             <div
               className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 border-l-4 ${
                 nextReorderGuide.type === 'safe'
-                  ? 'border-l-slate-700'
+                  ? 'border-l-sky-500'
                   : nextReorderGuide.type === 'deadline' && !nextReorderGuide.isToday
                   ? 'border-l-amber-500'
                   : 'border-l-rose-600'
@@ -448,7 +448,7 @@ export function ItemSimulationDrawer({
             >
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 {nextReorderGuide.type === 'safe' ? (
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-slate-700" />
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-sky-500" />
                 ) : nextReorderGuide.type === 'deadline' && !nextReorderGuide.isToday ? (
                   <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
                 ) : (
@@ -597,7 +597,7 @@ export function ItemSimulationDrawer({
                       ? 'bg-rose-500'
                       : d.status === 'warning'
                       ? 'bg-amber-400'
-                      : 'bg-slate-400';
+                      : 'bg-sky-400';
 
                   return (
                     <tr key={d.date} className={rowBg}>
@@ -666,7 +666,9 @@ export function ItemSimulationDrawer({
                             주의
                           </span>
                         ) : (
-                          <span className="text-[12.5px] font-medium text-slate-400">안전</span>
+                          <span className="inline-block rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[12px] font-bold text-sky-600 whitespace-nowrap">
+                            안전
+                          </span>
                         )}
                       </td>
                     </tr>
