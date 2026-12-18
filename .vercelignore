@@ -8,11 +8,11 @@ node_modules
 tsconfig.tsbuildinfo
 
 # Local analysis / scratch / temporary Excel exports
-graphify-out
+/graphify-out
 .graphifyignore
-scripts
-pic
-자재발주검토표
+/scripts
+/pic
+/자재발주검토표
 *.xlsx
 *.xls
 *.log
