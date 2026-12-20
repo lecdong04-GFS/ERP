@@ -169,7 +169,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "한성기업(동원)", code: "20001849", name: "[냉장] 게맛살(1.2kg*10봉)", boxQty: 10, price: 4200 },
     { supplier: "한성기업(동원)", code: "30003070", name: "[냉장] 숯불구이맛김밥햄(200g*30ea)", boxQty: 30, price: 1820 },
     { supplier: "부림", code: "", name: "순성)당근채(국내산) (4kg*3pk/box)", boxQty: 3 },
-    { supplier: "부림", code: "", name: "우엉조림용 우엉채(중국산) (4kg*2pk)", boxQty: 2 },
+    { supplier: "부림", code: "MAT-208977-003", name: "수입산우엉채(냉동김밥용)(원)", boxQty: 2 },
     { supplier: "사조오양", code: "30002614", name: "사조오양)하이비엔나(1kg*10ea)", boxQty: 10, price: 5500 },
     { supplier: "사조오양", code: "30000376", name: "즉석스모크햄세절(1kg*10ea)", boxQty: 10, price: 5150 },
     { supplier: "다미푸드텍(금행)", code: "30003555", name: "[냉장] 마파두부소스(3kg*5ea)", boxQty: 5 },
