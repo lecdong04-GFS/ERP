@@ -48,6 +48,25 @@ export function invalidateLiveUsageCache(): void {
   globalForLiveBomCache.gfsLiveUsageRouteCache?.clear();
 }
 
+export const BARCODE_SPLIT_MAP: Record<
+  string,
+  Array<{ targetCode: string; ratio: number; divisor: number }>
+> = {
+  '30003108': [
+    { targetCode: 'PM-00001', ratio: 0.45, divisor: 3500 }, // 54*45 적색(삼각)
+    { targetCode: 'PM-00002', ratio: 0.55, divisor: 3500 }, // 54*45 청색(삼각)
+  ],
+  '30003107': [
+    { targetCode: 'PM-00003', ratio: 0.45, divisor: 3500 }, // 56*45 적색(김밥)
+    { targetCode: 'PM-00004', ratio: 0.55, divisor: 3500 }, // 56*45 청색(김밥)
+  ],
+  '30003109': [
+    { targetCode: 'PM-00005', ratio: 0.45, divisor: 4000 }, // 60*35 적색(도시락)
+    { targetCode: 'PM-00006', ratio: 0.55, divisor: 4000 }, // 60*35 청색(도시락)
+    { targetCode: 'PM-00007', ratio: 1.03, divisor: 5000 }, // 에코피드수축필름 (도시락*1.03)
+  ],
+};
+
 /**
  * 당일 완제품 수주량 x BOM 레시피 전개 실시간 일사용량 산출 엔진
  * GFS 정본 엑셀 공식: ROUNDUP(SUMPRODUCT(완제품수주수량, 단위소요량 * orderBuffer) / bomDivisor, bomRoundDigits) * bomMultiplier
@@ -323,25 +342,6 @@ export async function getLiveBomUsageMap(targetDate?: string, forceRefresh = fal
   for (const h of uniqueHeaders) {
     headerByParentId.set(h.parentProductId, h);
   }
-
-  const BARCODE_SPLIT_MAP: Record<
-    string,
-    Array<{ targetCode: string; ratio: number; divisor: number }>
-  > = {
-    '30003108': [
-      { targetCode: 'PM-00001', ratio: 0.45, divisor: 3500 }, // 54*45 적색(삼각)
-      { targetCode: 'PM-00002', ratio: 0.55, divisor: 3500 }, // 54*45 청색(삼각)
-    ],
-    '30003107': [
-      { targetCode: 'PM-00003', ratio: 0.45, divisor: 3500 }, // 56*45 적색(김밥)
-      { targetCode: 'PM-00004', ratio: 0.55, divisor: 3500 }, // 56*45 청색(김밥)
-    ],
-    '30003109': [
-      { targetCode: 'PM-00005', ratio: 0.45, divisor: 4000 }, // 60*35 적색(도시락)
-      { targetCode: 'PM-00006', ratio: 0.55, divisor: 4000 }, // 60*35 청색(도시락)
-      { targetCode: 'PM-00007', ratio: 1.03, divisor: 5000 }, // 에코피드수축필름 (도시락*1.03)
-    ],
-  };
 
   const barcodeTargetCodes = Object.values(BARCODE_SPLIT_MAP)
     .flat()

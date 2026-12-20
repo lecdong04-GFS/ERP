@@ -179,9 +179,10 @@ function buildStylesXml(): string {
   // 32: shortage risk prevBags (same for odd rows)
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="2">
+  <numFmts count="3">
     <numFmt numFmtId="164" formatCode="#,##0"/>
     <numFmt numFmtId="165" formatCode="#,##0.#"/>
+    <numFmt numFmtId="166" formatCode="0.00"/>
   </numFmts>
   <fonts count="9">
     <font><b/><sz val="10.5"/><color rgb="FF0F172A"/><name val="맑은 고딕"/></font>
@@ -248,7 +249,7 @@ function buildStylesXml(): string {
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="35">
+  <cellXfs count="37">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
     <xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
@@ -284,6 +285,8 @@ function buildStylesXml(): string {
     <xf numFmtId="165" fontId="8" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="165" fontId="8" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="165" fontId="4" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="8" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="8" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
 </styleSheet>`;
 }
@@ -411,7 +414,17 @@ function buildWarehouseSheet(
     const stNumCenter = odd ? 28 : 27;
     const isShortageRisk = it.totalOrderBags > 0 && it.prevBags < it.totalOrderBags;
     const stPrev = isShortageRisk ? 31 : odd ? 30 : 29;
-    const stDemand = it.totalOrderBags > 0 ? (odd ? 33 : 32) : stCenter;
+    const isTinyDemand = it.totalOrderBags > 0 && it.totalOrderBags < 0.1;
+    const stDemand =
+      it.totalOrderBags > 0
+        ? isTinyDemand
+          ? odd
+            ? 36
+            : 35
+          : odd
+            ? 33
+            : 32
+        : stCenter;
     const stAuto = odd ? 21 : 20;
 
     const curFormula = `IF(AND(H${r}="",I${r}=""),"",N(H${r})*E${r}+N(I${r}))`;

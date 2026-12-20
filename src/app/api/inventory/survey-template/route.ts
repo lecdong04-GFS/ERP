@@ -11,6 +11,7 @@ import {
   calcDailyUsageFromParams,
   pickLatestValidPrice,
 } from '@/lib/gfs/bomMatch';
+import { BARCODE_SPLIT_MAP } from '@/lib/gfs/liveUsage';
 import {
   SURVEY_WAREHOUSES,
   CANONICAL_SURVEY_ITEMS,
@@ -25,6 +26,16 @@ import {
 export const dynamic = 'force-dynamic';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function stripVendorPrefix(name: string): string {
+  return String(name || '').replace(/^(\[[^\]]+\]\s*)?[가-힣A-Za-z0-9&]+\)\s*/g, (m, wh) => wh || '');
+}
+
+function roundOrderBags(val: number): number {
+  if (!(val > 0)) return 0;
+  if (val < 0.1) return Math.max(0.01, Math.round(val * 100) / 100);
+  return Math.round(val * 10) / 10;
+}
 
 function isSurveyWarehouse(v: string | null | undefined): v is SurveyWarehouse {
   return !!v && (SURVEY_WAREHOUSES as readonly string[]).includes(v);
@@ -203,6 +214,9 @@ export async function GET(req: NextRequest) {
           spec: true,
           warehouse: true,
           boxQty: true,
+          bomDivisor: true,
+          bomMultiplier: true,
+          bomRoundDigits: true,
           isUsed: true,
           status: true,
           partner: { select: { name: true } },
@@ -283,7 +297,16 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 3. 자재별 금일 수주 소요량 계산
+    // 3. 자재별 금일 수주 소요량 계산 (통합 바코드 분할 + 삭제/구코드 중복 ID 병합)
+    const productById = new Map(allProducts.map((p) => [p.id, p]));
+    const productByCodeExact = new Map<string, (typeof allProducts)[number]>();
+    for (const p of allProducts) {
+      const code = p.productCode?.trim();
+      if (!code) continue;
+      const prev = productByCodeExact.get(code);
+      if (!prev || (!prev.isUsed && p.isUsed)) productByCodeExact.set(code, p);
+    }
+
     const reprMap = new Map<number, number>();
     for (const r of reprRows) {
       reprMap.set(r.orderProductId, r.reprProductId);
@@ -291,8 +314,32 @@ export async function GET(req: NextRequest) {
 
     const matRawMap = new Map<
       number,
-      Map<string, { parent: string; orderQty: number; rawQty: number; unit: string; bags: number }>
+      Map<string, { parent: string; orderQty: number; rawQty: number; unit: string; bagsFloat: number }>
     >();
+
+    const addMatUsage = (
+      targetId: number,
+      parent: string,
+      orderQty: number,
+      rawQty: number,
+      unit: string,
+      bagsFloat: number,
+    ) => {
+      if (!(bagsFloat > 0) && !(rawQty > 0)) return;
+      let pMap = matRawMap.get(targetId);
+      if (!pMap) {
+        pMap = new Map();
+        matRawMap.set(targetId, pMap);
+      }
+      const existing = pMap.get(parent);
+      if (existing) {
+        existing.orderQty += orderQty;
+        existing.rawQty += rawQty;
+        existing.bagsFloat += bagsFloat;
+      } else {
+        pMap.set(parent, { parent, orderQty, rawQty, unit, bagsFloat });
+      }
+    };
 
     for (const demand of menuDemand.values()) {
       const effPid = reprMap.get(demand.productId) || demand.productId;
@@ -308,6 +355,20 @@ export async function GET(req: NextRequest) {
         const buf = det.orderBuffer > 0 ? det.orderBuffer : 1;
         const rawQty = demand.qty * det.unitQty * yieldFactor * buf;
 
+        // 3-1) 통합 바코드 (30003107/30003108/30003109) -> 적색/청색 롤 + 에코피드수축필름 분할
+        const rawCode = productById.get(cp.id)?.productCode?.trim() || '';
+        const splitRules = rawCode ? BARCODE_SPLIT_MAP[rawCode] : undefined;
+        if (splitRules) {
+          for (const rule of splitRules) {
+            const target = productByCodeExact.get(rule.targetCode);
+            if (!target) continue;
+            const splitSheets = rawQty * rule.ratio;
+            const splitRollFloat = rule.divisor > 0 ? splitSheets / rule.divisor : 0;
+            addMatUsage(target.id, demand.name, demand.qty, splitSheets, '매', splitRollFloat);
+          }
+          continue;
+        }
+
         let divisor = cp.bomDivisor > 0 ? cp.bomDivisor : 0;
         const uLower = (det.unit || '').trim().toLowerCase();
         if (divisor <= 0) {
@@ -322,34 +383,21 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        const dailyGrams = demand.qty * det.unitQty * yieldFactor;
-        const bags = calcDailyUsageFromParams(
-          dailyGrams,
-          divisor,
-          cp.bomMultiplier || 1,
-          buf,
-          cp.bomRoundDigits ?? 1,
-        );
+        const mul = cp.bomMultiplier > 0 ? cp.bomMultiplier : 1;
+        const bagsFloat = divisor > 0 ? (rawQty / divisor) * mul : 0;
+        // 아주 작은 수량이라도 BOM 정본 함수로 검증된 양수 유지
+        const safeBagsFloat =
+          bagsFloat > 0
+            ? bagsFloat
+            : calcDailyUsageFromParams(
+                demand.qty * det.unitQty * yieldFactor,
+                divisor,
+                mul,
+                buf,
+                cp.bomRoundDigits ?? 1,
+              );
 
-        let pMap = matRawMap.get(cp.id);
-        if (!pMap) {
-          pMap = new Map();
-          matRawMap.set(cp.id, pMap);
-        }
-        const existing = pMap.get(demand.name);
-        if (existing) {
-          existing.orderQty += demand.qty;
-          existing.rawQty += rawQty;
-          existing.bags = Math.round((existing.bags + bags) * 10) / 10;
-        } else {
-          pMap.set(demand.name, {
-            parent: demand.name,
-            orderQty: demand.qty,
-            rawQty,
-            unit: det.unit || 'g',
-            bags,
-          });
-        }
+        addMatUsage(cp.id, demand.name, demand.qty, rawQty, det.unit || 'g', safeBagsFloat);
       }
     }
 
@@ -358,15 +406,17 @@ export async function GET(req: NextRequest) {
       { orderBoms: SurveyOrderBomLine[]; totalOrderBags: number }
     >();
     for (const [matId, pMap] of matRawMap.entries()) {
-      const list: SurveyOrderBomLine[] = Array.from(pMap.values())
-        .sort((a, b) => b.bags - a.bags || b.rawQty - a.rawQty)
-        .map((x) => ({
-          parent: x.parent,
-          orderQty: Math.round(x.orderQty),
-          rawDisplay: formatRawQty(x.rawQty, x.unit),
-          bags: Math.round(x.bags * 10) / 10,
-        }));
-      const totalOrderBags = Math.round(list.reduce((s, x) => s + x.bags, 0) * 10) / 10;
+      const sorted = Array.from(pMap.values()).sort(
+        (a, b) => b.bagsFloat - a.bagsFloat || b.rawQty - a.rawQty,
+      );
+      const list: SurveyOrderBomLine[] = sorted.map((x) => ({
+        parent: x.parent,
+        orderQty: Math.round(x.orderQty),
+        rawDisplay: formatRawQty(x.rawQty, x.unit),
+        bags: roundOrderBags(x.bagsFloat),
+      }));
+      const rawSum = sorted.reduce((s, x) => s + x.bagsFloat, 0);
+      const totalOrderBags = roundOrderBags(rawSum);
       matOrderMap.set(matId, { orderBoms: list, totalOrderBags });
     }
 
@@ -407,6 +457,7 @@ export async function GET(req: NextRequest) {
       norm: string;
     };
     const productsByNorm = new Map<string, EnrichedProduct[]>();
+    const productsByStripped = new Map<string, EnrichedProduct[]>();
     const productsByCode = new Map<string, EnrichedProduct[]>();
     for (const p of allProducts) {
       const latestP = pickLatestValidPrice(p.prices);
@@ -420,6 +471,12 @@ export async function GET(req: NextRequest) {
         const arr = productsByNorm.get(norm);
         if (arr) arr.push(ep);
         else productsByNorm.set(norm, [ep]);
+      }
+      const strippedNorm = normName(stripVendorPrefix(p.name));
+      if (strippedNorm && strippedNorm !== norm) {
+        const arr = productsByStripped.get(strippedNorm);
+        if (arr) arr.push(ep);
+        else productsByStripped.set(strippedNorm, [ep]);
       }
       if (p.productCode) {
         const codeKey = p.productCode.trim();
@@ -447,20 +504,31 @@ export async function GET(req: NextRequest) {
 
       for (const row of canonicalList) {
         const nk = normName(row.name);
-        const candidates = [
+        const snk = normName(stripVendorPrefix(row.name));
+        const rowCode = row.code?.trim() || '';
+        const primaryCandidates = [
           ...(nk ? productsByNorm.get(nk) || [] : []),
-          ...(row.code ? productsByCode.get(row.code.trim()) || [] : []),
+          ...(rowCode ? productsByCode.get(rowCode) || [] : []),
         ];
+        const candidates =
+          primaryCandidates.length > 0
+            ? primaryCandidates
+            : [
+                ...(snk ? productsByNorm.get(snk) || [] : []),
+                ...(snk ? productsByStripped.get(snk) || [] : []),
+              ];
 
         let matched: EnrichedProduct | null = null;
         if (candidates.length > 0) {
           let bestScore = -1;
           for (const c of candidates) {
             let score = 0;
+            const isActiveProd = c.isUsed && !isTerminalProductStatus(c.status);
             if (c.norm === nk) score += 200;
             if (c.warehouse === wh) score += 100;
-            if (matOrderMap.has(c.id)) score += 30;
-            if (c.isUsed && !isTerminalProductStatus(c.status)) score += 10;
+            if (matOrderMap.has(c.id)) score += 60;
+            if (isActiveProd) score += 40;
+            if (isActiveProd && rowCode && c.productCode?.trim() === rowCode) score += 30;
             if (c.resolvedPrice > 0) score += 5;
             if (score > bestScore) {
               bestScore = score;
