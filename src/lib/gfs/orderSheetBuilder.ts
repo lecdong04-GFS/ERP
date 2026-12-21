@@ -70,7 +70,7 @@ export async function buildOrderSheet(params?: {
     await Promise.allSettled([
       prisma.product.findMany({
         where: {
-          OR: [{ isUsed: true }, { status: '발주제외' }],
+          isUsed: true,
           category: { notIn: ['완성품', '반제품'] },
         },
         include: {
@@ -360,10 +360,9 @@ export async function buildOrderSheet(params?: {
       : undefined;
     const isBomDriven = liveBomVal !== undefined && Number(liveBomVal) > 0;
 
-    // '발주제외' 품목은 평소 숨기되, 당일 수주 BOM 소요가 다시 발생하면 자동으로 발주 목록에 복귀
-    const isExcludedStatus = p.status === '발주제외';
-    if (isExcludedStatus && !isBomDriven) continue;
-    if (!isExcludedStatus && isTerminalProductStatus(p.status)) continue;
+    // '발주제외'(재고조사표 제외 포함) 및 종료 상태 품목은 발주 목록에서 완전히 제외
+    // (다시 사용하려면 [삭제복구] 또는 제품 마스터에서 '정상'으로 복구)
+    if (isTerminalProductStatus(p.status)) continue;
     if (isExcludedFromOrder(name, checkDate)) continue;
     const discDate = p.discontinuedDate ? normalizeDateYmd(p.discontinuedDate) : '';
     if (discDate && checkDate >= discDate) continue;

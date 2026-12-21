@@ -45,6 +45,7 @@ export const MENU_CATEGORIES: MenuCategory[] = [
       { id: 'inv-warehouse-move', title: '창고이동', categoryId: 'inventory', categoryName: '재고관리' },
       { id: 'inv-mat-extra-issue-reg', title: '자재추가불출등록(GSR)', categoryId: 'inventory', categoryName: '재고관리' },
       { id: 'inv-mat-ledger', title: '자재수불부', categoryId: 'inventory', categoryName: '재고관리' },
+      { id: 'inv-prepaid-vendor-stock', title: '선지급업체재고', categoryId: 'inventory', categoryName: '재고관리', badge: '통합' },
       { id: 'inv-daily-stock-amount', title: '일별재고금액', categoryId: 'inventory', categoryName: '재고관리' },
       { id: 'inv-safety-stock-mgmt', title: '안전재고관리', categoryId: 'inventory', categoryName: '재고관리' },
       { id: 'inv-return-status', title: '반품현황', categoryId: 'inventory', categoryName: '재고관리' },

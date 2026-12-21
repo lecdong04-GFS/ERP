@@ -407,11 +407,9 @@ export async function getLiveBomUsageMap(targetDate?: string, forceRefresh = fal
         if (cp.productCode && BOM_INCOMPLETE_MASTER_DAILY_CODES.has(String(cp.productCode).trim())) continue;
         const isBarcodeSource = Boolean(cp.productCode && BARCODE_SPLIT_MAP[cp.productCode]);
         if (!isBarcodeSource) {
-          // '발주제외'는 휴면 정리 품목이므로 수주 BOM 소요가 다시 발생하면 자동 복귀할 수 있게 계산 허용
-          const isRevivableExcluded = cp.status === '발주제외';
-          if (!cp.isUsed && !isRevivableExcluded) continue;
+          if (!cp.isUsed) continue;
           if (cp.category === '완성품' || cp.category === '반제품') continue;
-          if (isTerminalProductStatus(cp.status) && !isRevivableExcluded) continue;
+          if (isTerminalProductStatus(cp.status)) continue;
           if (isExcludedFromOrder(cp.name, exclusionDate)) continue;
           if (cp.discontinuedDate && exclusionDate >= cp.discontinuedDate) continue;
         }

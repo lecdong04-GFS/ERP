@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
       where: { id: productId },
       data: {
         status: '발주제외',
-        isUsed: true,
+        isUsed: false,
         remark: nextRemark,
       },
     });

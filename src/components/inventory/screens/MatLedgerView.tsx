@@ -19,6 +19,7 @@ import {
 import { usePipeline } from '@/context/PipelineContext';
 import { usePrintReport } from '@/context/PrintReportContext';
 import { exportGridToExcel } from '@/lib/excelExport';
+import { DailyMatLedgerMatrixView } from '@/components/inventory/screens/DailyMatLedgerMatrixView';
 
 function kstToday(): string {
   return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
@@ -50,6 +51,9 @@ interface MatLedgerRow {
 export const MatLedgerView: React.FC = () => {
   const { openPipelineModal } = usePipeline();
   const { openPrintModal } = usePrintReport();
+
+  // 보기 모드 ('matrix': 날짜별 입고·재고·발주 매트릭스 | 'vertical': 기존 세로 거래 원장)
+  const [ledgerMode, setLedgerMode] = useState<'matrix' | 'vertical'>('matrix');
 
   // 검색 조건
   const [startDate, setStartDate] = useState(() => kstDaysAgo(7));
@@ -100,8 +104,9 @@ export const MatLedgerView: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (ledgerMode !== 'vertical') return;
     void loadLedger();
-  }, [loadLedger]);
+  }, [ledgerMode, loadLedger]);
 
   // 빠른 기간 선택 프리셋
   const handleSelectPeriod = (preset: 'today' | '7days' | '30days' | 'thisMonth') => {
@@ -207,8 +212,22 @@ export const MatLedgerView: React.FC = () => {
     });
   };
 
+  if (ledgerMode === 'matrix') {
+    return <DailyMatLedgerMatrixView onSwitchToVertical={() => setLedgerMode('vertical')} />;
+  }
+
   return (
     <div className="flex flex-col h-full w-full bg-slate-50 text-slate-800 p-4 sm:p-5 overflow-hidden gap-3.5 select-none font-sans">
+      <div className="bg-slate-900 text-white rounded-xl px-4 py-2 flex items-center justify-between text-xs shrink-0">
+        <span className="font-bold">기존 세로 거래 원장 화면입니다.</span>
+        <button
+          type="button"
+          onClick={() => setLedgerMode('matrix')}
+          className="px-2.5 py-1 rounded-lg bg-white text-slate-900 font-bold hover:bg-slate-100 cursor-pointer"
+        >
+          원·부자재 수불 관리대장(가로 매트릭스)으로 돌아가기
+        </button>
+      </div>
       {/* ── 1. 상단 마스터 헤더 & KPI 카드 ── */}
       <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs shrink-0 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-4">

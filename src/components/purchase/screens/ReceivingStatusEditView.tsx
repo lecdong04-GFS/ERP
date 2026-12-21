@@ -1399,15 +1399,23 @@ export const ReceivingStatusEditView: React.FC = () => {
               ))}
             </select>
 
-            {/* 상태 필터 탭 */}
+            {/* 상태 필터 탭 (입고 확정 이력 전용 — 입고 예정 탭에서 클릭 시 이력 탭으로 자동 전환) */}
             <div className="flex items-center gap-0.5 bg-slate-100 p-1 rounded-lg">
               {(['전체', '입고완료', '부분입고', '취소'] as const).map((st) => (
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setStatusFilter(st)}
+                  onClick={() => {
+                    setStatusFilter(st);
+                    if (viewMode !== 'history') setViewMode('history');
+                  }}
+                  title={
+                    viewMode === 'expected'
+                      ? '클릭하면 [입고 확정 이력] 탭으로 전환해 해당 상태만 조회합니다'
+                      : `${st} 상태만 보기`
+                  }
                   className={`px-2.5 py-1 rounded-md text-xs font-bold transition cursor-pointer ${
-                    statusFilter === st
+                    viewMode === 'history' && statusFilter === st
                       ? 'bg-blue-600 text-white shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
@@ -1416,6 +1424,11 @@ export const ReceivingStatusEditView: React.FC = () => {
                 </button>
               ))}
             </div>
+            {viewMode === 'expected' && (
+              <span className="text-[11px] text-slate-400 font-medium hidden sm:inline">
+                (상태 버튼은 확정 이력용)
+              </span>
+            )}
           </div>
 
           {/* 우측: 실시간 통합 키워드 검색 */}

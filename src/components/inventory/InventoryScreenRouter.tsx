@@ -7,6 +7,7 @@ import { MatExtraIssueRegView } from './screens/MatExtraIssueRegView';
 import { RawMatStocktakeView } from './screens/RawMatStocktakeView';
 import { SafetyStockMgmtView } from './screens/SafetyStockMgmtView';
 import { MatLedgerView } from './screens/MatLedgerView';
+import { PrepaidVendorStockView } from './screens/PrepaidVendorStockView';
 import { DailyStockAmountView } from './screens/DailyStockAmountView';
 import { ReturnStatusView } from './screens/ReturnStatusView';
 import { DiscontinuedStatusView } from './screens/DiscontinuedStatusView';
@@ -31,6 +32,8 @@ export const InventoryScreenRouter: React.FC<InventoryScreenRouterProps> = ({ ta
       return <SafetyStockMgmtView />;
     case 'inv-mat-ledger':
       return <MatLedgerView />;
+    case 'inv-prepaid-vendor-stock':
+      return <PrepaidVendorStockView />;
     case 'inv-daily-stock-amount':
       return <DailyStockAmountView />;
     case 'inv-return-status':

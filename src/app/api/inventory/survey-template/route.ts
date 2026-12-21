@@ -212,6 +212,7 @@ export async function GET(req: NextRequest) {
           id: true,
           productCode: true,
           name: true,
+          category: true,
           spec: true,
           unit: true,
           warehouse: true,
@@ -343,6 +344,19 @@ export async function GET(req: NextRequest) {
       Map<string, { parent: string; orderQty: number; rawQty: number; unit: string; bagsFloat: number }>
     >();
 
+    // 동일 자재의 구/삭제 중복 ID 및 대체 완료 ID가 BOM에 남아있는 경우 활성 정본 행으로 병합
+    const BOM_TO_ACTIVE_ALIAS: Record<number, number> = {
+      1307: 225,  // [상온] 핫도그번(삭제) -> [냉동] 핫도그번(정상)
+      298: 269,   // [상온] 구운롤김(삭제) -> [상온] 점보롤김(정상)
+      1404: 193,  // [냉동]갈비함박40 PK(삭제) -> 30003051(정상)
+      582: 584,   // [냉동]실속소시전(삭제) -> GFS-20261102-010(정상)
+      428: 390,   // NEW혜자)반반제육(삭제) -> PM-00020(정상)
+      1408: 1384, // 두레)DRG-2-1호(삭제) -> 30003751(사용)
+      63: 1386,   // [냉장] 마카로니샐러드(단종) -> 30003566-6505(정상)
+      1121: 1441, // I2R)2.8파이김밥뚜껑 -> 아이투알)2.8파이 꼬마김밥 뚜껑
+      1119: 1442, // I2R)2.8파이김밥용기 -> 아이투알)2.8파이 꼬마김밥 용기
+    };
+
     const addMatUsage = (
       targetId: number,
       parent: string,
@@ -352,10 +366,11 @@ export async function GET(req: NextRequest) {
       bagsFloat: number,
     ) => {
       if (!(bagsFloat > 0) && !(rawQty > 0)) return;
-      let pMap = matRawMap.get(targetId);
+      const resolvedId = BOM_TO_ACTIVE_ALIAS[targetId] || targetId;
+      let pMap = matRawMap.get(resolvedId);
       if (!pMap) {
         pMap = new Map();
-        matRawMap.set(targetId, pMap);
+        matRawMap.set(resolvedId, pMap);
       }
       const existing = pMap.get(parent);
       if (existing) {
@@ -532,10 +547,13 @@ export async function GET(req: NextRequest) {
         const nk = normName(row.name);
         const snk = normName(stripVendorPrefix(row.name));
         const rowCode = row.code?.trim() || '';
-        const primaryCandidates = [
-          ...(nk ? productsByNorm.get(nk) || [] : []),
-          ...(rowCode ? productsByCode.get(rowCode) || [] : []),
-        ];
+        const exactMatches = nk ? productsByNorm.get(nk) || [] : [];
+        const primaryCandidates =
+          exactMatches.length > 0
+            ? exactMatches
+            : rowCode
+              ? productsByCode.get(rowCode) || []
+              : [];
         const candidates =
           primaryCandidates.length > 0
             ? primaryCandidates
@@ -550,6 +568,8 @@ export async function GET(req: NextRequest) {
           for (const c of candidates) {
             let score = 0;
             const isActiveProd = c.isUsed && !isTerminalProductStatus(c.status);
+            const isMaterialCat = c.category !== '완성품' && c.category !== '반제품';
+            if (isMaterialCat) score += 150;
             if (c.norm === nk) score += 200;
             if (c.warehouse === wh) score += 100;
             if (matOrderMap.has(c.id)) score += 60;
@@ -563,10 +583,11 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // 활성 대체 품목 없이 매칭된 품목이 '발주제외' 처리된 경우 재고조사표(화면·엑셀)에서 제외
+        // 발주제외·삭제·단종·불용·이관·미사용 품목은 재고조사표(화면·엑셀 양식)에서 제외
+        // (동일 품명의 정상 활성 중복 품목이 있는 경우에만 유지)
         if (
           matched &&
-          matched.status === '발주제외' &&
+          (!matched.isUsed || isTerminalProductStatus(matched.status)) &&
           !candidates.some((c) => c.isUsed && !isTerminalProductStatus(c.status))
         ) {
           continue;
