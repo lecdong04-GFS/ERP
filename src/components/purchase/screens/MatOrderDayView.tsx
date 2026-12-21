@@ -782,7 +782,10 @@ export const MatOrderDayView: React.FC = () => {
         const res = await fetch(`/api/master/product/lifecycle?scope=${targetScope}`, {
           cache: 'no-store',
         });
-        const json = await res.json();
+        if (!res.ok) return;
+        const text = await res.text();
+        if (!text) return;
+        const json = JSON.parse(text);
         if (json.success && json.data) {
           setDeletedItems(Array.isArray(json.data.items) ? json.data.items : []);
           setDeletedCount(Number(json.data.uiDeletedCount) || 0);

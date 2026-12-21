@@ -409,6 +409,7 @@ export const ReceivingStatusEditView: React.FC = () => {
 
   const todayStr = kstToday();
   const tomorrowStr = kstDaysAgo(-1);
+  const dayAfterStr = kstDaysAgo(-2);
 
   const todayExpectedCount = useMemo(() => {
     return pendingRows.filter((p) => p.expectedDeliveryDate === todayStr).length;
@@ -417,6 +418,10 @@ export const ReceivingStatusEditView: React.FC = () => {
   const tomorrowExpectedCount = useMemo(() => {
     return pendingRows.filter((p) => p.expectedDeliveryDate === tomorrowStr).length;
   }, [pendingRows, tomorrowStr]);
+
+  const dayAfterExpectedCount = useMemo(() => {
+    return pendingRows.filter((p) => p.expectedDeliveryDate === dayAfterStr).length;
+  }, [pendingRows, dayAfterStr]);
 
   const filteredPendingRows = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
@@ -1539,7 +1544,7 @@ export const ReceivingStatusEditView: React.FC = () => {
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-slate-200 text-slate-700'
                 }`}>
-                  금일 {todayExpectedCount} · 전체 {pendingRows.length}
+                  금일 {todayExpectedCount} · 내일 {tomorrowExpectedCount} · 모레 {dayAfterExpectedCount} · 전체 {pendingRows.length}
                 </span>
               </button>
             </div>
@@ -1574,6 +1579,20 @@ export const ReceivingStatusEditView: React.FC = () => {
                     }`}
                   >
                     내일 ({tomorrowExpectedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpectedTargetDate(dayAfterStr);
+                      setPendingDateFilter('date');
+                    }}
+                    className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
+                      pendingDateFilter === 'date' && expectedTargetDate === dayAfterStr
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    모레 ({dayAfterExpectedCount})
                   </button>
                   <button
                     type="button"

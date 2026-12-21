@@ -742,6 +742,7 @@ export const EXCEL_ORDER_BY_NORM_NAME: Record<string, number> = {
   "움트리쌈장(소포장)(25g*300ea)": 876,
   "평화햅쌀(500kg/포)": 880,
   "깐대파(2kg/box)": 884,
+  "깐대파(2kg*2ea)": 884,
   "깐도라지채(2kg*1봉-10kg*1box)": 885,
   "깐양파(10kg*1box)": 886,
   "깐쪽파(1kg*2ea)": 887,

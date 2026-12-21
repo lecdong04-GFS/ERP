@@ -150,7 +150,40 @@ export async function requireSession(opts: RequireSessionOptions = {}): Promise<
   // 모든 인증된 API 요청에 대해 캐시된 DB 계정 활성 상태(isActive)를 검증 (30초 TTL)
   const needsDbCheck = true;
   if (needsDbCheck && loginId) {
-    const dbRecord = await loadCachedUserRecord(loginId);
+    let dbRecord: CachedAuthRecord | null = null;
+    try {
+      dbRecord = await loadCachedUserRecord(loginId);
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      const msg = String(err?.message || '');
+      const isTransient =
+        code === 'P1001' ||
+        code === 'P1002' ||
+        code === 'P1017' ||
+        msg.includes("Can't reach database server");
+      if (isTransient) {
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          dbRecord = await loadCachedUserRecord(loginId);
+        } catch (retryErr) {
+          console.error('[apiAuth] DB auth check failed after retry:', retryErr);
+          return {
+            error: NextResponse.json(
+              { success: false, error: 'DB 연결이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해주세요.' },
+              { status: 503 }
+            ),
+          };
+        }
+      } else {
+        console.error('[apiAuth] DB auth check failed:', err);
+        return {
+          error: NextResponse.json(
+            { success: false, error: '인증 정보를 확인하는 중 오류가 발생했습니다.' },
+            { status: 503 }
+          ),
+        };
+      }
+    }
     if (!dbRecord || !dbRecord.isActive) {
       return {
         error: NextResponse.json(

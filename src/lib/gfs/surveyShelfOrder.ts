@@ -229,7 +229,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "반찬단지(리테일)", code: "30002092", name: "[냉장] 진미채견과볶음(1kg*10ea)", boxQty: 10, price: 10900 },
     { supplier: "반찬단지(리테일)", code: "30003777", name: "[냉장]진미채무침(FF용)1kg(D-2)", boxQty: 10, price: 10900 },
     { supplier: "반찬단지(리테일)", code: "30003757", name: "[냉장]8mm김밥단무지2.5kg(냉장)BOX(2.5KG*4EA)", boxQty: 4, price: 10900 },
-    { supplier: "부림", code: "30003376", name: "[냉장] 깐대파(2kg/box)", boxQty: 1, price: 5000 },
+    { supplier: "부림", code: "30003376", name: "[냉장] 깐대파(2kg*2ea)", boxQty: 1, price: 5000 },
     { supplier: "부림", code: "30001166", name: "[냉장] 깐도라지채(2kg*1봉 - 10kg*1box)", boxQty: 5, price: 11000 },
     { supplier: "부림", code: "30002298", name: "[냉장] 깐양파(10kg*1box)", boxQty: 1, price: 19000 },
     { supplier: "부림", code: "30000124", name: "[냉장] 깐쪽파 (1kg*2ea)", boxQty: 2, price: 15000 },
