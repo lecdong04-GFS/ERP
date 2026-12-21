@@ -3,6 +3,7 @@ import { kstToday } from '@/lib/kst';
 import { normName } from '@/lib/gfs/canonical';
 import { isExcludedFromOrder } from '@/lib/gfs/orderCalc';
 import { getExcelSheetOrderIndex } from '@/lib/gfs/excelOrderSequence';
+import { CANONICAL_SURVEY_ITEMS, SURVEY_WAREHOUSES } from '@/lib/gfs/surveyShelfOrder';
 import { getLiveBomUsageMap, LiveBomUsageMap } from '@/lib/gfs/liveUsage';
 import { analyzeDormantMaterials, DormantAnalysisResult } from '@/lib/gfs/dormantMaterials';
 import { pickLatestValidPrice, normalizeDateYmd } from '@/lib/gfs/bomMatch';
@@ -203,6 +204,27 @@ export async function buildOrderSheet(params?: {
   };
 
   const latestSnapDate = normalizeDateYmd(dormantAnalysis?.latestSnapDate || '');
+  const canonicalSurveyNorms = new Set<string>();
+  for (const wh of SURVEY_WAREHOUSES) {
+    for (const item of CANONICAL_SURVEY_ITEMS[wh]) {
+      const n = normName(item.name);
+      if (n) canonicalSurveyNorms.add(n);
+    }
+  }
+  const latestSurveyIds = new Set<number>();
+  if (latestSnapDate) {
+    try {
+      const snapRows = await prisma.inventorySnapshot.findMany({
+        where: { snapshotDate: latestSnapDate },
+        select: { productId: true },
+      });
+      for (const s of snapRows) {
+        if (s.productId) latestSurveyIds.add(s.productId);
+      }
+    } catch (e: any) {
+      errors.push(`최신 재고조사표 정본 조회 실패: ${e?.message || e}`);
+    }
+  }
   let elapsedProdDays = 0;
   // 최신 재고조사일(latestSnapDate) 이후 ~ 발주기준일(checkDate) 사이에 입고 등록된 내역 중,
   // 나중에 과거일자 재고조사표가 업로드되면서 Inventory.currentQty가 덮어씌워져 유실된 당일 입고분을 보정하기 위한 맵
@@ -498,6 +520,10 @@ export async function buildOrderSheet(params?: {
       historicalRcvCount,
       minOrderQty: Number(p.minOrderQty) || 0,
       excelRowOrder: getExcelSheetOrderIndex(p.id, name),
+      isSurveyCanonical:
+        latestSurveyIds.size === 0 ||
+        latestSurveyIds.has(p.id) ||
+        (Boolean(norm) && canonicalSurveyNorms.has(norm)),
     });
   }
 

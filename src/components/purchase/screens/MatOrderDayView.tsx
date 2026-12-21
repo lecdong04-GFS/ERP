@@ -347,6 +347,7 @@ export const MatOrderDayView: React.FC = () => {
 
   // 발주 필요 품목만 보기 (기본 true) vs 전체 품목 보기 / 정렬 모드 / 타요일 긴급미배정 필터
   const [showOnlyOrderable, setShowOnlyOrderable] = useState<boolean>(true);
+  const [showOnlySurveyCanonical, setShowOnlySurveyCanonical] = useState<boolean>(true);
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
   const [showOnlySimShortage, setShowOnlySimShortage] = useState<boolean>(false);
   const [simStripMode, setSimStripMode] = useState<'all' | 'risk' | 'off'>('all');
@@ -739,6 +740,7 @@ export const MatOrderDayView: React.FC = () => {
             replacementNote: r.replacementNote || '',
             consumedSinceSnap: Number(r.consumedSinceSnap) || 0,
             snapAsOfDate: r.snapAsOfDate || '',
+            isSurveyCanonical: r.isSurveyCanonical !== false,
           };
         });
         setRows(loaded);
@@ -1406,6 +1408,16 @@ export const MatOrderDayView: React.FC = () => {
           return null;
         }
         const m = getRowMetrics(r, dayIdx);
+        if (
+          showOnlySurveyCanonical &&
+          !keyword.trim() &&
+          r.isSurveyCanonical === false &&
+          !m.isConfirmedOnTargetDay &&
+          m.dayQty <= 0 &&
+          !(Number(r.pendingBoxes || 0) > 0)
+        ) {
+          return null;
+        }
         if (urgencyFilter === 'critical' && m.auditStatus !== 'critical') return null;
         if (urgencyFilter === 'warning' && m.auditStatus !== 'warning') return null;
         if (urgencyFilter === 'pending' && !(Number(r.pendingBoxes || 0) > 0)) return null;
@@ -1475,6 +1487,7 @@ export const MatOrderDayView: React.FC = () => {
     dayIdx,
     getRowMetrics,
     showOnlyOrderable,
+    showOnlySurveyCanonical,
     showOnlyUrgentUnallocated,
     sortMode,
     nowKstMinutes,
@@ -4488,6 +4501,19 @@ export const MatOrderDayView: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
+                        onClick={() => setShowOnlySurveyCanonical((prev) => !prev)}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                          showOnlySurveyCanonical
+                            ? 'bg-blue-700 text-white border-blue-700'
+                            : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300'
+                        }`}
+                        title="최신 일일 재고조사표 정본에 포함된 품목만 기본 표시합니다 (검색·기발주·당일발주는 항상 표시)"
+                      >
+                        <span>{showOnlySurveyCanonical ? '조사표 정본' : '조사표+기타'}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => {
                           setShowOnlyUrgentUnallocated(false);
                           setShowOnlyOrderable((prev) => !prev);
@@ -4981,6 +5007,17 @@ export const MatOrderDayView: React.FC = () => {
                   : sortMode === 'urgency'
                   ? '🚨 긴급순'
                   : '⏰ 마감시각순'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowOnlySurveyCanonical((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                  showOnlySurveyCanonical
+                    ? 'bg-blue-700 text-white border-blue-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                {showOnlySurveyCanonical ? '조사표 정본' : '조사표+기타'}
               </button>
               <button
                 type="button"

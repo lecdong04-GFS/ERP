@@ -219,6 +219,7 @@ export interface SheetRowInput {
   historicalMaxBoxes?: number;
   historicalRcvCount?: number;
   minOrderQty?: number;
+  isSurveyCanonical?: boolean;
 }
 
 /** 화면 표시용 기본 소단위 정규화 (예: 캔/통/병/롤/매/개 등은 그대로, box/ea/빈값은 '봉') */
