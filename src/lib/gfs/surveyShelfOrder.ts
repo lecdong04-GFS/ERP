@@ -313,6 +313,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "대상(네트웍스)", code: "30000093", name: "[상온] 쇠고기 실속다시(2kg*6EA)", boxQty: 6, price: 6508 },
     { supplier: "대상(리테일)", code: "30003368", name: "[상온] 쉐프원 두번자른화영당면 (1kg*10ea)", boxQty: 10, price: 4460 },
     { supplier: "대상(리테일)", code: "30003340", name: "[상온] 청정원_매운갈비양념(2kg*8ea)", boxQty: 8, price: 8510 },
+    { supplier: "대상(리테일)", code: "RM-2612-PGALBI", name: "[상온] 청정원_돼지갈비양념(2kg*8ea)", boxQty: 8, price: 8510 },
     { supplier: "대상(리테일)", code: "30003735", name: "[상온]혜자도시락김(소포장)", boxQty: 30, price: 6530 },
     { supplier: "대상(리테일)", code: "50000028", name: "[상온] 청정원)진간장골드(13L)", boxQty: 1, price: 19800 },
     { supplier: "대상(리테일)", code: "50000022", name: "[상온]리치마요네즈/CVS PK(2kg*5pk)", boxQty: 5, price: 6340 },
