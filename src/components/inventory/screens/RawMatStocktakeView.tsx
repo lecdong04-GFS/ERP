@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { InventoryActionBar } from '@/components/inventory/common/InventoryActionBar';
+import { SurveySheetEntryView } from '@/components/inventory/screens/SurveySheetEntryView';
 import { EditableTableWrapper } from '@/components/common/EditableTableWrapper';
 import { exportGridToExcel } from '@/lib/excelExport';
 
@@ -70,6 +71,9 @@ function kstToday(): string {
 }
 
 export const RawMatStocktakeView: React.FC = () => {
+  // ── 화면 모드 ('survey': 신양식 재고조사표 직접 입력 | 'legacy': 기존 장부비교 실사) ──
+  const [entryMode, setEntryMode] = useState<'survey' | 'legacy'>('survey');
+
   // ── 검색 및 필터 상태 ──
   const [stockDate, setStockDate] = useState<string>(() => kstToday());
   const [activeTab, setActiveTab] = useState<string>('전체');
@@ -123,8 +127,9 @@ export const RawMatStocktakeView: React.FC = () => {
   }, [stockDate]);
 
   useEffect(() => {
+    if (entryMode !== 'legacy') return;
     loadStocktakeData();
-  }, [loadStocktakeData]);
+  }, [entryMode, loadStocktakeData]);
 
   // ── 2. 수량 변경 핸들러 (박스/낱개) ──
   const handleBoxChange = (id: number, val: string) => {
@@ -698,8 +703,22 @@ export const RawMatStocktakeView: React.FC = () => {
     },
   ];
 
+  if (entryMode === 'survey') {
+    return <SurveySheetEntryView onSwitchToLegacy={() => setEntryMode('legacy')} />;
+  }
+
   return (
     <div className="flex flex-col h-full w-full bg-[#f1f5f9] select-none text-[12px] font-sans overflow-hidden">
+      <div className="shrink-0 bg-slate-900 text-white px-4 py-1.5 flex items-center justify-between text-[12px]">
+        <span className="font-bold">기존 실사(장부비교) 화면입니다.</span>
+        <button
+          type="button"
+          onClick={() => setEntryMode('survey')}
+          className="px-2.5 py-1 rounded bg-white text-slate-900 font-bold hover:bg-slate-100 cursor-pointer"
+        >
+          신양식 재고조사표 입력으로 돌아가기
+        </button>
+      </div>
       {/* 숨김 엑셀 파일 인풋 */}
       <input
         ref={fileInputRef}

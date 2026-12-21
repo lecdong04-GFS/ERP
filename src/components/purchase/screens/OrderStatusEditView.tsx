@@ -1045,27 +1045,27 @@ export const OrderStatusEditView: React.FC = () => {
               />
             </th>
             <th className={`${singleLine ? 'py-2.5 px-0.5 w-7' : 'py-3 px-2 w-14'} text-center`}>No</th>
-            <th className={`${thPadCls} text-center ${singleLine ? 'w-[94px]' : 'w-28'}`}>발주일자</th>
-            <th className={`${thPadCls} text-center ${singleLine ? 'w-[90px]' : 'w-28'}`}>입고예정</th>
-            <th className={`${thPadCls} text-center ${singleLine ? 'w-[104px]' : 'w-36'}`}>발주번호</th>
-            <th className={`${thPadCls} ${singleLine ? 'w-[108px]' : 'w-40'}`}>거래처명</th>
-            <th className={`${singleLine ? 'py-2.5 px-1.5' : 'py-3 px-4 min-w-[220px]'}`}>품명</th>
-            <th className={`${thPadCls} text-center ${singleLine ? 'w-[80px]' : 'w-28'}`}>규격/단위</th>
-            <th className={`${singleLine ? 'py-2.5 px-1 w-[46px]' : 'py-3 px-2.5 w-20'} text-right`}>입수량</th>
-            <th className={`${thPadCls} text-right bg-blue-50/70 text-blue-900 border-x border-blue-100 ${singleLine ? 'w-[84px]' : 'w-32'}`}>
+            <th className={`${thPadCls} text-center ${singleLine ? 'w-[100px]' : 'w-28'}`}>발주일자</th>
+            <th className={`${thPadCls} text-center ${singleLine ? 'w-[132px]' : 'w-32'}`}>입고예정</th>
+            <th className={`${thPadCls} text-center ${singleLine ? 'w-[116px]' : 'w-36'}`}>발주번호</th>
+            <th className={`${thPadCls} ${singleLine ? 'w-[104px]' : 'w-40'}`}>거래처명</th>
+            <th className={`${singleLine ? 'py-2.5 px-1.5 min-w-[160px]' : 'py-3 px-4 min-w-[220px]'}`}>품명</th>
+            <th className={`${thPadCls} text-center ${singleLine ? 'w-[72px]' : 'w-28'}`}>규격/단위</th>
+            <th className={`${singleLine ? 'py-2.5 px-1 w-[44px]' : 'py-3 px-2.5 w-20'} text-right`}>입수량</th>
+            <th className={`${thPadCls} text-right bg-blue-50/70 text-blue-900 border-x border-blue-100 ${singleLine ? 'w-[80px]' : 'w-32'}`}>
               {singleLine ? '발주박스' : '발주박스수 (✏️)'}
             </th>
-            <th className={`${thPadCls} text-right bg-emerald-50/60 text-emerald-900 border-r border-blue-100 ${singleLine ? 'w-[76px]' : 'w-28'}`}>
+            <th className={`${thPadCls} text-right bg-emerald-50/60 text-emerald-900 border-r border-blue-100 ${singleLine ? 'w-[72px]' : 'w-28'}`}>
               {singleLine ? '봉단가' : '봉단가 (✏️)'}
             </th>
-            <th className={`${thPadCls} text-right bg-blue-50/70 text-blue-900 border-r border-blue-100 ${singleLine ? 'w-[84px]' : 'w-32'}`}>
+            <th className={`${thPadCls} text-right bg-blue-50/70 text-blue-900 border-r border-blue-100 ${singleLine ? 'w-[80px]' : 'w-32'}`}>
               {singleLine ? '박스단가' : '박스단가 (✏️)'}
             </th>
-            <th className={`${thPadCls} text-right ${singleLine ? 'w-[86px]' : 'w-36'}`}>
+            <th className={`${thPadCls} text-right ${singleLine ? 'w-[84px]' : 'w-36'}`}>
               {singleLine ? '발주금액' : '발주금액(합계)'}
             </th>
-            <th className={`${thPadCls} text-center ${singleLine ? 'w-[76px]' : 'w-28'}`}>상태</th>
-            <th className={`${thPadCls} ${singleLine ? 'w-[76px]' : 'min-w-[140px]'}`}>비고(✏️)</th>
+            <th className={`${thPadCls} text-center ${singleLine ? 'w-[68px]' : 'w-28'}`}>상태</th>
+            <th className={`${thPadCls} ${singleLine ? 'w-[72px]' : 'min-w-[140px]'}`}>비고(✏️)</th>
             <th className={`${singleLine ? 'py-2.5 px-0.5 w-8' : 'py-3 px-3 w-16'} text-center`}>삭제</th>
           </tr>
         </thead>
@@ -1139,42 +1139,29 @@ export const OrderStatusEditView: React.FC = () => {
                   </td>
 
                   {/* 발주일자 */}
-                  <td className={`${cellPadCls} text-center font-mono text-slate-600 ${singleLine ? 'whitespace-nowrap' : ''}`}>
-                    {singleLine ? (
-                      <span>
-                        {item.orderDate}
-                        {getWeekdayCharYmd(item.orderDate) && (
-                          <span className="text-[11px] text-slate-400 ml-1">
-                            ({getWeekdayCharYmd(item.orderDate)})
-                          </span>
-                        )}
-                      </span>
-                    ) : (
-                      <>
-                        <div>{item.orderDate}</div>
-                        {getWeekdayCharYmd(item.orderDate) && (
-                          <div className="text-[10.5px] text-slate-400">
-                            ({getWeekdayCharYmd(item.orderDate)})
-                          </div>
-                        )}
-                      </>
+                  <td className={`${cellPadCls} text-center font-mono text-slate-600 overflow-hidden`}>
+                    <div className="leading-tight whitespace-nowrap text-[12px]">{item.orderDate}</div>
+                    {getWeekdayCharYmd(item.orderDate) && (
+                      <div className="text-[10.5px] text-slate-400 leading-tight mt-0.5">
+                        ({getWeekdayCharYmd(item.orderDate)})
+                      </div>
                     )}
                   </td>
 
                   {/* 입고예정일 (클릭하여 즉시 수정) */}
                   <td
-                    className={`${cellPadCls} text-center ${singleLine ? 'whitespace-nowrap' : ''}`}
+                    className={`${cellPadCls} text-center overflow-hidden`}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <div className={singleLine ? 'inline-flex items-center justify-center gap-1' : 'flex flex-col items-center gap-0.5'}>
+                    <div className="flex flex-col items-center gap-0.5 min-w-0">
                       <input
                         type="date"
                         value={item.expectedDeliveryDate || ''}
                         onChange={(e) => handleQuickDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
-                        className="font-mono text-[11.5px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-400 px-1 py-0.5 rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        className="w-full max-w-[122px] font-mono text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-400 px-1 py-0.5 rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 box-border"
                         title={`${item.orderNo} 입고예정일 즉시 변경 (클릭하여 날짜 선택)`}
                       />
-                      <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
+                      <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 whitespace-nowrap leading-tight">
                         {item.expectedDeliveryDate && (
                           <span>({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})</span>
                         )}
@@ -2190,7 +2177,7 @@ export const OrderStatusEditView: React.FC = () => {
             </div>
 
             {/* 팝업 테이블 본문 */}
-            <div className="flex-1 overflow-y-auto overflow-x-hidden bg-white">
+            <div className="flex-1 overflow-auto bg-white">
               {renderOrderItemsTable(popupItems, popupFontSize, true)}
             </div>
 

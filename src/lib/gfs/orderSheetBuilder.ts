@@ -426,6 +426,14 @@ export async function buildOrderSheet(params?: {
 
     const isReplacedSpam =
       name.includes('스팸(340g*20캔)') || (name.includes('스팸') && supplier.includes('튀김실'));
+    const isReplacedRoastedKim =
+      p.id === 298 || (name.includes('구운롤김') && name.includes('600매'));
+    const isReplacedItem = isReplacedSpam || isReplacedRoastedKim;
+    const replacementNote = isReplacedSpam
+      ? '고미트햄(한성) 대체 완료 (스팸 발주 영구 중단)'
+      : isReplacedRoastedKim
+      ? '만전 점보롤김(450매*8롤) 대체 완료 (구운롤김 발주 중단)'
+      : undefined;
     const hasPendingPo = rawBoxes > 0 || directBags > 0;
     const activity = dormantAnalysis ? dormantAnalysis.getInfo(p.id, name) : null;
     // 최근 dormantDays 이내 신규 등록된 신메뉴/신규 자재는 비수주 휴면으로 숨기지 않고 발주 화면에 즉시 노출
@@ -439,8 +447,8 @@ export async function buildOrderSheet(params?: {
       ? activity?.dormantTier || 'dormant'
       : 'active';
     const suppressedSurveyDailyUsage = isDormant && !isBomDriven && surveyDaily > 0 ? surveyDaily : 0;
-    const effectiveDailyUsage = isReplacedSpam || isDormant ? 0 : Number(baseDailyUsage) || 0;
-    const effectiveBoxesBase = isReplacedSpam ? 0 : Math.floor(current / pack);
+    const effectiveDailyUsage = isReplacedItem || isDormant ? 0 : Number(baseDailyUsage) || 0;
+    const effectiveBoxesBase = isReplacedItem ? 0 : Math.floor(current / pack);
     const stockDays = effectiveDailyUsage > 0 ? Math.round((current / effectiveDailyUsage) * 10) / 10 : null;
 
     const histArr = (histRcvByProductId.get(p.id) || []).slice().sort((a, b) => a - b);
@@ -513,8 +521,8 @@ export async function buildOrderSheet(params?: {
           : 0,
       snapAsOfDate: latestSnapDate,
       discontinuedDate: discDate,
-      isReplaced: isReplacedSpam,
-      replacementNote: isReplacedSpam ? '고미트햄(한성) 대체 완료 (스팸 발주 영구 중단)' : undefined,
+      isReplaced: isReplacedItem,
+      replacementNote,
       historicalP80Boxes,
       historicalMaxBoxes,
       historicalRcvCount,

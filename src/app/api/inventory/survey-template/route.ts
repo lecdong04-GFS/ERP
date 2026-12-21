@@ -100,6 +100,7 @@ export async function GET(req: NextRequest) {
     const rawWh = (searchParams.get('warehouse') || '').trim();
     const singleWarehouse: SurveyWarehouse | null = isSurveyWarehouse(rawWh) ? rawWh : null;
     const mode: 'blank' | 'filled' = searchParams.get('mode') === 'filled' ? 'filled' : 'blank';
+    const format: 'xlsx' | 'json' = searchParams.get('format') === 'json' ? 'json' : 'xlsx';
 
     // 1. 기준일 수주 조회 (해당일 수주가 없으면 직전 최신 수주일 자동 폴백)
     let orderDateUsed = dateStr;
@@ -212,6 +213,7 @@ export async function GET(req: NextRequest) {
           productCode: true,
           name: true,
           spec: true,
+          unit: true,
           warehouse: true,
           boxQty: true,
           bomDivisor: true,
@@ -219,6 +221,7 @@ export async function GET(req: NextRequest) {
           bomRoundDigits: true,
           isUsed: true,
           status: true,
+          remark: true,
           partner: { select: { name: true } },
           prices: {
             select: {
@@ -245,7 +248,7 @@ export async function GET(req: NextRequest) {
           select: { snapshotDate: true },
         });
     const snapDateUsed = latestSnapDateRow?.snapshotDate || fallbackSnapDateRow?.snapshotDate || null;
-    const [snapRows, liveInvRows] = await Promise.all([
+    const [snapRows, todaySnapRows, liveInvRows] = await Promise.all([
       snapDateUsed
         ? prisma.inventorySnapshot.findMany({
             where: { snapshotDate: snapDateUsed },
@@ -260,7 +263,22 @@ export async function GET(req: NextRequest) {
             },
           })
         : Promise.resolve([]),
-      mode === 'filled'
+      format === 'json'
+        ? prisma.inventorySnapshot.findMany({
+            where: { snapshotDate: dateStr },
+            select: {
+              productId: true,
+              productName: true,
+              warehouse: true,
+              currentQty: true,
+              boxQty: true,
+              pieceQty: true,
+              expiryDate: true,
+              remark: true,
+            },
+          })
+        : Promise.resolve([]),
+      mode === 'filled' || format === 'json'
         ? prisma.inventory.findMany({
             select: {
               productId: true,
@@ -271,6 +289,14 @@ export async function GET(req: NextRequest) {
           })
         : Promise.resolve([]),
     ]);
+
+    const todaySnapByProdWh = new Map<string, (typeof todaySnapRows)[number]>();
+    const todaySnapByProd = new Map<number, (typeof todaySnapRows)[number]>();
+    for (const s of todaySnapRows) {
+      if (s.productId == null) continue;
+      if (s.warehouse) todaySnapByProdWh.set(`${s.productId}|${s.warehouse}`, s);
+      if (!todaySnapByProd.has(s.productId)) todaySnapByProd.set(s.productId, s);
+    }
 
     const liveInvByProdWh = new Map<string, { qty: number; expiryDate: string }>();
     const liveInvByProd = new Map<number, { qty: number; expiryDate: string }>();
@@ -537,6 +563,15 @@ export async function GET(req: NextRequest) {
           }
         }
 
+        // 활성 대체 품목 없이 매칭된 품목이 '발주제외' 처리된 경우 재고조사표(화면·엑셀)에서 제외
+        if (
+          matched &&
+          matched.status === '발주제외' &&
+          !candidates.some((c) => c.isUsed && !isTerminalProductStatus(c.status))
+        ) {
+          continue;
+        }
+
         const snap =
           (matched ? snapByProdWh.get(`${matched.id}|${wh}`) : undefined) ||
           (matched ? snapByProd.get(matched.id) : undefined) ||
@@ -591,6 +626,74 @@ export async function GET(req: NextRequest) {
       }
 
       itemsByWarehouse[wh] = out;
+    }
+
+    // 6. JSON 응답 (화면 직접 입력용 신양식 재고조사표)
+    if (format === 'json') {
+      const jsonByWarehouse: Record<SurveyWarehouse, any[]> = {
+        부자재: [],
+        냉장1: [],
+        냉장2: [],
+        냉동: [],
+        상온: [],
+      };
+      for (const wh of SURVEY_WAREHOUSES) {
+        const list = itemsByWarehouse[wh] || [];
+        jsonByWarehouse[wh] = list.map((it, idx) => {
+          const matchedProd = it.id > 0 ? productById.get(it.id) : undefined;
+          const liveInv =
+            it.id > 0
+              ? liveInvByProdWh.get(`${it.id}|${wh}`) || liveInvByProd.get(it.id)
+              : undefined;
+          const todaySnap =
+            it.id > 0
+              ? todaySnapByProdWh.get(`${it.id}|${wh}`) || todaySnapByProd.get(it.id)
+              : undefined;
+          return {
+            rowNo: idx + 1,
+            productId: it.id > 0 ? it.id : null,
+            productCode: matchedProd?.productCode || '',
+            unit: matchedProd?.unit || '봉',
+            warehouse: wh,
+            supplier: it.supplier,
+            name: it.name,
+            boxQty: it.boxQty,
+            price: it.price,
+            prevBags: it.prevBags,
+            liveBags: liveInv ? Math.round(liveInv.qty * 100) / 100 : null,
+            savedToday: Boolean(todaySnap),
+            savedBags: todaySnap ? Math.round(Number(todaySnap.currentQty || 0) * 100) / 100 : null,
+            savedBoxes: todaySnap ? Number(todaySnap.boxQty || 0) : null,
+            savedPieces: todaySnap ? Number(todaySnap.pieceQty || 0) : null,
+            expiryDate: todaySnap?.expiryDate || liveInv?.expiryDate || '',
+            remark: todaySnap?.remark || '',
+            replacementNote:
+              matchedProd?.remark && matchedProd.remark.includes('대체')
+                ? matchedProd.remark
+                : it.name.includes('구운롤김') && it.name.includes('600매')
+                  ? '만전 점보롤김(450매*8롤) 대체 완료 (구운롤김 발주 중단)'
+                  : '',
+            orderBoms: it.orderBoms || [],
+            totalOrderBags: it.totalOrderBags || 0,
+            isMatched: it.id > 0,
+          };
+        });
+      }
+      return NextResponse.json(
+        {
+          success: true,
+          data: {
+            dateStr,
+            prevSnapDate: snapDateUsed,
+            hasTodaySnapshot: todaySnapRows.length > 0,
+            todaySnapshotCount: todaySnapRows.length,
+            orderDateUsed,
+            orderTotalQty,
+            itemsByWarehouse: jsonByWarehouse,
+          },
+        },
+        { headers: { 'Cache-Control': 'no-store' } },
+      );
     }
 
     // 6. XLSX 버퍼 생성
