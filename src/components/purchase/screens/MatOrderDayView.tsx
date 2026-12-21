@@ -2387,24 +2387,39 @@ export const MatOrderDayView: React.FC = () => {
     });
   };
 
-  // 바구니 모달 내부 수량 수정
+  // 바구니 모달 내부 수량 수정 (분할 담기 시 다른 차수 합산하여 overrides 동기화)
   const handleUpdateStagedQty = (key: string, rawVal: string | number) => {
     const nextQty = Math.max(1, Math.ceil(Number(rawVal) || 1));
     const entry = stagedOrders[key];
     if (!entry) return;
+    const siblingEntries = getStagedEntriesForRow(stagedOrders, entry.orderDate, entry.rowId);
+    const totalQty =
+      siblingEntries.reduce(
+        (sum, item) => sum + (item.key === key ? nextQty : Number(item.qty) || 0),
+        0
+      ) || nextQty;
     setStagedOrders((prev) => {
       if (!prev[key]) return prev;
       return { ...prev, [key]: { ...prev[key], qty: nextQty } };
     });
     setOverrides((prev) => ({
       ...prev,
-      [entry.orderDate]: { ...(prev[entry.orderDate] || {}), [entry.rowId]: nextQty },
+      [entry.orderDate]: { ...(prev[entry.orderDate] || {}), [entry.rowId]: totalQty },
     }));
   };
 
-  // 바구니 단일 항목 제외
+  // 바구니 단일 항목 제외 (분할 담기 시 남은 차수가 있으면 합계로 overrides 유지)
   const handleRemoveStagedItem = (key: string) => {
     const entry = stagedOrders[key];
+    const remainingEntries = entry
+      ? getStagedEntriesForRow(stagedOrders, entry.orderDate, entry.rowId).filter(
+          (item) => item.key !== key
+        )
+      : [];
+    const remainingTotal = remainingEntries.reduce(
+      (sum, item) => sum + (Number(item.qty) || 0),
+      0
+    );
     setStagedOrders((prev) => {
       if (!prev[key]) return prev;
       const next = { ...prev };
@@ -2413,6 +2428,12 @@ export const MatOrderDayView: React.FC = () => {
     });
     if (entry) {
       setOverrides((prev) => {
+        if (remainingEntries.length > 0 && remainingTotal > 0) {
+          return {
+            ...prev,
+            [entry.orderDate]: { ...(prev[entry.orderDate] || {}), [entry.rowId]: remainingTotal },
+          };
+        }
         if (!prev[entry.orderDate] || prev[entry.orderDate][entry.rowId] === undefined) return prev;
         const copy = { ...prev[entry.orderDate] };
         delete copy[entry.rowId];

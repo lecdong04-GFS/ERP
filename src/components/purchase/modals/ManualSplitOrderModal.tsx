@@ -22,6 +22,11 @@ interface ManualSplitOrderModalProps {
   onApply: (rowId: number, legs: Array<{ deliveryDate: string; qty: number }>) => void;
 }
 
+function nextNonSundayYmd(ymd: string): string {
+  const next = addDaysYmd(ymd, 1);
+  return getWeekdayCharYmd(next) === '일' ? addDaysYmd(next, 1) : next;
+}
+
 export function ManualSplitOrderModal({
   target,
   onClose,
@@ -36,7 +41,7 @@ export function ManualSplitOrderModal({
       return;
     }
     const d1 = target.baseDeliveryDate;
-    const d2 = addDaysYmd(d1, 1);
+    const d2 = nextNonSundayYmd(d1);
     const total = Math.max(2, Math.round(Number(target.currentQty) || 0));
     const first = Math.ceil(total / 2);
     const second = Math.max(1, total - first);
@@ -53,7 +58,7 @@ export function ManualSplitOrderModal({
 
   const handleAddLeg = () => {
     const lastDate = legs.length > 0 ? legs[legs.length - 1].deliveryDate : target.baseDeliveryDate;
-    const nextDate = addDaysYmd(lastDate, 1);
+    const nextDate = nextNonSundayYmd(lastDate);
     const defaultQty = legs.length > 0 ? Math.max(1, legs[legs.length - 1].qty) : 1;
     setLegs((prev) => [...prev, { deliveryDate: nextDate, qty: defaultQty }]);
   };
