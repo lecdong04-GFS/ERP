@@ -5,7 +5,10 @@ import { kstToday } from '@/lib/kst';
 import { CANONICAL_DAILY_REPORTS } from '@/components/production/data/dailyProductionReportData';
 import { isExcludedFromOrder } from '@/lib/gfs/orderCalc';
 import { isTerminalProductStatus } from '@/lib/gfs/productStatus';
-import { getLiveBomUsageMap } from '@/lib/gfs/liveUsage';
+import {
+  getLiveBomUsageMap,
+  BOM_INCOMPLETE_MASTER_DAILY_CODES,
+} from '@/lib/gfs/liveUsage';
 import {
   calcDailyUsageFromParams,
   dedupSalesOrders,
@@ -269,6 +272,7 @@ export async function GET(req: NextRequest) {
       for (const d of header.details) {
         const cp = d.childProduct as any;
         if (!cp || !cp.isUsed) continue;
+        if (cp.productCode && BOM_INCOMPLETE_MASTER_DAILY_CODES.has(String(cp.productCode).trim())) continue;
         if (cp.category === '완성품' || cp.category === '반제품') continue;
         if (isTerminalProductStatus(cp.status)) continue;
         if (isExcludedFromOrder(cp.name, exclusionDate)) continue;

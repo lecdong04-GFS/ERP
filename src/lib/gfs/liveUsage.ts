@@ -48,6 +48,13 @@ export function invalidateLiveUsageCache(): void {
   globalForLiveBomCache.gfsLiveUsageRouteCache?.clear();
 }
 
+// 활성 BOM[1..75]에 본 생산 라인이 없어 GFS나눔밥상 등 소량 1건만 잡히는 품목
+// (실제 마스터/입고 기준 일사용량이 0.1로 덮어써지는 쇼트 사고 방지)
+export const BOM_INCOMPLETE_MASTER_DAILY_CODES = new Set<string>([
+  '30001140', // [상온] 대두유(18L*통) — 실사용 ~16.9통/일 vs GFS나눔밥상 0.1
+  '30003009', // [상온] 평화햅쌀(500kg/포) — 실사용 ~3,238kg/일 vs GFS나눔밥상 0.1
+]);
+
 export const BARCODE_SPLIT_MAP: Record<
   string,
   Array<{ targetCode: string; ratio: number; divisor: number }>
@@ -397,6 +404,7 @@ export async function getLiveBomUsageMap(targetDate?: string, forceRefresh = fal
 
         const cp = d.childProduct as any;
         if (!cp) continue;
+        if (cp.productCode && BOM_INCOMPLETE_MASTER_DAILY_CODES.has(String(cp.productCode).trim())) continue;
         const isBarcodeSource = Boolean(cp.productCode && BARCODE_SPLIT_MAP[cp.productCode]);
         if (!isBarcodeSource) {
           // '발주제외'는 휴면 정리 품목이므로 수주 BOM 소요가 다시 발생하면 자동 복귀할 수 있게 계산 허용
