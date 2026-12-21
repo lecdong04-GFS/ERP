@@ -330,7 +330,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "씨제이제일제당(CJ)", code: "30001140", name: "[상온] 대두유(18L*통)", boxQty: 1, price: 35000 },
     { supplier: "씨제이제일제당(CJ)", code: "30000389", name: "[상온] 스팸(340g*20캔)", boxQty: 20, price: 3150 },
     { supplier: "씨제이제일제당(CJ)", code: "30001710", name: "[상온] 하얀설탕(3kg*6봉)", boxQty: 6, price: 4929 },
-    { supplier: "씨제이제일제당(CJ)", code: "30000179", name: "[상온]해찬들고추장14kg", boxQty: 1, price: 23000 },
+    { supplier: "씨제이제일제당(CJ)", code: "RM-2611-1314", name: "[상온]해찬들고추장14kg", boxQty: 1, price: 49028 },
     { supplier: "오뚜기(리테일)", code: "30003544", name: "[상온] 오뚜기GS마요네즈 (10kg*1ea)", boxQty: 1, price: 26880 },
     { supplier: "오뚜기(리테일)", code: "30003296", name: "[상온] 오쉐프_허니마스타드 드레싱 (2kg*6ea)", boxQty: 6, price: 7150 },
     { supplier: "오뚜기(리테일)", code: "30003365", name: "[상온]이금기_팬더굴소스(스파우트)  PK(2KG)", boxQty: 6, price: 9200 },
