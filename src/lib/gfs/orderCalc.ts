@@ -220,6 +220,19 @@ export interface SheetRowInput {
   historicalRcvCount?: number;
   minOrderQty?: number;
   isSurveyCanonical?: boolean;
+  changeover?: {
+    bucket: 'delete_exclusive' | 'renewal_pending' | 'renewal_phaseout' | 'renewal_keep' | 'shared_change';
+    cutoffDate: string;
+    remainingDays: number;
+    label: string;
+    detail: string;
+    dropPct: number;
+    cancelPoCount: number;
+    cancelPoNos: string[];
+    cancelValue: number;
+    excessValue: number;
+    moqWasteBoxes: number;
+  } | null;
 }
 
 /** 화면 표시용 기본 소단위 정규화 (예: 캔/통/병/롤/매/개 등은 그대로, box/ea/빈값은 '봉') */

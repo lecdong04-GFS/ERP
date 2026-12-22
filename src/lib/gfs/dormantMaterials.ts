@@ -31,6 +31,31 @@ export interface DormantAnalysisResult {
   getInfo: (productId: number, productName: string) => MaterialActivityInfo;
 }
 
+const DORMANT_CACHE_TTL_MS = 120_000;
+const globalForDormantCache = globalThis as unknown as {
+  gfsDormantCache?: Map<string, { value: DormantAnalysisResult; cachedAt: number }>;
+  gfsDormantInflight?: Map<string, Promise<DormantAnalysisResult>>;
+};
+
+function getDormantCache() {
+  if (!globalForDormantCache.gfsDormantCache) {
+    globalForDormantCache.gfsDormantCache = new Map();
+  }
+  return globalForDormantCache.gfsDormantCache;
+}
+
+function getDormantInflight() {
+  if (!globalForDormantCache.gfsDormantInflight) {
+    globalForDormantCache.gfsDormantInflight = new Map();
+  }
+  return globalForDormantCache.gfsDormantInflight;
+}
+
+export function invalidateDormantCache(): void {
+  globalForDormantCache.gfsDormantCache?.clear();
+  globalForDormantCache.gfsDormantInflight?.clear();
+}
+
 function subtractDaysYmd(ymd: string, days: number): string {
   const norm = normalizeDateYmd(ymd);
   if (!norm) return '';
@@ -46,12 +71,43 @@ function subtractDaysYmd(ymd: string, days: number): string {
  */
 export async function analyzeDormantMaterials(
   refDateYmd: string,
-  dormantDaysInput = 14
+  dormantDaysInput = 14,
+  forceRefresh = false
 ): Promise<DormantAnalysisResult> {
   const refDate = normalizeDateYmd(refDateYmd) || new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
   const dormantDays = Number.isFinite(dormantDaysInput)
     ? Math.max(0, Math.min(90, Math.round(dormantDaysInput)))
     : 14;
+  const cacheKey = `${refDate}|${dormantDays}`;
+  const cache = getDormantCache();
+  const inflight = getDormantInflight();
+
+  if (!forceRefresh) {
+    const hit = cache.get(cacheKey);
+    if (hit && Date.now() - hit.cachedAt < DORMANT_CACHE_TTL_MS) {
+      return hit.value;
+    }
+    const existing = inflight.get(cacheKey);
+    if (existing) return existing;
+  }
+
+  const run = analyzeDormantMaterialsUncached(refDate, dormantDays)
+    .then((result) => {
+      cache.set(cacheKey, { value: result, cachedAt: Date.now() });
+      return result;
+    })
+    .finally(() => {
+      inflight.delete(cacheKey);
+    });
+
+  inflight.set(cacheKey, run);
+  return run;
+}
+
+async function analyzeDormantMaterialsUncached(
+  refDate: string,
+  dormantDays: number
+): Promise<DormantAnalysisResult> {
 
   // 조회 범위가 너무 크지 않도록 최소 45일(또는 지정일수+15일) 이내 이력만 조회
   const lookbackDays = Math.max(dormantDays + 15, 45);

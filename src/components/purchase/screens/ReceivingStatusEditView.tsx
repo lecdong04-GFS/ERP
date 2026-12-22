@@ -863,13 +863,14 @@ export const ReceivingStatusEditView: React.FC = () => {
         unit: r.unit || 'box',
         totalQty: r.recvQty,
         shortageQty: r.diffQty < 0 ? Math.abs(r.diffQty) : 0,
-        expiryDate: r.expiryDate,
-        carTemp: r.carTemp,
+        expiryDate: '',
+        carTemp: '',
         markStatus: r.markStatus,
         lookStatus: r.lookStatus,
         carClean: r.carClean,
         totalJudge: r.totalJudge,
         remark: r.partnerName || r.remark,
+        receiveStatus: (r.status === '부분입고' ? 'partial' : 'done') as 'done' | 'partial' | 'pending',
       }));
 
     // 2) 당일 미입고 예정분 (expectedDeliveryDate === targetDate)
@@ -902,6 +903,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         carClean: '',
         totalJudge: '',
         remark: r.partnerName,
+        receiveStatus: 'pending' as 'done' | 'partial' | 'pending',
       }));
 
     // 당일 확정 + 예정 통합 후 거래처명 → 품목명 순 정렬

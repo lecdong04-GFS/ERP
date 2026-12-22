@@ -269,6 +269,7 @@ export interface OrderGuideItem {
   unit?: string;
   boxPrice?: number;
   deliveryDate?: string; // YYYY-MM-DD or MM-DD
+  isConfirmed?: boolean;
 }
 
 export interface OrderMethodGuide {

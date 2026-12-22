@@ -14,7 +14,62 @@ export interface ReceivingLedgerItem {
   carClean?: string;      // 차량청결 ('O' | 'X' | '')
   totalJudge?: string;    // 종합판정 ('O' | 'X' | '적' | '부' | '')
   remark?: string;        // 비고 (공급업체명)
+  carNo?: string;         // 차량번호 (수기 기재용 공란 기본)
+  logisticsGroup?: string; // 합차 물류 그룹명 (선택)
   deviationNote?: string; // 이탈사항 (자동/수기)
+  receiveStatus?: 'done' | 'partial' | 'pending'; // 입고 진행 상태 표시
+}
+
+export interface LogisticsGroupInfo {
+  key: string;
+  label: string;
+  shortTag: string;
+  rank: number;
+}
+
+/**
+ * 거래처명(및 선택적 비고)으로부터 실제 합차(공동배송) 물류 그룹 판별
+ * — 입고관리대장에서 같은 차량으로 실어 오는 업체끼리 자동 묶어 출력하기 위함
+ */
+export function resolveLogisticsGroup(
+  partnerName?: string,
+  partnerRemark?: string
+): LogisticsGroupInfo {
+  const n = String(partnerName || '').replace(/\s+/g, '');
+  const r = String(partnerRemark || '').replace(/\s+/g, '');
+  const both = `${n} ${r}`;
+
+  if (
+    both.includes('네트웍스') ||
+    /더원씨푸드|롯데웰푸드|만전식품|삼성웰스토리|엠아이|이너피스|이레팜|디와이|천안fs|천안FS|한울|현대그린푸드|후레시미트|후레쉬미트|흥선|SG&P|에스지앤피|골드필름|두레|성경|아이투알|정우|케미코/i.test(n)
+  ) {
+    return { key: 'networks', label: '네트웍스(합차)', shortTag: '네트웍스', rank: 1 };
+  }
+  if (
+    both.includes('금행') ||
+    /농심태경|다미푸드텍|동방푸드마스타|일미농수산|제이아이|청학|푸른원/.test(n)
+  ) {
+    return { key: 'geumhaeng', label: '금행물류(합차)', shortTag: '금행', rank: 2 };
+  }
+  if (
+    both.includes('한성물류') ||
+    /한성기업|사조대림|사조오양|씨제이|CJ제일제당|엠디에스/i.test(n)
+  ) {
+    return { key: 'hansung', label: '한성물류(합차)', shortTag: '한성', rank: 3 };
+  }
+  if (
+    both.includes('이우유통') ||
+    /이우유통|매일유업|반찬단지/.test(n)
+  ) {
+    return { key: 'iwoo', label: '이우유통(합차)', shortTag: '이우', rank: 4 };
+  }
+  if (both.includes('진보물류') || /그래도푸드/.test(n)) {
+    return { key: 'jinbo', label: '진보물류', shortTag: '진보', rank: 5 };
+  }
+  if (/대상/.test(n)) {
+    return { key: 'daesang', label: '대상(합차)', shortTag: '대상', rank: 6 };
+  }
+  return { key: `single:${n || 'etc'}`, label: partnerName || '단독', shortTag: '', rank: 7 };
 }
 
 export interface ReceivingLedgerPrintOptions {
@@ -46,6 +101,89 @@ function formatJudgeHtml(judge?: string): string {
   return '적 / 부';
 }
 
+const SPEC_UNIT_RE = '(?:kg|g|ml|l|ea|pk|p|장|매|롤|봉|개입|개|캔|팩|줄|통|병|box|박스|inch|m|mic)';
+
+/**
+ * GFS 품목명에서 뒤에 붙은 규격(중량·입수 등)을 분리해
+ * 원재료명 칸에는 순수 품목명만, 규격 칸에는 규격만 깔끔하게 표시
+ */
+export function splitLedgerNameAndSpec(
+  rawName: string,
+  existingSpec?: string
+): { name: string; spec: string } {
+  const src = String(rawName || '').trim().replace(/\s+/g, ' ');
+  const fbSpec = String(existingSpec || '').trim();
+  if (!src) return { name: '', spec: fbSpec };
+
+  const specParts: string[] = [];
+  let work = src;
+
+  // 1) 괄호 뒤에 배수가 붙는 형태: 예) (5kg)*3 → spec: 5kg*3
+  const mParenMult = work.match(
+    new RegExp(`^(.*?)\\s*\\(([^()]*\\d+\\s*${SPEC_UNIT_RE}[^()]*)\\)\\s*([*xX×]\\s*\\d+\\s*${SPEC_UNIT_RE}?)\\s*$`, 'i')
+  );
+  if (mParenMult && mParenMult[1].trim()) {
+    return {
+      name: mParenMult[1].trim(),
+      spec: `${mParenMult[2].trim()}${mParenMult[3].replace(/\s+/g, '')}`,
+    };
+  }
+
+  // 2) 맨 끝 태그([PP], -리뉴얼, ★ 등) 잠시 보존 후 규격 추출
+  let tailNote = '';
+  const mTail = work.match(/(\s*(?:\[(?:PP|PET|PS|냉동|냉장|상온|실온)\]|-(?:리뉴얼|한성|반찬단지|대림|이우유통|NS유통|금행|변경|저염|고급)|★|\(D-\d+\)))\s*$/i);
+  if (mTail) {
+    tailNote = mTail[1].trim();
+    work = work.slice(0, mTail.index).trim();
+  }
+
+  // 3) 맨 끝 괄호 규격: 예) (10kg*1ea), (100ea*6pk/box), (1.02kg*12ea), (1000장*1롤)
+  const mParen = work.match(
+    new RegExp(`^(.*?)\\s*\\(([^()]*\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}[^()]*)\\)\\s*$`, 'i')
+  );
+  if (mParen && mParen[1].trim()) {
+    work = mParen[1].trim();
+    specParts.unshift(mParen[2].trim());
+  }
+
+  // 4) 괄호 바깥 뒤쪽 수량/규격: 예) 2KG*7팩, 2KG*10개입, 400개입, 500매*12봉, 10kg
+  const mTrail = work.match(
+    new RegExp(
+      `^(.*?)\\s+((?:\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}(?:\\s*[*xX×/]\\s*\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}?)*)|(?:\\d+\\s*개입))\\s*$`,
+      'i'
+    )
+  );
+  if (mTrail && mTrail[1].trim() && !/^\[\S+\]$/.test(mTrail[1].trim())) {
+    work = mTrail[1].trim();
+    specParts.unshift(mTrail[2].trim());
+  }
+
+  if (specParts.length > 0) {
+    const cleanName = tailNote
+      ? tailNote.startsWith('-')
+        ? `${work}${tailNote}`.trim()
+        : `${work} ${tailNote}`.trim()
+      : work;
+    return {
+      name: cleanName,
+      spec: specParts.join(' '),
+    };
+  }
+
+  // 5) 공백 없이 바로 붙은 중량 규격: 예) 더진한고추장돼지불고기2kg, 바싹불고기2kgPK
+  const mCompact = work.match(
+    new RegExp(`^(.*?)(\\d+(?:\\.\\d+)?\\s*(?:kg|g|ml|l))(?:\\s*(pk|p|ea))?\\s*$`, 'i')
+  );
+  if (mCompact && mCompact[1].trim().length >= 3) {
+    return {
+      name: mCompact[1].trim(),
+      spec: `${mCompact[2].trim()}${mCompact[3] ? ` ${mCompact[3].trim()}` : ''}`,
+    };
+  }
+
+  return { name: src, spec: fbSpec };
+}
+
 function formatOx(val?: string): string {
   const v = String(val || '').trim().toUpperCase();
   if (v === 'O') return 'O';
@@ -58,7 +196,17 @@ function formatOx(val?: string): string {
  */
 export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptions): string {
   const rowsPerPage = options.rowsPerPage ?? 13;
-  const items = options.items || [];
+  // 합차(공동배송) 물류 그룹 → 거래처명 → 품목명 순으로 자동 정렬 (같은 차로 오는 업체끼리 연속 배치)
+  const items = [...(options.items || [])].sort((a, b) => {
+    const ga = resolveLogisticsGroup(a.remark, a.logisticsGroup);
+    const gb = resolveLogisticsGroup(b.remark, b.logisticsGroup);
+    return (
+      ga.rank - gb.rank ||
+      ga.key.localeCompare(gb.key, 'ko') ||
+      String(a.remark || '').localeCompare(String(b.remark || ''), 'ko') ||
+      String(a.productName || '').localeCompare(String(b.productName || ''), 'ko')
+    );
+  });
   const writtenDateKo = formatKoreanDateFull(options.writtenDate);
 
   const chunks: ReceivingLedgerItem[][] = [];
@@ -81,6 +229,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
         paddedRows.push(null);
       }
 
+      let prevGroupKey = '';
       const bodyRowsHtml = paddedRows
         .map((r) => {
           if (!r) {
@@ -98,6 +247,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
                 <td class="c"></td>
                 <td class="c"></td>
                 <td class="c">적 / 부</td>
+                <td class="c"></td>
                 <td></td>
               </tr>
             `;
@@ -108,21 +258,45 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
               ? r.shortageQty.toLocaleString()
               : '';
 
+          const statusBadgeHtml =
+            r.receiveStatus === 'done'
+              ? '<span class="st-badge st-done">✓입고</span>'
+              : r.receiveStatus === 'partial'
+              ? '<span class="st-badge st-part">부분</span>'
+              : '';
+          const rowStatusClass =
+            r.receiveStatus === 'done'
+              ? 'row-done'
+              : r.receiveStatus === 'partial'
+              ? 'row-part'
+              : '';
+
+          const grp = resolveLogisticsGroup(r.remark, r.logisticsGroup);
+          const isGroupStart = prevGroupKey !== '' && prevGroupKey !== grp.key;
+          const isFirstRowOfGroup = prevGroupKey !== grp.key;
+          prevGroupKey = grp.key;
+          const lgTagHtml =
+            isFirstRowOfGroup && grp.shortTag
+              ? `<span class="lg-tag lg-${escapeHtml(grp.key)}">${escapeHtml(grp.shortTag)}</span>`
+              : '';
+
+          const split = splitLedgerNameAndSpec(r.productName, r.spec);
           return `
-            <tr class="data-row">
+            <tr class="data-row ${rowStatusClass} ${isGroupStart ? 'group-divider' : ''}">
               <td class="c">${escapeHtml(formatMonthDay(r.orderDate))}</td>
-              <td class="name-cell">${escapeHtml(r.productName)}</td>
-              <td class="spec-cell">${escapeHtml(r.spec || '')}</td>
+              <td class="name-cell" title="${escapeHtml(r.productName)}">${statusBadgeHtml}${escapeHtml(split.name)}</td>
+              <td class="c spec-cell" title="${escapeHtml(split.spec)}">${escapeHtml(split.spec)}</td>
               <td class="c">${escapeHtml(r.unit || 'box')}</td>
               <td class="c qty-cell">${Number(r.totalQty || 0).toLocaleString()}</td>
               <td class="c qty-cell">${escapeHtml(shortageText)}</td>
-              <td class="c mono">${escapeHtml(r.expiryDate || '')}</td>
-              <td class="c mono">${escapeHtml(r.carTemp || '')}</td>
+              <td class="c mono"></td>
+              <td class="c mono"></td>
               <td class="c">${formatOx(r.markStatus)}</td>
               <td class="c">${formatOx(r.lookStatus)}</td>
               <td class="c">${formatOx(r.carClean)}</td>
               <td class="c">${formatJudgeHtml(r.totalJudge)}</td>
-              <td class="c remark-cell">${escapeHtml(r.remark || '')}</td>
+              <td class="c mono">${escapeHtml(r.carNo || '')}</td>
+              <td class="c remark-cell">${lgTagHtml}${escapeHtml(r.remark || '')}</td>
             </tr>
           `;
         })
@@ -235,22 +409,23 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
             </div>
           </div>
 
-          <!-- 본문 13열 테이블 -->
+          <!-- 본문 14열 테이블 -->
           <table class="main-table">
             <thead>
               <tr>
-                <th style="width:6%;">발주일</th>
-                <th style="width:24%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
-                <th style="width:10.5%;">규 격</th>
-                <th style="width:4%;">단위</th>
-                <th style="width:6%;">총입하량</th>
-                <th style="width:6%;">미입하량</th>
-                <th style="width:8.5%;">유통기한</th>
-                <th style="width:5.5%;">차량온도</th>
-                <th style="width:5%;">표시사항</th>
-                <th style="width:5%;">외관상태</th>
-                <th style="width:5%;">차량청결</th>
-                <th style="width:5.5%;">종합판정</th>
+                <th style="width:5.5%;">발주일</th>
+                <th style="width:22%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
+                <th style="width:9.5%;">규 격</th>
+                <th style="width:3.5%;">단위</th>
+                <th style="width:5.5%;">총입하량</th>
+                <th style="width:5.5%;">미입하량</th>
+                <th style="width:7.5%;">유통기한</th>
+                <th style="width:5%;">차량온도</th>
+                <th style="width:4.5%;">표시사항</th>
+                <th style="width:4.5%;">외관상태</th>
+                <th style="width:4.5%;">차량청결</th>
+                <th style="width:5%;">종합판정</th>
+                <th style="width:8.5%;">차량번호</th>
                 <th style="width:9%;">비 고</th>
               </tr>
             </thead>
@@ -533,6 +708,70 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     .main-table tbody tr:nth-child(even) td {
       background: #f8fafc;
     }
+    .main-table tbody tr.row-done td {
+      background: #ecfdf5 !important;
+    }
+    .main-table tbody tr.row-part td {
+      background: #fffbeb !important;
+    }
+    .st-badge {
+      display: inline-block;
+      font-size: 8px;
+      font-weight: 900;
+      padding: 0.5px 4px;
+      border-radius: 3px;
+      margin-right: 4px;
+      vertical-align: middle;
+      line-height: 1.3;
+      letter-spacing: -0.2px;
+    }
+    .st-done {
+      background: #059669;
+      color: #fff;
+      border: 0.75px solid #047857;
+    }
+    .st-part {
+      background: #d97706;
+      color: #fff;
+      border: 0.75px solid #b45309;
+    }
+    .st-wait {
+      background: #fff;
+      color: #475569;
+      border: 0.75px solid #94a3b8;
+    }
+    .meta-status {
+      background: #f1f5f9;
+      border: 0.75px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 1px 7px;
+      font-size: 9.5px;
+    }
+    .st-txt-done { color: #047857; }
+    .st-txt-part { color: #b45309; }
+    .st-txt-wait { color: #475569; }
+    .main-table tbody tr.group-divider td {
+      border-top: 2px solid #0f172a !important;
+    }
+    .lg-tag {
+      display: inline-block;
+      font-size: 7.5px;
+      font-weight: 900;
+      padding: 0 3px;
+      border-radius: 2px;
+      margin-right: 3px;
+      vertical-align: middle;
+      line-height: 1.25;
+      border: 0.6px solid #64748b;
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    .lg-networks { background: #dbeafe; border-color: #3b82f6; color: #1e3a8a; }
+    .lg-geumhaeng { background: #fef3c7; border-color: #d97706; color: #78350f; }
+    .lg-hansung { background: #e0e7ff; border-color: #6366f1; color: #312e81; }
+    .lg-iwoo { background: #dcfce7; border-color: #16a34a; color: #14532d; }
+    .lg-jinbo { background: #f3e8ff; border-color: #9333ea; color: #581c87; }
+    .lg-daesang { background: #ffe4e6; border-color: #e11d48; color: #881337; }
 
     /* 하단 이탈사항 표 (정확히 33mm: 헤더 7mm + 4행 × 6.5mm) */
     .dev-table {
@@ -557,7 +796,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     .qty-cell { font-variant-numeric: tabular-nums; font-weight: 700; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
     .name-cell { font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .spec-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .spec-cell { text-align: center; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .remark-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .judge-selected { font-weight: 900; color: #047857; text-decoration: underline; }

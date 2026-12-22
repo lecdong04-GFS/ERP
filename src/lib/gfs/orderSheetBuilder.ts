@@ -6,6 +6,7 @@ import { getExcelSheetOrderIndex } from '@/lib/gfs/excelOrderSequence';
 import { CANONICAL_SURVEY_ITEMS, SURVEY_WAREHOUSES } from '@/lib/gfs/surveyShelfOrder';
 import { getLiveBomUsageMap, LiveBomUsageMap } from '@/lib/gfs/liveUsage';
 import { analyzeDormantMaterials, DormantAnalysisResult } from '@/lib/gfs/dormantMaterials';
+import { getOrderSheetChangeoverMap, type OrderSheetChangeoverMeta } from '@/lib/gfs/menuChangeover';
 import { pickLatestValidPrice, normalizeDateYmd } from '@/lib/gfs/bomMatch';
 import { isTerminalProductStatus } from '@/lib/gfs/productStatus';
 import {
@@ -65,8 +66,8 @@ export async function buildOrderSheet(params?: {
     ? new Date(histCutoffMs).toISOString().slice(0, 10)
     : '';
 
-  // 1 & 2. 품목 마스터 + 실시간 BOM + 휴면분석 + 기발주 PO + 최근 35일 입고이력 동시 병렬 조회
-  const [productsOutcome, bomOutcome, dormantOutcome, pendingOutcome, recentRcvsOutcome] =
+  // 1 & 2. 품목 마스터 + 실시간 BOM + 휴면분석 + 기발주 PO + 최근 35일 입고이력 + 메뉴전환 오버레이 동시 병렬 조회
+  const [productsOutcome, bomOutcome, dormantOutcome, pendingOutcome, recentRcvsOutcome, changeoverOutcome] =
     await Promise.allSettled([
       prisma.product.findMany({
         where: {
@@ -124,6 +125,7 @@ export async function buildOrderSheet(params?: {
           receiving: { select: { receivingDate: true } },
         },
       }),
+      getOrderSheetChangeoverMap(checkDate),
     ]);
 
   if (productsOutcome.status !== 'fulfilled') {
@@ -147,6 +149,8 @@ export async function buildOrderSheet(params?: {
       `비수주·휴면 재고 교차 분석 실패(전체 표시): ${dormantOutcome.reason?.message || dormantOutcome.reason}`
     );
   }
+  const changeoverMap: Map<number, OrderSheetChangeoverMeta> =
+    changeoverOutcome.status === 'fulfilled' ? changeoverOutcome.value : new Map();
 
   // 3. DB에서 현재 미입고 상태인 '기발주(Pending PO)' 내역 실시간 일괄 조회
   type PendingPoDetailItem = {
@@ -450,6 +454,22 @@ export async function buildOrderSheet(params?: {
     const effectiveBoxesBase = isReplacedItem ? 0 : Math.floor(current / pack);
     const stockDays = effectiveDailyUsage > 0 ? Math.round((current / effectiveDailyUsage) * 10) / 10 : null;
 
+    // 메뉴 전환/단종 오버레이 적용 (리뉴얼 미확인은 발주량 변경 없이 경고 배지만 부착!)
+    const co = changeoverMap.get(p.id) || null;
+    let adjustedTargetDays = targetDays;
+    if (co && !isReplacedItem && !isDormant && targetDays > 0) {
+      if (co.bucket === 'delete_exclusive' || co.bucket === 'renewal_phaseout') {
+        adjustedTargetDays = Math.min(targetDays, Math.max(0, co.remainingDays));
+      } else if (co.bucket === 'shared_change' && co.dropPct > 0) {
+        const preDays = Math.min(targetDays, Math.max(0, co.remainingDays));
+        const postDays = Math.max(0, targetDays - preDays);
+        if (postDays > 0) {
+          const keepRatio = Math.max(0, 1 - co.dropPct / 100);
+          adjustedTargetDays = Math.round((preDays + postDays * keepRatio) * 10) / 10;
+        }
+      }
+    }
+
     const histArr = (histRcvByProductId.get(p.id) || []).slice().sort((a, b) => a - b);
     const historicalRcvCount = histArr.length;
     const historicalP80Boxes =
@@ -468,8 +488,24 @@ export async function buildOrderSheet(params?: {
       boxesBase: effectiveBoxesBase,
       packUnit: pack,
       packUnitAudit: pack,
-      days: targetDays,
-      targetOrderDays: targetDays,
+      days: adjustedTargetDays,
+      targetOrderDays: adjustedTargetDays,
+      baseTargetOrderDays: targetDays,
+      changeover: co
+        ? {
+            bucket: co.bucket,
+            cutoffDate: co.cutoffDate,
+            remainingDays: co.remainingDays,
+            label: co.label,
+            detail: co.detail,
+            dropPct: co.dropPct,
+            cancelPoCount: co.cancelPoCount,
+            cancelPoNos: co.cancelPoNos,
+            cancelValue: co.cancelValue,
+            excessValue: co.excessValue,
+            moqWasteBoxes: co.moqWasteBoxes,
+          }
+        : null,
       dailyUsage: effectiveDailyUsage,
       isBomDriven,
       usageSource: isBomDriven ? 'BOM실시간' : '기준소진량',

@@ -7,6 +7,7 @@ import { ReceivingStatusEditView } from './screens/ReceivingStatusEditView';
 import { ExpiryStatusView } from './screens/ExpiryStatusView';
 import { MatReqPrintView } from './screens/MatReqPrintView';
 import { MatOrderDayView } from './screens/MatOrderDayView';
+import { MenuChangeoverView } from './screens/MenuChangeoverView';
 import { OrderStatusEditView } from './screens/OrderStatusEditView';
 import { ErpWorkspace } from '../common/ErpWorkspace';
 
@@ -27,6 +28,8 @@ export const PurchaseScreenRouter: React.FC<PurchaseScreenRouterProps> = ({ tab 
     case 'pur-mat-order-day':
     case 'pur-gfs-smart-order': // 자재발주(요일별)로 일원화 (구버전 탭 자동 승계)
       return <MatOrderDayView />;
+    case 'pur-menu-changeover':
+      return <MenuChangeoverView />;
     case 'pur-order-status-edit':
       return <OrderStatusEditView />;
     default:

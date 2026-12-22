@@ -67,7 +67,7 @@ function fmtDeliveryMmDd(raw?: string): string {
 
 export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose }: Props) {
   const [channelTab, setChannelTab] = useState<'ALL' | OrderChannelKind>('ALL');
-  const [onlyConfirmed, setOnlyConfirmed] = useState(false);
+  const [onlyConfirmed, setOnlyConfirmed] = useState(true);
   const [selectedSupplierName, setSelectedSupplierName] = useState<string | null>(null);
   const [issuer, setIssuer] = useState<string>('하진연');
   const [showPrice, setShowPrice] = useState<boolean>(false);
@@ -80,6 +80,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
 
   useEffect(() => {
     if (!isOpen) return;
+    setOnlyConfirmed(true);
     try {
       const savedSent = window.localStorage.getItem(storageKey);
       setSentMap(savedSent ? JSON.parse(savedSent) : {});
@@ -131,7 +132,14 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
   };
 
   const scopedSuppliers = useMemo(() => {
-    return onlyConfirmed ? suppliers.filter((s) => s.isConfirmed) : suppliers;
+    if (!onlyConfirmed) return suppliers;
+    return suppliers
+      .filter((s) => s.isConfirmed)
+      .map((s) => ({
+        ...s,
+        items: s.items.filter((it) => it.isConfirmed !== false),
+      }))
+      .filter((s) => s.items.length > 0);
   }, [suppliers, onlyConfirmed]);
 
   const visibleSuppliers = useMemo(() => {
@@ -317,7 +325,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
                 onChange={(e) => setOnlyConfirmed(e.target.checked)}
                 className="w-3.5 h-3.5 rounded border-slate-300 cursor-pointer"
               />
-              확정·바구니만
+              오늘 확정·바구니만
             </label>
           </div>
 

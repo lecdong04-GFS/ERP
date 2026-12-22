@@ -29,6 +29,7 @@ export const MENU_CATEGORIES: MenuCategory[] = [
     title: '매입관리',
     items: [
       { id: 'pur-mat-order-day', title: '자재발주(요일별)', categoryId: 'purchase', categoryName: '매입관리', badge: '스마트' },
+      { id: 'pur-menu-changeover', title: '메뉴전환/단종발주', categoryId: 'purchase', categoryName: '매입관리', badge: '전환' },
       { id: 'pur-order-print', title: '발주서출력', categoryId: 'purchase', categoryName: '매입관리' },
       { id: 'pur-mat-req-print', title: '자재소요량출력(GSR)', categoryId: 'purchase', categoryName: '매입관리' },
       { id: 'pur-order-status-edit', title: '발주현황/수정', categoryId: 'purchase', categoryName: '매입관리' },

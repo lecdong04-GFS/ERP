@@ -33,7 +33,12 @@ export interface LiveBomUsageMap {
 const LIVE_BOM_CACHE_TTL_MS = 60_000;
 const globalForLiveBomCache = globalThis as unknown as {
   gfsLiveBomUsageCache?: Map<string, { value: LiveBomUsageMap; cachedAt: number }>;
+  gfsLiveBomUsageInflight?: Map<string, Promise<LiveBomUsageMap>>;
   gfsLiveUsageRouteCache?: Map<string, { payload: any; cachedAt: number }>;
+  gfsChangeoverPlanCache?: Map<string, unknown>;
+  gfsChangeoverPlanInflight?: Map<string, unknown>;
+  gfsDormantCache?: Map<string, unknown>;
+  gfsDormantInflight?: Map<string, unknown>;
 };
 
 function getLiveBomCache() {
@@ -43,9 +48,21 @@ function getLiveBomCache() {
   return globalForLiveBomCache.gfsLiveBomUsageCache;
 }
 
+function getLiveBomInflight() {
+  if (!globalForLiveBomCache.gfsLiveBomUsageInflight) {
+    globalForLiveBomCache.gfsLiveBomUsageInflight = new Map();
+  }
+  return globalForLiveBomCache.gfsLiveBomUsageInflight;
+}
+
 export function invalidateLiveUsageCache(): void {
   getLiveBomCache().clear();
+  globalForLiveBomCache.gfsLiveBomUsageInflight?.clear();
   globalForLiveBomCache.gfsLiveUsageRouteCache?.clear();
+  globalForLiveBomCache.gfsChangeoverPlanCache?.clear();
+  globalForLiveBomCache.gfsChangeoverPlanInflight?.clear();
+  globalForLiveBomCache.gfsDormantCache?.clear();
+  globalForLiveBomCache.gfsDormantInflight?.clear();
 }
 
 // 활성 BOM[1..75]에 본 생산 라인이 없어 GFS나눔밥상 등 소량 1건만 잡히는 품목
@@ -83,12 +100,33 @@ export async function getLiveBomUsageMap(targetDate?: string, forceRefresh = fal
   const exclusionDate = targetDate || kstToday();
   const cacheKey = targetDate || '__LATEST__';
   const cache = getLiveBomCache();
+  const inflight = getLiveBomInflight();
   if (!forceRefresh) {
     const hit = cache.get(cacheKey);
     if (hit && Date.now() - hit.cachedAt < LIVE_BOM_CACHE_TTL_MS) {
       return hit.value;
     }
+    const existing = inflight.get(cacheKey);
+    if (existing) return existing;
   }
+
+  const run = getLiveBomUsageMapUncached(targetDate, exclusionDate)
+    .then((result) => {
+      cache.set(cacheKey, { value: result, cachedAt: Date.now() });
+      return result;
+    })
+    .finally(() => {
+      inflight.delete(cacheKey);
+    });
+
+  inflight.set(cacheKey, run);
+  return run;
+}
+
+async function getLiveBomUsageMapUncached(
+  targetDate: string | undefined,
+  exclusionDate: string
+): Promise<LiveBomUsageMap> {
 
   const resolveLatestOrderDate = async (lteDate?: string) => {
     if (lteDate) {
@@ -582,6 +620,5 @@ export async function getLiveBomUsageMap(targetDate?: string, forceRefresh = fal
     orderCount: uniqueOrders.length,
     menuCount: distinctMenus.size || demandByKey.size,
   };
-  cache.set(cacheKey, { value: result, cachedAt: Date.now() });
   return result;
 }

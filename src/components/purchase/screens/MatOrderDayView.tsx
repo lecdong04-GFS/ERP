@@ -740,6 +740,7 @@ export const MatOrderDayView: React.FC = () => {
             partnerContact: r.partnerContact || '',
             isReplaced: Boolean(r.isReplaced),
             replacementNote: r.replacementNote || '',
+            changeover: r.changeover || null,
             consumedSinceSnap: Number(r.consumedSinceSnap) || 0,
             snapAsOfDate: r.snapAsOfDate || '',
             isSurveyCanonical: r.isSurveyCanonical !== false,
@@ -5594,6 +5595,30 @@ export const MatOrderDayView: React.FC = () => {
                                   refDate={currentDayDate || orderDate}
                                   compact
                                 />
+                                {r.changeover && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const mi = getMenuItemById('pur-menu-changeover');
+                                      if (mi) openTab(mi);
+                                    }}
+                                    title={`${r.changeover.detail}${r.changeover.cancelPoNos.length ? ` (${r.changeover.cancelPoNos.join(', ')})` : ''} — 클릭하여 메뉴전환/단종발주 열기`}
+                                    className={`inline-flex items-center gap-0.5 text-[10.5px] 2xl:text-[11px] font-black px-1.5 py-0.5 rounded-full border whitespace-nowrap cursor-pointer transition-opacity hover:opacity-80 ${
+                                      r.changeover.bucket === 'delete_exclusive'
+                                        ? 'bg-rose-100 text-rose-800 border-rose-300'
+                                        : r.changeover.bucket === 'renewal_phaseout'
+                                        ? 'bg-orange-100 text-orange-800 border-orange-300'
+                                        : r.changeover.bucket === 'renewal_pending'
+                                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                        : r.changeover.bucket === 'renewal_keep'
+                                        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                        : 'bg-sky-100 text-sky-800 border-sky-300'
+                                    }`}
+                                  >
+                                    {r.changeover.label}
+                                  </button>
+                                )}
                                 {m.cautionLabel && (
                                   <span className="inline-flex items-center gap-0.5 text-[10.5px] 2xl:text-[11px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 shadow-xs whitespace-nowrap">
                                     {m.cautionLabel}
@@ -7974,6 +7999,7 @@ export const MatOrderDayView: React.FC = () => {
               unit: 'box',
               boxPrice: m.boxPrice,
               deliveryDate,
+              isConfirmed,
             };
             const existing = bySupplier.get(r.supplier);
             if (existing) {
