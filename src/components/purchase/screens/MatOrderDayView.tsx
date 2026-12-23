@@ -91,6 +91,7 @@ import {
   ExpectedOrderBriefingPanel,
   type BriefingRowSource,
 } from '@/components/purchase/modals/ExpectedOrderBriefingPanel';
+import { EasyOrderBoard } from '@/components/purchase/components/EasyOrderBoard';
 import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
 import {
   simulateItemInventory,
@@ -328,8 +329,8 @@ export const MatOrderDayView: React.FC = () => {
 
   // ── 상단 메인 모드 (발주 vs 입고검수) ──
   const [mainMode, setMainMode] = useState<'order' | 'inbound'>('order');
-  // ── 발주 보기 모드 (예상발주 브리핑 3단분류 vs 전체 발주시트) ──
-  const [orderViewMode, setOrderViewMode] = useState<'briefing' | 'sheet'>('briefing');
+  // ── 발주 보기 모드 (간편 발주 / 예상발주 브리핑 / 전체 발주시트) ──
+  const [orderViewMode, setOrderViewMode] = useState<'easy' | 'briefing' | 'sheet'>('briefing');
 
   // ── 발주 제어 전략 모드 (⚡타이트 / ⚖️표준 / 🛡️보수적 안전) ──
   // 기본값은 항상 'standard'로 두어 품목 마스터(DB)의 확보일수를 그대로 반영
@@ -3834,8 +3835,25 @@ export const MatOrderDayView: React.FC = () => {
             자재발주
           </h1>
 
-          {/* 2개 메인 모드 탭 (발주 vs 입고검수) */}
+          {/* 메인 모드 탭 (간편 발주 / 브리핑 / 전체 시트 / 입고검수) */}
           <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200 text-[13px]">
+            <button
+              type="button"
+              onClick={() => {
+                setMainMode('order');
+                setOrderViewMode('easy');
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-black transition cursor-pointer whitespace-nowrap ${
+                mainMode === 'order' && orderViewMode === 'easy'
+                  ? 'bg-blue-700 text-white shadow-2xs'
+                  : 'text-blue-700 hover:text-blue-900 hover:bg-white'
+              }`}
+              title="처음 보는 분도 마감시간순으로 체크만 하면 되는 간편 발주 화면"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>간편 발주</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -5394,7 +5412,37 @@ export const MatOrderDayView: React.FC = () => {
             </div>
           </div>
         )}
-        {mainMode === 'order' && orderViewMode === 'briefing' ? (
+        {mainMode === 'order' && orderViewMode === 'easy' ? (
+          <div className="flex-1 min-h-0 overflow-auto p-3 bg-slate-50/70">
+            <EasyOrderBoard
+              currentDayDate={currentDayDate}
+              nowKstMinutes={nowKstMinutes}
+              items={briefingSources}
+              onChangeBoxes={(rowId, nextBoxes) => {
+                setOverrides((prev) => ({
+                  ...prev,
+                  [currentDayDate]: {
+                    ...(prev[currentDayDate] || {}),
+                    [rowId]: nextBoxes,
+                  },
+                }));
+              }}
+              onOpenSupplierSheet={(supplier) => {
+                setSupplierFilter(supplier);
+                setOrderViewMode('sheet');
+              }}
+              onOpenOrderGuide={(supplier, info, partnerEmail) => {
+                setOrderGuideTarget({ supplier, info, partnerEmail });
+                setGuideCopied(false);
+              }}
+              onOpenSimulation={(row) => setSimTargetRowId(row.id)}
+              onOpenChangeoverBoard={() => {
+                const mi = getMenuItemById('pur-menu-changeover');
+                if (mi) openTab(mi);
+              }}
+            />
+          </div>
+        ) : mainMode === 'order' && orderViewMode === 'briefing' ? (
           <div className="flex-1 min-h-0 overflow-auto p-3">
             <ExpectedOrderBriefingPanel
               currentDayDate={currentDayDate}
