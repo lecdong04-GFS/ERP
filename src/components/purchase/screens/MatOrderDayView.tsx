@@ -351,6 +351,7 @@ export const MatOrderDayView: React.FC = () => {
   const [showOnlySurveyCanonical, setShowOnlySurveyCanonical] = useState<boolean>(true);
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
   const [showOnlySimShortage, setShowOnlySimShortage] = useState<boolean>(false);
+  const [showOnlyChangeover, setShowOnlyChangeover] = useState<boolean>(false);
   const [simStripMode, setSimStripMode] = useState<'all' | 'risk' | 'off'>('all');
   const [sortMode, setSortMode] = useState<'urgency' | 'cutoff' | 'default'>('default');
   const [cutoffSlotFilter, setCutoffSlotFilter] = useState<CutoffSlotKey>('all');
@@ -597,37 +598,90 @@ export const MatOrderDayView: React.FC = () => {
     return map;
   }, [weekConfirmedPoList]);
 
-  // 요일(YYYY-MM-DD) × 품목별 기확정 수량·전표번호 맵 (당일 확정 품목은 추가 추천 0b 고정)
+  // 요일(YYYY-MM-DD) × 품목별 기확정 수량·납기 레그·전표번호 맵 (당일 확정 품목은 추가 추천 0b 고정)
   const confirmedProductMapByDate = useMemo(() => {
-    type DayConfirmEntry = { boxes: number; orderNos: string[] };
+    type DayConfirmLeg = { deliveryDate: string; boxes: number; orderNos: string[] };
+    type DayConfirmEntry = {
+      boxes: number;
+      totalBoxes: number;
+      primaryDeliveryDate: string;
+      orderNos: string[];
+      legs: DayConfirmLeg[];
+    };
+    type MutableDayEntry = {
+      totalBoxes: number;
+      orderNos: string[];
+      legsByDeliv: Map<string, DayConfirmLeg>;
+    };
     const map = new Map<
       string,
       { byProductId: Map<number, DayConfirmEntry>; byName: Map<string, DayConfirmEntry> }
     >();
-    const addEntry = (bucket: Map<any, DayConfirmEntry>, key: any, boxes: number, orderNo: string) => {
-      const prev = bucket.get(key) || { boxes: 0, orderNos: [] };
-      prev.boxes += boxes;
+    const rawMap = new Map<
+      string,
+      { byProductId: Map<number, MutableDayEntry>; byName: Map<string, MutableDayEntry> }
+    >();
+    const addEntry = (
+      bucket: Map<any, MutableDayEntry>,
+      key: any,
+      boxes: number,
+      orderNo: string,
+      deliveryDate: string
+    ) => {
+      const prev = bucket.get(key) || {
+        totalBoxes: 0,
+        orderNos: [],
+        legsByDeliv: new Map<string, DayConfirmLeg>(),
+      };
+      prev.totalBoxes += boxes;
       if (orderNo && !prev.orderNos.includes(orderNo)) prev.orderNos.push(orderNo);
+      const legKey = deliveryDate || '';
+      const leg = prev.legsByDeliv.get(legKey) || { deliveryDate: legKey, boxes: 0, orderNos: [] };
+      leg.boxes += boxes;
+      if (orderNo && !leg.orderNos.includes(orderNo)) leg.orderNos.push(orderNo);
+      prev.legsByDeliv.set(legKey, leg);
       bucket.set(key, prev);
+    };
+    const finalize = (m: MutableDayEntry): DayConfirmEntry => {
+      const legs = Array.from(m.legsByDeliv.values()).sort((a, b) =>
+        (a.deliveryDate || '9999-99-99').localeCompare(b.deliveryDate || '9999-99-99')
+      );
+      const primary = legs[0];
+      return {
+        boxes: primary ? primary.boxes : m.totalBoxes,
+        totalBoxes: m.totalBoxes,
+        primaryDeliveryDate: primary?.deliveryDate || '',
+        orderNos: m.orderNos,
+        legs,
+      };
     };
     weekConfirmedPoList.forEach((po) => {
       const dStr = String(po.orderDate || '').slice(0, 10);
       if (!dStr) return;
-      let dayMap = map.get(dStr);
-      if (!dayMap) {
-        dayMap = { byProductId: new Map(), byName: new Map() };
-        map.set(dStr, dayMap);
+      const delivStr = String(po.deliveryDate || '').slice(0, 10);
+      let dayRaw = rawMap.get(dStr);
+      if (!dayRaw) {
+        dayRaw = { byProductId: new Map(), byName: new Map() };
+        rawMap.set(dStr, dayRaw);
       }
       const orderNo = po.orderNo || '';
       (po.details || []).forEach((d: any) => {
         const qty = Number(d.orderQty) || 0;
         const pid = Number(d.productId) || 0;
-        if (pid > 0) addEntry(dayMap!.byProductId, pid, qty, orderNo);
+        const itemDeliv = String(d.deliveryDate || '').slice(0, 10) || delivStr;
+        if (pid > 0) addEntry(dayRaw!.byProductId, pid, qty, orderNo, itemDeliv);
         const nm = String(d.productName || d.product?.name || '')
           .trim()
           .toLowerCase();
-        if (nm) addEntry(dayMap!.byName, nm, qty, orderNo);
+        if (nm) addEntry(dayRaw!.byName, nm, qty, orderNo, itemDeliv);
       });
+    });
+    rawMap.forEach((dayRaw, dStr) => {
+      const byProductId = new Map<number, DayConfirmEntry>();
+      const byName = new Map<string, DayConfirmEntry>();
+      dayRaw.byProductId.forEach((v, k) => byProductId.set(k, finalize(v)));
+      dayRaw.byName.forEach((v, k) => byName.set(k, finalize(v)));
+      map.set(dStr, { byProductId, byName });
     });
     return map;
   }, [weekConfirmedPoList]);
@@ -1144,6 +1198,102 @@ export const MatOrderDayView: React.FC = () => {
           minTodayBoxes > 0 ? { dow: targetDayIdx, boxes: minTodayBoxes } : undefined,
       });
       const targetDayConfirm = getRowDayConfirmStatus(targetDayDate, r);
+      const confirmedTodayLegs = targetDayConfirm?.legs || [];
+      const confirmedPrimaryDeliveryDate = targetDayConfirm?.primaryDeliveryDate || '';
+
+      // 분할 발주 현황 집계: 발주일(orderDate) 기준으로 그룹핑 (현재 탭 발주분 + 같은 주차/향후 예정 미입고)
+      // (과거 지난주 미입고 지연분은 '분할'로 오인되지 않도록 제외)
+      const splitLegMap = new Map<
+        string,
+        {
+          orderDate: string;
+          boxes: number;
+          orderNos: string[];
+          deliveryDates: string[];
+          isCurrent: boolean;
+        }
+      >();
+      const seenDetailKeys = new Set<string>();
+      const pushSplitOrderLeg = (
+        orderNo: string,
+        orderDate: string,
+        deliveryDate: string,
+        boxes: number,
+        isCurrent: boolean
+      ) => {
+        if (boxes <= 0) return;
+        const od = orderDate || '';
+        const dd = deliveryDate || '';
+        const dedupKey = `${orderNo}::${dd}`;
+        if (orderNo && seenDetailKeys.has(dedupKey)) {
+          if (isCurrent) {
+            const existing = splitLegMap.get(od);
+            if (existing) existing.isCurrent = true;
+          }
+          return;
+        }
+        if (orderNo) seenDetailKeys.add(dedupKey);
+        const cur = splitLegMap.get(od) || {
+          orderDate: od,
+          boxes: 0,
+          orderNos: [],
+          deliveryDates: [],
+          isCurrent: false,
+        };
+        cur.boxes += boxes;
+        if (orderNo && !cur.orderNos.includes(orderNo)) cur.orderNos.push(orderNo);
+        if (dd && !cur.deliveryDates.includes(dd)) cur.deliveryDates.push(dd);
+        if (isCurrent) cur.isCurrent = true;
+        splitLegMap.set(od, cur);
+      };
+
+      for (const leg of confirmedTodayLegs) {
+        if (leg.orderNos.length > 0) {
+          for (const ono of leg.orderNos) {
+            if (ono) seenDetailKeys.add(`${ono}::${leg.deliveryDate || ''}`);
+          }
+        }
+        const cur = splitLegMap.get(targetDayDate) || {
+          orderDate: targetDayDate,
+          boxes: 0,
+          orderNos: [],
+          deliveryDates: [],
+          isCurrent: false,
+        };
+        cur.boxes += leg.boxes;
+        for (const ono of leg.orderNos) {
+          if (ono && !cur.orderNos.includes(ono)) cur.orderNos.push(ono);
+        }
+        if (leg.deliveryDate && !cur.deliveryDates.includes(leg.deliveryDate)) {
+          cur.deliveryDates.push(leg.deliveryDate);
+        }
+        cur.isCurrent = true;
+        splitLegMap.set(targetDayDate, cur);
+      }
+
+      const weekStartYmd = weekDates[0] || '';
+      const weekEndYmd = weekDates[6] || '';
+      for (const pd of r.pendingDetails || []) {
+        const pdOrderDate = String(pd.orderDate || '').slice(0, 10);
+        const pdDelivDate = String(pd.deliveryDate || '').slice(0, 10);
+        const pdQty = Number(pd.orderQty) || Number(pd.remainQty) || 0;
+        const inScope =
+          Boolean(pdOrderDate) &&
+          ((pdOrderDate >= weekStartYmd && pdOrderDate <= weekEndYmd) ||
+            pdOrderDate >= targetDayDate);
+        if (!inScope) continue;
+        pushSplitOrderLeg(
+          pd.orderNo || '',
+          pdOrderDate,
+          pdDelivDate,
+          pdQty,
+          pdOrderDate === targetDayDate
+        );
+      }
+
+      const splitScheduleLegs = Array.from(splitLegMap.values()).sort((a, b) =>
+        (a.orderDate || '9999-99-99').localeCompare(b.orderDate || '9999-99-99')
+      );
       const boxPrice = calcBoxPrice(r.bagPrice, pack);
 
       return {
@@ -1170,7 +1320,11 @@ export const MatOrderDayView: React.FC = () => {
         targetDayDate,
         isConfirmedOnTargetDay: Boolean(targetDayConfirm),
         confirmedTodayBoxes: targetDayConfirm?.boxes || 0,
+        confirmedTodayTotalBoxes: targetDayConfirm?.totalBoxes || 0,
+        confirmedPrimaryDeliveryDate,
+        confirmedTodayLegs,
         confirmedTodayOrderNos: targetDayConfirm?.orderNos || [],
+        splitScheduleLegs,
         autoDayQty: isPastScheduledDeletion ? 0 : week[targetDayIdx] || 0,
       };
     },
@@ -1606,6 +1760,44 @@ export const MatOrderDayView: React.FC = () => {
     return counts;
   }, [baseDayRows, nowKstMinutes]);
 
+  const changeoverSummary = useMemo(() => {
+    let exclusiveCount = 0;
+    let pendingCount = 0;
+    let sharedDropCount = 0;
+    let cancelPoCount = 0;
+    let earliestCutoff = '';
+    const sampleMenus: string[] = [];
+    for (const { r } of baseDayRows) {
+      const co = r.changeover;
+      if (!co) continue;
+      if (co.cutoffDate && (!earliestCutoff || co.cutoffDate < earliestCutoff)) {
+        earliestCutoff = co.cutoffDate;
+      }
+      if (co.bucket === 'delete_exclusive' || co.bucket === 'renewal_phaseout') {
+        exclusiveCount++;
+        if (co.cancelPoCount > 0) cancelPoCount += co.cancelPoCount;
+      } else if (co.bucket === 'renewal_pending') {
+        pendingCount++;
+      } else if (co.bucket === 'shared_change' && co.dropPct >= 15) {
+        sharedDropCount++;
+      }
+      if (co.label && !sampleMenus.includes(co.label) && sampleMenus.length < 3) {
+        sampleMenus.push(co.label);
+      }
+    }
+    const alertCount = exclusiveCount + pendingCount + sharedDropCount;
+    return {
+      totalCount: baseDayRows.filter(({ r }) => Boolean(r.changeover)).length,
+      alertCount,
+      exclusiveCount,
+      pendingCount,
+      sharedDropCount,
+      cancelPoCount,
+      earliestCutoff,
+      sampleMenus,
+    };
+  }, [baseDayRows]);
+
   const dayRows = useMemo(() => {
     let list = baseDayRows;
     if (cutoffSlotFilter !== 'all') {
@@ -1622,8 +1814,11 @@ export const MatOrderDayView: React.FC = () => {
     if (showOnlySimShortage) {
       list = list.filter(({ r }) => (shortageScanData.byRowId.get(r.id)?.shortageCount || 0) > 0);
     }
+    if (showOnlyChangeover) {
+      list = list.filter(({ r }) => Boolean(r.changeover));
+    }
     return list;
-  }, [baseDayRows, cutoffSlotFilter, showOnlySimShortage, shortageScanData.byRowId]);
+  }, [baseDayRows, cutoffSlotFilter, showOnlySimShortage, showOnlyChangeover, shortageScanData.byRowId]);
 
   // 비수주·장기무변동 휴면 재고 목록 (모달 검토용)
   const dormantRows = useMemo(() => {
@@ -2634,6 +2829,42 @@ export const MatOrderDayView: React.FC = () => {
           (duplicateItems.length > 5 ? `\n...외 ${duplicateItems.length - 5}건` : '') +
           `\n\n추가 발주를 진행하시겠습니까?\n(취소를 누르면 저장이 중단됩니다.)`;
         if (!confirm(dupMsg)) return;
+      }
+
+      // 단종/변경 전용 품목 과발주 사전 경고 (maxBoxesToCutoff 초과 시 재확인)
+      const changeoverOverOrderItems = stagedList
+        .map((it) => {
+          const matchedRow =
+            rows.find((x) => x.productId === it.productId || x.id === it.rowId) || null;
+          const co = matchedRow?.changeover;
+          if (!co) return null;
+          const isCappedBucket =
+            co.bucket === 'delete_exclusive' || co.bucket === 'renewal_phaseout';
+          if (
+            isCappedBucket &&
+            co.maxBoxesToCutoff !== null &&
+            co.maxBoxesToCutoff !== undefined &&
+            it.qty > co.maxBoxesToCutoff
+          ) {
+            return `• ${it.name}: ${it.qty}박스 담김 (단종 전 상한 ${co.maxBoxesToCutoff}박스 · ${co.cutoffDate.slice(5)} 종료)`;
+          }
+          if (co.bucket === 'shared_change' && co.dropPct >= 15 && it.qty > 0) {
+            return `• ${it.name}: ${it.qty}박스 담김 (${co.cutoffDate.slice(5)} 이후 소요 -${co.dropPct}% 감소 예정)`;
+          }
+          return null;
+        })
+        .filter((x): x is string => Boolean(x));
+
+      if (changeoverOverOrderItems.length > 0) {
+        const coMsg =
+          `🚨 [단종·리뉴얼 메뉴 과발주 주의]\n\n` +
+          `담은 품목 중 ${changeoverOverOrderItems.length}건이 곧 종료/변경될 메뉴 BOM 자재입니다:\n\n` +
+          changeoverOverOrderItems.slice(0, 6).join('\n') +
+          (changeoverOverOrderItems.length > 6
+            ? `\n...외 ${changeoverOverOrderItems.length - 6}건`
+            : '') +
+          `\n\n초과 발주분은 불용·폐기 위험이 있습니다. 그대로 발주를 확정하시겠습니까?`;
+        if (!confirm(coMsg)) return;
       }
 
       const dateSummaryLines = stagedGroupedByDate
@@ -4463,6 +4694,23 @@ export const MatOrderDayView: React.FC = () => {
                           <span className="font-mono">{shortageScanData.entries.length}</span>
                         </button>
                       )}
+                      {(changeoverSummary.totalCount > 0 || showOnlyChangeover) && (
+                        <button
+                          type="button"
+                          onClick={() => setShowOnlyChangeover((prev) => !prev)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-[12px] font-black cursor-pointer transition whitespace-nowrap ${
+                            showOnlyChangeover
+                              ? 'bg-amber-600 text-white border-amber-700'
+                              : changeoverSummary.exclusiveCount > 0
+                              ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'
+                          }`}
+                          title={`종료/리뉴얼 예정 메뉴 BOM 영향 품목 (${changeoverSummary.earliestCutoff || '예정'} 기준: 전용 ${changeoverSummary.exclusiveCount} · 리뉴얼미확인 ${changeoverSummary.pendingCount} · 공용하락 ${changeoverSummary.sharedDropCount})`}
+                        >
+                          <span>단종·리뉴얼</span>
+                          <span className="font-mono">{changeoverSummary.totalCount}</span>
+                        </button>
+                      )}
                       <div
                         className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100/80 p-0.5 text-[11.5px] font-semibold"
                         title="품목 아래 10일 재고 시뮬레이션 바 표시 방식"
@@ -4488,12 +4736,13 @@ export const MatOrderDayView: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      {(urgencyFilter !== 'all' || showOnlySimShortage) && (
+                      {(urgencyFilter !== 'all' || showOnlySimShortage || showOnlyChangeover) && (
                         <button
                           type="button"
                           onClick={() => {
                             setUrgencyFilter('all');
                             setShowOnlySimShortage(false);
+                            setShowOnlyChangeover(false);
                           }}
                           className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11.5px] font-bold cursor-pointer"
                         >
@@ -4687,6 +4936,82 @@ export const MatOrderDayView: React.FC = () => {
                       )}
                     </div>
                   </div>
+
+                  {/* 단종·리뉴얼 예정 메뉴 BOM 자재 과발주 주의 배너 */}
+                  {(changeoverSummary.exclusiveCount > 0 ||
+                    changeoverSummary.pendingCount > 0 ||
+                    changeoverSummary.sharedDropCount > 0 ||
+                    showOnlyChangeover) && (
+                    <div
+                      className={`mt-2 px-3 py-1.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-[12px] ${
+                        changeoverSummary.exclusiveCount > 0
+                          ? 'bg-rose-50/80 border-rose-200 text-rose-900'
+                          : 'bg-amber-50/80 border-amber-200 text-amber-900'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                        <AlertTriangle
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            changeoverSummary.exclusiveCount > 0 ? 'text-rose-600' : 'text-amber-600'
+                          }`}
+                        />
+                        <span>
+                          {changeoverSummary.earliestCutoff
+                            ? `${changeoverSummary.earliestCutoff.slice(5)} 단종·리뉴얼 예정 자재`
+                            : '단종·리뉴얼 예정 자재'}
+                        </span>
+                        <span className="font-normal text-[11.5px] opacity-90">
+                          전용{' '}
+                          <strong className="font-mono font-black">
+                            {changeoverSummary.exclusiveCount}
+                          </strong>
+                          건 · 리뉴얼미확인{' '}
+                          <strong className="font-mono font-black">
+                            {changeoverSummary.pendingCount}
+                          </strong>
+                          건 · 공용하락(-15%↑){' '}
+                          <strong className="font-mono font-black">
+                            {changeoverSummary.sharedDropCount}
+                          </strong>
+                          건
+                          {changeoverSummary.cancelPoCount > 0 && (
+                            <>
+                              {' '}
+                              · 기발주 취소검토{' '}
+                              <strong className="font-mono font-black text-rose-700">
+                                {changeoverSummary.cancelPoCount}
+                              </strong>
+                              건
+                            </>
+                          )}
+                          {' '}— 전용 자재는 상한 초과 시 빨간 경고 표시됩니다.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setShowOnlyChangeover((prev) => !prev)}
+                          className={`px-2 py-0.5 rounded-lg text-[11.5px] font-black border cursor-pointer transition whitespace-nowrap ${
+                            showOnlyChangeover
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white hover:bg-slate-50 text-slate-800 border-slate-300'
+                          }`}
+                        >
+                          {showOnlyChangeover ? '전체 품목 보기' : '영향 품목만 보기'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mi = getMenuItemById('pur-menu-changeover');
+                            if (mi) openTab(mi);
+                          }}
+                          className="px-2 py-0.5 rounded-lg text-[11.5px] font-bold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 cursor-pointer transition whitespace-nowrap"
+                        >
+                          메뉴전환 보드
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* 접이식 상세 필터 트레이 (클릭 시에만 노출) */}
                   {showAdvancedFilters && (
@@ -5510,19 +5835,42 @@ export const MatOrderDayView: React.FC = () => {
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        const rowStagedQty = rowStagedList.reduce((s, e) => s + e.qty, 0);
-                                        const effectiveBoxes =
-                                          rowStagedQty > 0
-                                            ? rowStagedQty
-                                            : m.isConfirmedOnTargetDay && m.confirmedTodayBoxes > 0
-                                            ? m.confirmedTodayBoxes
-                                            : m.dayQty;
-                                        const text = buildKakaoOrderText({
-                                          supplier: r.supplier,
-                                          orderDate: currentDayDate || orderDate,
-                                          productName: r.name,
-                                          boxes: effectiveBoxes,
-                                        });
+                                        const splitItems =
+                                          rowStagedList.length >= 2
+                                            ? rowStagedList.map((e) => ({
+                                                name: r.name,
+                                                boxes: e.qty,
+                                                packUnit: r.packUnit,
+                                                deliveryDate: e.deliveryDate || '',
+                                              }))
+                                            : rowStagedList.length === 0 &&
+                                              m.isConfirmedOnTargetDay &&
+                                              m.confirmedTodayLegs.length >= 2
+                                            ? m.confirmedTodayLegs.map((l) => ({
+                                                name: r.name,
+                                                boxes: l.boxes,
+                                                packUnit: r.packUnit,
+                                                deliveryDate: l.deliveryDate || '',
+                                              }))
+                                            : null;
+                                        const text = splitItems
+                                          ? buildOrderMethodGuide({
+                                              supplier: r.supplier,
+                                              orderDate: currentDayDate || orderDate,
+                                              info: orderInfo,
+                                              items: splitItems,
+                                            }).copyText
+                                          : buildKakaoOrderText({
+                                              supplier: r.supplier,
+                                              orderDate: currentDayDate || orderDate,
+                                              productName: r.name,
+                                              boxes:
+                                                rowStagedList.length > 0
+                                                  ? rowStagedList.reduce((s, e) => s + e.qty, 0)
+                                                  : m.isConfirmedOnTargetDay && m.confirmedTodayBoxes > 0
+                                                  ? m.confirmedTodayBoxes
+                                                  : m.dayQty,
+                                            });
                                         navigator.clipboard?.writeText(text);
                                         setCopiedRowId(r.id);
                                         window.setTimeout(() => {
@@ -6122,17 +6470,66 @@ export const MatOrderDayView: React.FC = () => {
                           <td className="py-1.5 px-1.5 text-right border-x border-slate-100">
                             <div className="flex flex-col items-end gap-0.5">
                               {m.isConfirmedOnTargetDay ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setPendingDetailTarget(r);
-                                  }}
-                                  className="text-[11px] 2xl:text-[11.5px] font-black text-emerald-900 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 hover:border-emerald-400 px-1.5 py-[1px] rounded-full font-sans leading-tight truncate max-w-full cursor-pointer transition shadow-2xs"
-                                  title={`클릭하여 발주일·입고예정일 상세 보기 (${m.confirmedTodayOrderNos.join(', ') || '전표발행완료'})`}
-                                >
-                                  ✅ 금일확정 {m.confirmedTodayBoxes}b
-                                </button>
+                                <div className="flex flex-col items-end gap-0.5 max-w-full">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setPendingDetailTarget(r);
+                                    }}
+                                    className="text-[11px] 2xl:text-[11.5px] font-black text-emerald-900 bg-emerald-100 hover:bg-emerald-200 border border-emerald-300 hover:border-emerald-400 px-1.5 py-[1px] rounded-full font-sans leading-tight truncate max-w-full cursor-pointer transition shadow-2xs"
+                                    title={
+                                      m.splitScheduleLegs.length >= 2
+                                        ? `총 ${m.splitScheduleLegs.reduce((s, l) => s + l.boxes, 0)}b 분할발주 · ${m.splitScheduleLegs
+                                            .map((l) => {
+                                              const odTxt = l.orderDate
+                                                ? `${l.orderDate.slice(5).replace('-', '/')}(${getWeekdayCharYmd(l.orderDate)})`
+                                                : '미정';
+                                              const ddTxt =
+                                                l.deliveryDates.length > 0
+                                                  ? ` (입고 ${l.deliveryDates.map((d) => d.slice(5).replace('-', '/')).join(', ')})`
+                                                  : '';
+                                              return `발주 ${odTxt} ${l.boxes}b${ddTxt}${l.orderNos.length > 0 ? ` [${l.orderNos.join(', ')}]` : ''}`;
+                                            })
+                                            .join(' / ')}\n클릭하여 발주일·입고예정일 상세 보기`
+                                        : `클릭하여 발주일·입고예정일 상세 보기 (${m.confirmedTodayOrderNos.join(', ') || '전표발행완료'})`
+                                    }
+                                  >
+                                    ✅ 금일확정 {m.confirmedTodayBoxes}b
+                                  </button>
+                                  {m.splitScheduleLegs.length >= 2 && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPendingDetailTarget(r);
+                                      }}
+                                      className="text-[9.5px] leading-tight text-slate-600 hover:text-emerald-800 font-semibold font-sans text-right max-w-full break-keep cursor-pointer"
+                                      title={`분할발주 합계 ${m.splitScheduleLegs.reduce((s, l) => s + l.boxes, 0)}b — 클릭하여 수정`}
+                                    >
+                                      <span className="text-indigo-600 font-bold mr-0.5">분할</span>
+                                      {m.splitScheduleLegs.map((l, idx) => {
+                                        const odLabel = l.orderDate
+                                          ? l.orderDate.slice(5).replace('-', '/')
+                                          : '미정';
+                                        return (
+                                          <React.Fragment key={`${l.orderDate || 'none'}-${idx}`}>
+                                            {idx > 0 && <span className="text-slate-300 mx-0.5">·</span>}
+                                            <span
+                                              className={
+                                                l.isCurrent
+                                                  ? 'text-emerald-800 font-black'
+                                                  : 'text-slate-500 font-semibold'
+                                              }
+                                            >
+                                              {odLabel} {l.boxes}b
+                                            </span>
+                                          </React.Fragment>
+                                        );
+                                      })}
+                                    </button>
+                                  )}
+                                </div>
                               ) : (r.pendingBoxes || 0) > 0 ? (
                                 <button
                                   type="button"
@@ -6169,7 +6566,14 @@ export const MatOrderDayView: React.FC = () => {
                                   onFocus={(e) => e.currentTarget.select()}
                                   onChange={(e) => handleDayQtyChange(r, m, e.target.value)}
                                   className={`w-10 xl:w-12 2xl:w-14 text-right px-1 py-0.5 bg-white border rounded text-[13.5px] 2xl:text-[14.5px] font-black font-mono focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
-                                    isRowStaged
+                                    r.changeover &&
+                                    (r.changeover.bucket === 'delete_exclusive' ||
+                                      r.changeover.bucket === 'renewal_phaseout') &&
+                                    r.changeover.maxBoxesToCutoff !== null &&
+                                    r.changeover.maxBoxesToCutoff !== undefined &&
+                                    m.dayQty > r.changeover.maxBoxesToCutoff
+                                      ? 'border-rose-500 bg-rose-50 ring-1 ring-rose-300 text-rose-900 focus:ring-rose-500'
+                                      : isRowStaged
                                       ? 'border-blue-500 ring-1 ring-blue-300 text-blue-950 focus:ring-blue-500'
                                       : (r.pendingBoxes || 0) > 0
                                       ? 'border-emerald-300 text-emerald-950 focus:ring-emerald-500'
@@ -6188,6 +6592,44 @@ export const MatOrderDayView: React.FC = () => {
                                 </button>
                                 <span className="text-[11px] font-black text-amber-950 pr-1">b</span>
                               </div>
+                              {r.changeover &&
+                                (() => {
+                                  const co = r.changeover;
+                                  const isCapped =
+                                    co.bucket === 'delete_exclusive' ||
+                                    co.bucket === 'renewal_phaseout';
+                                  const overCap =
+                                    isCapped &&
+                                    co.maxBoxesToCutoff !== null &&
+                                    co.maxBoxesToCutoff !== undefined &&
+                                    m.dayQty > co.maxBoxesToCutoff;
+                                  const sharedDropWarn =
+                                    co.bucket === 'shared_change' &&
+                                    co.dropPct >= 15 &&
+                                    m.dayQty > m.suggestedBoxes &&
+                                    m.dayQty > 0;
+                                  if (overCap) {
+                                    return (
+                                      <div
+                                        className="mt-0.5 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2 leading-tight whitespace-nowrap"
+                                        title={`${co.cutoffDate} 종료 예정 전용 자재 — 종료 전 필요 상한 ${co.maxBoxesToCutoff}박스 초과 (불용·폐기 주의)`}
+                                      >
+                                        ⚠ 상한 {co.maxBoxesToCutoff}b 초과
+                                      </div>
+                                    );
+                                  }
+                                  if (sharedDropWarn) {
+                                    return (
+                                      <div
+                                        className="mt-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.2 leading-tight whitespace-nowrap"
+                                        title={`${co.cutoffDate} 이후 소요량 -${co.dropPct}% 하락 예정 — 추천(${m.suggestedBoxes}b) 초과 발주 주의`}
+                                      >
+                                        ⚠ -{co.dropPct}% 감량주의
+                                      </div>
+                                    );
+                                  }
+                                  return null;
+                                })()}
                             </div>
                           </td>
 
@@ -7856,19 +8298,31 @@ export const MatOrderDayView: React.FC = () => {
       {orderGuideTarget && (() => {
         const supplierItems = baseDayRows
           .filter((x) => x.r.supplier === orderGuideTarget.supplier)
-          .map((x) => {
-            const staged = stagedOrders[makeStagedKey(currentDayDate, x.r.id)];
-            const effectiveBoxes =
-              staged && staged.qty > 0
-                ? staged.qty
-                : x.m.isConfirmedOnTargetDay && x.m.confirmedTodayBoxes > 0
-                ? x.m.confirmedTodayBoxes
-                : x.m.dayQty;
-            return {
-              name: x.r.name,
-              boxes: effectiveBoxes,
-              packUnit: x.r.packUnit,
-            };
+          .flatMap((x) => {
+            const stagedEntries = getStagedEntriesForRow(stagedOrders, currentDayDate, x.r.id);
+            if (stagedEntries.length > 0) {
+              return stagedEntries.map((st) => ({
+                name: x.r.name,
+                boxes: st.qty,
+                packUnit: x.r.packUnit,
+                deliveryDate: st.deliveryDate || '',
+              }));
+            }
+            if (x.m.isConfirmedOnTargetDay && x.m.confirmedTodayLegs.length > 0) {
+              return x.m.confirmedTodayLegs.map((leg) => ({
+                name: x.r.name,
+                boxes: leg.boxes,
+                packUnit: x.r.packUnit,
+                deliveryDate: leg.deliveryDate || '',
+              }));
+            }
+            return [
+              {
+                name: x.r.name,
+                boxes: x.m.dayQty,
+                packUnit: x.r.packUnit,
+              },
+            ];
           });
         const guide = buildOrderMethodGuide({
           info: orderGuideTarget.info,
@@ -7979,30 +8433,57 @@ export const MatOrderDayView: React.FC = () => {
           if (!showBatchDispatchModal) return [];
           const bySupplier = new Map<string, BatchDispatchSupplier>();
           baseDayRows.forEach(({ r, m }) => {
-            const staged = stagedOrders[makeStagedKey(currentDayDate, r.id)];
-            const effectiveBoxes =
-              staged && staged.qty > 0
-                ? staged.qty
-                : m.isConfirmedOnTargetDay && m.confirmedTodayBoxes > 0
-                ? m.confirmedTodayBoxes
-                : m.dayQty;
-            if (effectiveBoxes <= 0) return;
-
-            const isConfirmed = Boolean((staged && staged.qty > 0) || m.isConfirmedOnTargetDay);
             const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
-            const deliveryDate = addDaysYmd(currentDayDate || orderDate, leadDays);
-            const itemPayload = {
-              name: r.name,
-              boxes: effectiveBoxes,
-              packUnit: r.packUnit,
-              unit: 'box',
-              boxPrice: m.boxPrice,
-              deliveryDate,
-              isConfirmed,
-            };
+            const defaultDeliveryDate = addDaysYmd(currentDayDate || orderDate, leadDays);
+            const stagedEntries = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+
+            const itemPayloads: BatchDispatchSupplier['items'] = [];
+            let isConfirmed = false;
+
+            if (stagedEntries.length > 0) {
+              isConfirmed = true;
+              for (const st of stagedEntries) {
+                itemPayloads.push({
+                  name: r.name,
+                  boxes: st.qty,
+                  packUnit: r.packUnit,
+                  unit: 'box',
+                  boxPrice: m.boxPrice,
+                  deliveryDate: st.deliveryDate || defaultDeliveryDate,
+                  isConfirmed: true,
+                });
+              }
+            } else if (m.isConfirmedOnTargetDay && m.confirmedTodayLegs.length > 0) {
+              isConfirmed = true;
+              for (const leg of m.confirmedTodayLegs) {
+                if (leg.boxes <= 0) continue;
+                itemPayloads.push({
+                  name: r.name,
+                  boxes: leg.boxes,
+                  packUnit: r.packUnit,
+                  unit: 'box',
+                  boxPrice: m.boxPrice,
+                  deliveryDate: leg.deliveryDate || defaultDeliveryDate,
+                  isConfirmed: true,
+                });
+              }
+            } else if (m.dayQty > 0) {
+              itemPayloads.push({
+                name: r.name,
+                boxes: m.dayQty,
+                packUnit: r.packUnit,
+                unit: 'box',
+                boxPrice: m.boxPrice,
+                deliveryDate: defaultDeliveryDate,
+                isConfirmed: false,
+              });
+            }
+
+            if (itemPayloads.length === 0) return;
+
             const existing = bySupplier.get(r.supplier);
             if (existing) {
-              existing.items.push(itemPayload);
+              existing.items.push(...itemPayloads);
               if (isConfirmed) existing.isConfirmed = true;
             } else {
               bySupplier.set(r.supplier, {
@@ -8018,7 +8499,7 @@ export const MatOrderDayView: React.FC = () => {
                   partnerContact: r.partnerContact,
                 }),
                 partnerEmail: r.partnerEmail,
-                items: [itemPayload],
+                items: itemPayloads,
                 isConfirmed,
               });
             }

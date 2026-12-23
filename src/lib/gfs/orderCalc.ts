@@ -227,6 +227,8 @@ export interface SheetRowInput {
     label: string;
     detail: string;
     dropPct: number;
+    adjustedTargetDays?: number | null;
+    maxBoxesToCutoff?: number | null;
     cancelPoCount: number;
     cancelPoNos: string[];
     cancelValue: number;

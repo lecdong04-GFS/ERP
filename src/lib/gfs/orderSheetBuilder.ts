@@ -499,6 +499,8 @@ export async function buildOrderSheet(params?: {
             label: co.label,
             detail: co.detail,
             dropPct: co.dropPct,
+            adjustedTargetDays: co.adjustedTargetDays ?? null,
+            maxBoxesToCutoff: co.maxBoxesToCutoff ?? null,
             cancelPoCount: co.cancelPoCount,
             cancelPoNos: co.cancelPoNos,
             cancelValue: co.cancelValue,

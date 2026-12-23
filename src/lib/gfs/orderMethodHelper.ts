@@ -291,11 +291,28 @@ export function buildOrderMethodGuide(params: {
   const activeItems = items.filter((it) => it.boxes > 0);
   const targetItems = activeItems.length > 0 ? activeItems : items.slice(0, 1);
 
+  const distinctDelivDates = new Set(
+    targetItems
+      .map((it) => String(it.deliveryDate || '').trim())
+      .filter(Boolean)
+  );
+  const nameCounts = new Map<string, number>();
+  for (const it of targetItems) {
+    nameCounts.set(it.name, (nameCounts.get(it.name) || 0) + 1);
+  }
+  const showPerItemDate =
+    distinctDelivDates.size >= 2 || [...nameCounts.values()].some((c) => c >= 2);
+
   const itemLines = targetItems
     .map((it) => {
       const qtyStr = it.boxes > 0 ? `${it.boxes}박스` : '수량 입력 필요';
       const packStr = it.packUnit && it.packUnit > 0 ? ` (${it.packUnit}입)` : '';
-      return `• ${it.name}${packStr} : ${qtyStr}`;
+      const rawDd = String(it.deliveryDate || '').trim();
+      const ddLabel =
+        showPerItemDate && rawDd
+          ? ` [${/^\d{4}-\d{2}-\d{2}$/.test(rawDd) ? rawDd.slice(5, 10).replace('-', '/') : rawDd} 입고]`
+          : '';
+      return `• ${it.name}${packStr} : ${qtyStr}${ddLabel}`;
     })
     .join('\n');
 

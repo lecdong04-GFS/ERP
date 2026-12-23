@@ -76,6 +76,8 @@ export interface ReceivingLedgerPrintOptions {
   writtenDate: string; // 작성일자 YYYY-MM-DD
   items: ReceivingLedgerItem[];
   rowsPerPage?: number;
+  /** 마지막 장에 수기 기록용 빈 양식 1장을 추가할지 여부 (기본: true) */
+  includeBlankPage?: boolean;
 }
 
 function formatKoreanDateFull(ymd: string): string {
@@ -214,6 +216,9 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     chunks.push(items.slice(i, i + rowsPerPage));
   }
   if (chunks.length === 0) {
+    chunks.push([]);
+  } else if (options.includeBlankPage !== false) {
+    // 항상 마지막에 미예정·누락 입고 수기 기록용 빈 양식 1장 추가
     chunks.push([]);
   }
 

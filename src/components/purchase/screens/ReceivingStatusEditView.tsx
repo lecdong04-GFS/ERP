@@ -150,6 +150,8 @@ export const ReceivingStatusEditView: React.FC = () => {
   const [pendingRows, setPendingRows] = useState<PendingInboundRow[]>([]);
   const [pendingDateFilter, setPendingDateFilter] = useState<'date' | 'all'>('date');
   const [expectedTargetDate, setExpectedTargetDate] = useState<string>(kstToday());
+  const [pendingRecvQtys, setPendingRecvQtys] = useState<Record<number, number>>({});
+  const [pendingActionId, setPendingActionId] = useState<number | null>(null);
 
   // 검색 및 필터 상태
   const [startDate, setStartDate] = useState<string>(kstDaysAgo(7));
@@ -395,6 +397,133 @@ export const ReceivingStatusEditView: React.FC = () => {
     }
   };
 
+  // 입고예정 탭: 개별 발주 품목 즉시 입고완료(또는 부분입고) 처리
+  const handleCompletePendingRow = async (p: PendingInboundRow) => {
+    const qty = pendingRecvQtys[p.id] !== undefined ? Number(pendingRecvQtys[p.id]) : Number(p.remainQty);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      alert('입고할 수량을 1 이상으로 입력해주세요.');
+      return;
+    }
+    const recvDate = expectedTargetDate || kstToday();
+    const label = qty < p.remainQty ? `부분입고 (${qty}/${p.remainQty}${p.unit})` : `입고완료 (${qty}${p.unit})`;
+    if (
+      !confirm(
+        `[${p.productName}]\n${p.orderNo} · ${p.partnerName}\n입고일자: ${recvDate}\n처리: ${label}\n\n창고 실재고와 자재수불부에 즉시 반영하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+    setPendingActionId(p.id);
+    try {
+      const res = await fetch('/api/purchase/receiving', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          receivingDate: recvDate,
+          partnerName: p.partnerName,
+          items: [
+            {
+              orderDetailId: p.id,
+              orderNo: p.orderNo,
+              productId: p.productId,
+              productCode: p.productCode,
+              productName: p.productName,
+              partnerName: p.partnerName,
+              recvQty: qty,
+              receivedQty: qty,
+              unit: p.unit || 'box',
+              unitPrice: p.unitPrice,
+              warehouse: p.warehouse || '상온',
+              remark: `입고예정 탭에서 ${label} 처리`,
+            },
+          ],
+        }),
+      });
+      const parsed = await readJsonSafe(res, '입고완료 처리에 실패했습니다.');
+      if (!parsed.ok) {
+        throw new Error(parsed.errorMessage);
+      }
+      setPendingRecvQtys((prev) => {
+        const next = { ...prev };
+        delete next[p.id];
+        return next;
+      });
+      await loadReceivingData();
+    } catch (e: any) {
+      alert(`입고완료 실패 (${p.productName}): ` + (e?.message || '오류'));
+    } finally {
+      setPendingActionId(null);
+    }
+  };
+
+  // 입고예정 탭: 부분입고된 품목의 발주량을 기입고량으로 줄여 잔량종결 (예: 40발주 중 28입고 -> 발주 28·잔량 0·입고완료)
+  const handleClosePartialRemainder = async (p: PendingInboundRow) => {
+    const receivedSoFar = Math.max(0, Math.round((Number(p.orderQty) - Number(p.remainQty)) * 100) / 100);
+    if (receivedSoFar <= 0) {
+      await handleDeletePendingRow(p);
+      return;
+    }
+    if (
+      !confirm(
+        `[${p.productName}]\n` +
+          `발주번호: ${p.orderNo} (${p.partnerName})\n\n` +
+          `• 발주수량: ${p.orderQty}${p.unit} → ${receivedSoFar}${p.unit}로 수정\n` +
+          `• 미입고 잔량: ${p.remainQty}${p.unit} 제거(종결)\n` +
+          `• 기존 입고분(${receivedSoFar}${p.unit})과 창고 재고는 그대로 유지됩니다.\n\n` +
+          `잔량종결(입고완료 마감) 처리하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+    setPendingActionId(p.id);
+    try {
+      const res = await fetch('/api/purchase/order', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          detailId: p.id,
+          orderQty: receivedSoFar,
+          receivedQty: receivedSoFar,
+          status: '입고완료',
+          remark: `잔량종결 (${p.orderQty}→${receivedSoFar}${p.unit}, 잔량 ${p.remainQty} 제거)`,
+        }),
+      });
+      const parsed = await readJsonSafe(res, '잔량종결 처리에 실패했습니다.');
+      if (!parsed.ok) {
+        throw new Error(parsed.errorMessage);
+      }
+      await loadReceivingData();
+    } catch (e: any) {
+      alert(`잔량종결 실패 (${p.productName}): ` + (e?.message || '오류'));
+    } finally {
+      setPendingActionId(null);
+    }
+  };
+
+  // 입고예정 탭: 개별 미입고 발주 품목 삭제(취소)
+  const handleDeletePendingRow = async (p: PendingInboundRow) => {
+    if (
+      !confirm(
+        `[${p.productName}]\n발주번호: ${p.orderNo} (${p.partnerName})\n미입고 잔량: ${p.remainQty}${p.unit}\n\n이 미입고 발주 항목을 삭제(취소)하시겠습니까?`
+      )
+    ) {
+      return;
+    }
+    setPendingActionId(p.id);
+    try {
+      const res = await fetch(`/api/purchase/order?detailId=${p.id}`, { method: 'DELETE' });
+      const parsed = await readJsonSafe(res, '발주 항목 삭제에 실패했습니다.');
+      if (!parsed.ok) {
+        throw new Error(parsed.errorMessage);
+      }
+      await loadReceivingData();
+    } catch (e: any) {
+      alert(`삭제 실패 (${p.productName}): ` + (e?.message || '오류'));
+    } finally {
+      setPendingActionId(null);
+    }
+  };
+
   // ── 2. 거래처 목록 추출 ──
   const distinctSuppliers = useMemo(() => {
     const map = new Map<string, string>();
@@ -456,7 +585,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         if (r.status === '취소') return false;
       } else {
         if (statusFilter === '입고완료') {
-          if (r.status !== '입고완료' && r.status !== '입고') return false;
+          if (r.status !== '입고완료' && r.status !== '입고' && r.status !== '검수완료') return false;
         } else if (r.status !== statusFilter) {
           return false;
         }
@@ -725,6 +854,57 @@ export const ReceivingStatusEditView: React.FC = () => {
         loadReceivingData();
       } else {
         alert('취소 실패: ' + (err?.message || '알 수 없는 오류'));
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── 11-B. 선택 입고 행 완전 삭제 (재고/발주 잔량 안전 롤백 후 DB 행 삭제) ──
+  const handleDeleteSelected = async () => {
+    const checkedRows = rows.filter((r) => r.checked);
+    if (checkedRows.length === 0) {
+      alert('삭제할 입고 행을 체크박스로 선택해주세요.');
+      return;
+    }
+    const ok = confirm(
+      `선택하신 ${checkedRows.length}건의 입고 내역을 완전 삭제하시겠습니까?\n\n` +
+        `1. 유효 입고 건은 창고 재고 차감 및 발주 잔량 복원을 먼저 수행합니다.\n` +
+        `2. 이미 취소된 행도 목록과 DB에서 완전히 제거됩니다.\n` +
+        `3. 자재수불부에 '입고취소' 감사 기록이 남습니다.`
+    );
+    if (!ok) return;
+
+    setSaving(true);
+    let deletedDone = 0;
+    try {
+      const detailIds = checkedRows.map((r) => r.id);
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < detailIds.length; i += CHUNK_SIZE) {
+        const chunkIds = detailIds.slice(i, i + CHUNK_SIZE);
+        const res = await fetch('/api/purchase/receiving', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            detailIds: chunkIds,
+            hardDelete: true,
+            cancelReason: '사용자 입고행 완전삭제',
+          }),
+        });
+        const parsed = await readJsonSafe(res, '입고 행 삭제에 실패했습니다.');
+        if (!parsed.ok) {
+          throw new Error(parsed.errorMessage);
+        }
+        deletedDone += chunkIds.length;
+      }
+      alert(`선택한 ${deletedDone}건이 완전 삭제되었습니다.`);
+      loadReceivingData();
+    } catch (err: any) {
+      if (deletedDone > 0) {
+        alert(`${deletedDone}건 삭제 후 일부 오류: ${err?.message || '오류'}\n화면을 새로고침합니다.`);
+        loadReceivingData();
+      } else {
+        alert('삭제 실패: ' + (err?.message || '알 수 없는 오류'));
       }
     } finally {
       setSaving(false);
@@ -1156,12 +1336,28 @@ export const ReceivingStatusEditView: React.FC = () => {
               disabled={saving || stats.checkedCount === 0}
               className={`h-9 px-3 rounded-lg border font-bold text-[13px] flex items-center gap-1.5 cursor-pointer transition-colors ${
                 stats.checkedCount > 0
+                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
+              }`}
+              title="선택한 입고 항목을 취소(롤백) 처리하고 목록에 취소 상태로 남깁니다"
+            >
+              <XCircle size={14} />
+              <span>선택취소</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDeleteSelected}
+              disabled={saving || stats.checkedCount === 0}
+              className={`h-9 px-3 rounded-lg border font-bold text-[13px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                stats.checkedCount > 0
                   ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
                   : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
               }`}
+              title="선택한 입고 항목의 재고·발주 잔량을 안전 롤백한 뒤 목록과 DB에서 완전히 삭제합니다"
             >
               <Trash2 size={14} />
-              <span>선택취소</span>
+              <span>선택삭제</span>
             </button>
 
             <input
@@ -1688,6 +1884,7 @@ export const ReceivingStatusEditView: React.FC = () => {
                         <th className="py-2.5 px-3 text-right w-28">입고예정 잔량</th>
                         <th className="py-2.5 px-3 text-right w-24">적용단가</th>
                         <th className="py-2.5 px-3 text-right w-28">예정금액</th>
+                        <th className="py-2.5 px-2 text-center w-48">입고 처리 · 삭제</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-[13px]">
@@ -1765,6 +1962,54 @@ export const ReceivingStatusEditView: React.FC = () => {
                             </td>
                             <td className="py-2 px-3 text-right font-mono font-black text-indigo-700">
                               ₩{p.expectedAmt.toLocaleString()}
+                            </td>
+                            <td className="py-2 px-2 text-center">
+                              <div className="inline-flex items-center justify-center gap-1">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  value={pendingRecvQtys[p.id] !== undefined ? pendingRecvQtys[p.id] : p.remainQty}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    setPendingRecvQtys((prev) => ({ ...prev, [p.id]: Number.isFinite(v) ? v : 0 }));
+                                  }}
+                                  disabled={pendingActionId === p.id}
+                                  className="w-14 h-7 px-1.5 text-right font-mono text-xs font-bold border border-slate-300 rounded bg-white focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                                  title="실제 입고할 수량 수정 가능 (부분입고 지원)"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleCompletePendingRow(p)}
+                                  disabled={pendingActionId === p.id}
+                                  className="h-7 px-2 rounded bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white text-[11px] font-black flex items-center gap-0.5 whitespace-nowrap cursor-pointer transition"
+                                  title="입력한 수량으로 입고완료(또는 부분입고) 처리하고 재고·수불부에 반영"
+                                >
+                                  <CheckCircle2 size={12} />
+                                  <span>{pendingActionId === p.id ? '처리중' : '입고완료'}</span>
+                                </button>
+                                {p.orderQty > p.remainQty ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleClosePartialRemainder(p)}
+                                    disabled={pendingActionId === p.id}
+                                    className="h-7 px-1.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 disabled:opacity-40 text-amber-900 text-[10.5px] font-black whitespace-nowrap cursor-pointer transition"
+                                    title={`기존 입고분(${Math.round((p.orderQty - p.remainQty) * 100) / 100}${p.unit})과 재고는 유지하고, 발주량을 기입고량으로 줄여 잔량(${p.remainQty}${p.unit})을 종결`}
+                                  >
+                                    잔량종결
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePendingRow(p)}
+                                    disabled={pendingActionId === p.id}
+                                    className="h-7 w-7 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-700 flex items-center justify-center cursor-pointer transition"
+                                    title="이 미입고 발주 항목 삭제(취소)"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -2199,39 +2444,79 @@ export const ReceivingStatusEditView: React.FC = () => {
                                 </button>
                               </>
                             ) : (
-                              <button
-                                type="button"
-                                title="이 품목 입고 취소"
-                                onClick={async () => {
-                                  if (confirm(`[${row.productName}] 품목의 입고를 취소하고 재고를 차감하시겠습니까?`)) {
-                                    setSaving(true);
-                                    try {
-                                      const res = await fetch('/api/purchase/receiving', {
-                                        method: 'DELETE',
-                                        headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ detailIds: [row.id], cancelReason: '개별 품목 취소' }),
-                                      });
-                                      const json = await res.json();
-                                      if (json.success) {
-                                        alert('취소되었습니다.');
-                                        loadReceivingData();
-                                      } else {
-                                        alert('취소 실패: ' + json.error);
+                              <>
+                                {!isCancelled && (
+                                  <button
+                                    type="button"
+                                    title="이 품목 입고 취소 (롤백 후 취소 상태로 유지)"
+                                    onClick={async () => {
+                                      if (confirm(`[${row.productName}] 품목의 입고를 취소하고 재고를 차감하시겠습니까?`)) {
+                                        setSaving(true);
+                                        try {
+                                          const res = await fetch('/api/purchase/receiving', {
+                                            method: 'DELETE',
+                                            headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ detailIds: [row.id], cancelReason: '개별 품목 취소' }),
+                                          });
+                                          const json = await res.json();
+                                          if (json.success) {
+                                            alert('취소되었습니다.');
+                                            loadReceivingData();
+                                          } else {
+                                            alert('취소 실패: ' + json.error);
+                                          }
+                                        } finally {
+                                          setSaving(false);
+                                        }
                                       }
-                                    } finally {
-                                      setSaving(false);
-                                    }
+                                    }}
+                                    disabled={saving}
+                                    className="p-1.5 rounded-lg border border-amber-200 text-amber-700 hover:bg-amber-50 transition cursor-pointer"
+                                  >
+                                    <X size={15} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  title={
+                                    isCancelled
+                                      ? '취소된 행 완전히 삭제'
+                                      : '재고·발주 잔량 롤백 후 완전히 삭제'
                                   }
-                                }}
-                                disabled={isCancelled}
-                                className={`p-2 rounded-xl border transition cursor-pointer ${
-                                  isCancelled
-                                    ? 'opacity-30 cursor-not-allowed border-slate-200 text-slate-400'
-                                    : 'border-slate-200 text-slate-500 hover:text-rose-600 hover:bg-rose-50'
-                                }`}
-                              >
-                                <X size={18} />
-                              </button>
+                                  onClick={async () => {
+                                    const msg = isCancelled
+                                      ? `[${row.productName}] 취소된 입고 내역을 목록과 DB에서 완전히 삭제하시겠습니까?`
+                                      : `[${row.productName}] 품목의 재고를 차감하고 발주 잔량을 복원한 뒤 목록과 DB에서 완전히 삭제하시겠습니까?`;
+                                    if (confirm(msg)) {
+                                      setSaving(true);
+                                      try {
+                                        const res = await fetch('/api/purchase/receiving', {
+                                          method: 'DELETE',
+                                          headers: { 'Content-Type': 'application/json' },
+                                          body: JSON.stringify({
+                                            detailIds: [row.id],
+                                            hardDelete: true,
+                                            cancelReason: '개별 품목 완전삭제',
+                                          }),
+                                        });
+                                        const json = await res.json();
+                                        if (json.success) {
+                                          alert('완전 삭제되었습니다.');
+                                          loadReceivingData();
+                                        } else {
+                                          alert('삭제 실패: ' + json.error);
+                                        }
+                                      } finally {
+                                        setSaving(false);
+                                      }
+                                    }
+                                  }}
+                                  disabled={saving}
+                                  className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>

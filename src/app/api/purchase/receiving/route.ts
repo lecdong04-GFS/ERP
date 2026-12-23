@@ -162,7 +162,7 @@ export async function GET(req: NextRequest) {
 
     if (status && status !== '전체') {
       if (status === '입고완료') {
-        where.status = { in: ['입고완료', '입고'] };
+        where.status = { in: ['입고완료', '입고', '검수완료'] };
       } else if (status === '취소') {
         where.AND = [
           ...(Array.isArray(where.AND) ? where.AND : []),
@@ -1123,7 +1123,12 @@ export async function DELETE(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { receivingIds = [], detailIds = [], cancelReason = '사용자 입고취소 및 재고 롤백' } = body;
+    const {
+      receivingIds = [],
+      detailIds = [],
+      cancelReason = '사용자 입고취소 및 재고 롤백',
+      hardDelete = false,
+    } = body;
     const cancelDate = kstToday();
 
     if (receivingIds.length === 0 && detailIds.length === 0) {
@@ -1268,14 +1273,33 @@ export async function DELETE(req: NextRequest) {
         cancelledCount++;
       }
 
-      // 2) 개별 Detail 취소 처리
+      // 2) 개별 Detail 취소 (또는 hardDelete=true 시 안전 롤백 후 완전 삭제) 처리
       for (const dtId of detailIds) {
         const dt = await tx.receivingDetail.findUnique({
           where: { id: Number(dtId) },
           include: { receiving: true, product: true },
         });
 
-        if (!dt || dt.receivedQty <= 0) continue;
+        if (!dt) continue;
+        if (dt.receivedQty <= 0) {
+          if (hardDelete) {
+            await tx.receivingDetail.delete({ where: { id: dt.id } });
+            const left = await tx.receivingDetail.findMany({
+              where: { receivingId: dt.receivingId },
+              select: { amount: true },
+            });
+            if (left.length === 0) {
+              await tx.receiving.delete({ where: { id: dt.receivingId } });
+            } else {
+              await tx.receiving.update({
+                where: { id: dt.receivingId },
+                data: { totalAmount: left.reduce((s, d) => s + (Number(d.amount) || 0), 0) },
+              });
+            }
+            cancelledCount++;
+          }
+          continue;
+        }
 
         const packUnit = normalizePackUnit(dt.product?.boxQty || dt.boxQty);
         const treatAsBox =
@@ -1386,34 +1410,58 @@ export async function DELETE(req: NextRequest) {
           },
         });
 
-        await tx.receivingDetail.update({
-          where: { id: dt.id },
-          data: {
-            receivedQty: 0,
-            amount: 0,
-            remark: `[품목취소] ${cancelReason} · ${dt.remark || ''}`,
-          },
-        });
+        if (hardDelete) {
+          await tx.receivingDetail.delete({ where: { id: dt.id } });
+          const remainingDetails = await tx.receivingDetail.findMany({
+            where: { receivingId: dt.receivingId },
+            select: { receivedQty: true, amount: true },
+          });
+          if (remainingDetails.length === 0) {
+            await tx.receiving.delete({ where: { id: dt.receivingId } });
+          } else {
+            const totalAmt = remainingDetails.reduce(
+              (sum, d) => sum + (Number(d.amount) || 0),
+              0
+            );
+            const allCancelled = remainingDetails.every((d) => (Number(d.receivedQty) || 0) <= 0);
+            await tx.receiving.update({
+              where: { id: dt.receivingId },
+              data: {
+                totalAmount: totalAmt,
+                ...(allCancelled ? { status: '취소' } : {}),
+              },
+            });
+          }
+        } else {
+          await tx.receivingDetail.update({
+            where: { id: dt.id },
+            data: {
+              receivedQty: 0,
+              amount: 0,
+              remark: `[품목취소] ${cancelReason} · ${dt.remark || ''}`,
+            },
+          });
 
-        // 부모 전표 합계 및 상태 재계산 (전 품목 취소 시 전표 상태도 '취소'로 전환)
-        const remainingDetails = await tx.receivingDetail.findMany({
-          where: { receivingId: dt.receivingId },
-          select: { receivedQty: true, amount: true },
-        });
-        const totalAmt = remainingDetails.reduce(
-          (sum, d) => sum + (Number(d.amount) || 0),
-          0
-        );
-        const allCancelled =
-          remainingDetails.length > 0 &&
-          remainingDetails.every((d) => (Number(d.receivedQty) || 0) <= 0);
-        await tx.receiving.update({
-          where: { id: dt.receivingId },
-          data: {
-            totalAmount: totalAmt,
-            ...(allCancelled ? { status: '취소' } : {}),
-          },
-        });
+          // 부모 전표 합계 및 상태 재계산 (전 품목 취소 시 전표 상태도 '취소'로 전환)
+          const remainingDetails = await tx.receivingDetail.findMany({
+            where: { receivingId: dt.receivingId },
+            select: { receivedQty: true, amount: true },
+          });
+          const totalAmt = remainingDetails.reduce(
+            (sum, d) => sum + (Number(d.amount) || 0),
+            0
+          );
+          const allCancelled =
+            remainingDetails.length > 0 &&
+            remainingDetails.every((d) => (Number(d.receivedQty) || 0) <= 0);
+          await tx.receiving.update({
+            where: { id: dt.receivingId },
+            data: {
+              totalAmount: totalAmt,
+              ...(allCancelled ? { status: '취소' } : {}),
+            },
+          });
+        }
 
         cancelledCount++;
       }
@@ -1424,7 +1472,9 @@ export async function DELETE(req: NextRequest) {
     await touchDashboardSnapshot();
     return NextResponse.json({
       success: true,
-      message: `${result.cancelledCount}건의 입고 항목이 정상 취소(롤백)되어 재고 및 발주 잔량에 즉시 반영되었습니다.`,
+      message: hardDelete
+        ? `${result.cancelledCount}건의 입고 항목이 안전 롤백 후 완전 삭제되었습니다.`
+        : `${result.cancelledCount}건의 입고 항목이 정상 취소(롤백)되어 재고 및 발주 잔량에 즉시 반영되었습니다.`,
     });
   } catch (error: any) {
     console.error('Failed to cancel receiving', error);
