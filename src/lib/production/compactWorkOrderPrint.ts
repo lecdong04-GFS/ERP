@@ -366,12 +366,12 @@ export function buildCompactWorkOrderHtml(params: {
         <table class="wo">
           <colgroup>
             <col style="width:3.8%;" />
-            <col style="width:20.2%;" />
             <col style="width:23.0%;" />
-            <col style="width:8.6%;" />
+            <col style="width:21.2%;" />
+            <col style="width:8.2%;" />
             <col style="width:5.0%;" />
-            <col style="width:14.0%;" />
-            <col style="width:13.0%;" />
+            <col style="width:14.2%;" />
+            <col style="width:12.2%;" />
             <col style="width:4.2%;" />
             <col style="width:4.2%;" />
             <col style="width:4.0%;" />
@@ -542,11 +542,13 @@ export function buildCompactWorkOrderHtml(params: {
   .seq { font-weight: 900; font-size: 11px; color: #334155; }
   .prod {
     font-weight: 800;
-    font-size: 9.6px;
+    font-size: 11.6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.04em;
+    padding-left: 5px !important;
+    padding-right: 4px !important;
   }
   .mat-main {
     font-weight: 800;
@@ -589,8 +591,8 @@ export function buildCompactWorkOrderHtml(params: {
     font-weight: 800;
     font-size: 9.8px;
     overflow: hidden;
-    overflow-wrap: anywhere;
-    word-break: break-word;
+    overflow-wrap: break-word;
+    word-break: keep-all;
   }
   .rice-tag {
     display: inline-block;
@@ -659,7 +661,7 @@ export function buildCompactWorkOrderHtml(params: {
 
   /* Dense auto-scaling so 23~30+ task rooms still fit crisply on 1 portrait page */
   .page.dense table.wo th, .page.dense table.wo td { padding: 2.5px 3px; font-size: 9.2px; line-height: 1.18; }
-  .page.dense .prod { font-size: 8.8px; }
+  .page.dense .prod { font-size: 10.4px; }
   .page.dense .mat-main { font-size: 8.8px; }
   .page.dense .mat-sub { font-size: 7.8px; -webkit-line-clamp: 1; }
   .page.dense .task { font-size: 8.8px; }
@@ -668,7 +670,7 @@ export function buildCompactWorkOrderHtml(params: {
   .page.dense .rm { font-size: 7.5px; padding: 0.5px 3px; }
 
   .page.very-dense table.wo th, .page.very-dense table.wo td { padding: 2px 2.5px; font-size: 8.4px; line-height: 1.14; }
-  .page.very-dense .prod { font-size: 8.2px; }
+  .page.very-dense .prod { font-size: 9.5px; }
   .page.very-dense .mat-main { font-size: 8.2px; }
   .page.very-dense .mat-sub { display: none; }
   .page.very-dense .task { font-size: 8.2px; }

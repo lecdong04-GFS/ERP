@@ -1493,15 +1493,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         <table className="w-full border-collapse table-fixed">
                           <colgroup>
                             <col style={{ width: '4.6%' }} />
-                            <col style={{ width: '19.8%' }} />
                             <col style={{ width: '22.8%' }} />
-                            <col style={{ width: '8.6%' }} />
+                            <col style={{ width: '21.0%' }} />
+                            <col style={{ width: '8.2%' }} />
                             <col style={{ width: '4.8%' }} />
-                            <col style={{ width: '13.8%' }} />
-                            <col style={{ width: '13.0%' }} />
-                            <col style={{ width: '4.2%' }} />
-                            <col style={{ width: '4.2%' }} />
-                            <col style={{ width: '4.2%' }} />
+                            <col style={{ width: '14.2%' }} />
+                            <col style={{ width: '12.2%' }} />
+                            <col style={{ width: '4.1%' }} />
+                            <col style={{ width: '4.1%' }} />
+                            <col style={{ width: '4.0%' }} />
                           </colgroup>
                           <thead>
                             <tr className="bg-slate-200 text-slate-900 font-black text-[10.8px]">
@@ -1608,7 +1608,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                         </div>
                                       </td>
                                       <td
-                                        className="border border-slate-700 px-1 py-1 font-extrabold text-[9.6px] whitespace-nowrap overflow-hidden text-ellipsis tracking-[-0.02em]"
+                                        className="border border-slate-700 px-1.5 py-1 font-extrabold text-[11.6px] whitespace-nowrap overflow-hidden text-ellipsis tracking-[-0.04em]"
                                         title={prodText}
                                       >
                                         {prodText}
