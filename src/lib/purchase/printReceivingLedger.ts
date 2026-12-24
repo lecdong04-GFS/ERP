@@ -22,14 +22,14 @@ export interface ReceivingLedgerItem {
 }
 
 export interface StorageTempInfo {
-  key: 'frozen' | 'chilled' | 'ambient' | 'other';
+  key: 'frozen' | 'chilled1' | 'chilled2' | 'chilled' | 'ambient' | 'sub' | 'other';
   label: string;
   rank: number;
 }
 
 /**
- * 창고명(warehouse) 또는 품목명(productName)에서 보관 온도대 판별
- * — 합차 묶음 안에서 냉동(1) → 냉장(2) → 상온(3) → 기타(4) 순서로 정렬
+ * 창고명(warehouse) 또는 품목명(productName)에서 보관 온도대 및 세부 보관장소 판별
+ * — 합차 묶음 안에서 냉동(1) → 냉장1(2) → 냉장2(2.5) → 냉장(2.8) → 상온(3) → 부자재(4) 순서로 정렬
  */
 export function resolveStorageTemp(
   warehouse?: string,
@@ -41,8 +41,11 @@ export function resolveStorageTemp(
   const check = (src: string): StorageTempInfo | null => {
     if (!src) return null;
     if (src.includes('냉동')) return { key: 'frozen', label: '냉동', rank: 1 };
-    if (src.includes('냉장')) return { key: 'chilled', label: '냉장', rank: 2 };
-    if (src.includes('상온') || src.includes('실온') || src.includes('포장')) {
+    if (src.includes('냉장1')) return { key: 'chilled1', label: '냉장1', rank: 2 };
+    if (src.includes('냉장2')) return { key: 'chilled2', label: '냉장2', rank: 2.5 };
+    if (src.includes('냉장')) return { key: 'chilled', label: '냉장', rank: 2.8 };
+    if (src.includes('부자재') || src.includes('포장')) return { key: 'sub', label: '부자재', rank: 4 };
+    if (src.includes('상온') || src.includes('실온')) {
       return { key: 'ambient', label: '상온', rank: 3 };
     }
     return null;
@@ -911,8 +914,11 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
       border: 0.6px solid #64748b;
     }
     .tp-frozen { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; }
+    .tp-chilled1 { background: #ccfbf1; border-color: #0d9488; color: #134e4a; }
+    .tp-chilled2 { background: #cffafe; border-color: #0891b2; color: #164e63; }
     .tp-chilled { background: #ccfbf1; border-color: #0d9488; color: #134e4a; }
     .tp-ambient { background: #fef3c7; border-color: #b45309; color: #78350f; }
+    .tp-sub { background: #f3e8ff; border-color: #7c3aed; color: #4c1d95; }
     .tp-other { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
     .lg-tag {
       display: inline-block;
