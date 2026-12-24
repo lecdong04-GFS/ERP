@@ -10,6 +10,7 @@ import {
   Download,
   Search,
   CheckCircle2,
+  CheckSquare,
   ExternalLink,
   Boxes,
   Package,
@@ -93,6 +94,11 @@ import {
 } from '@/components/purchase/modals/ExpectedOrderBriefingPanel';
 import { EasyOrderBoard } from '@/components/purchase/components/EasyOrderBoard';
 import { PendingPoDetailModal } from '@/components/purchase/modals/PendingPoDetailModal';
+import { SupplierMoqModal } from '@/components/purchase/modals/SupplierMoqModal';
+import {
+  DEFAULT_SUPPLIER_MOQ_CONFIG,
+  type SupplierMoqConfig,
+} from '@/lib/gfs/supplierMoq';
 import {
   simulateItemInventory,
   simulateVirtualOrderPlan,
@@ -353,6 +359,7 @@ export const MatOrderDayView: React.FC = () => {
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
   const [showOnlySimShortage, setShowOnlySimShortage] = useState<boolean>(false);
   const [showOnlyChangeover, setShowOnlyChangeover] = useState<boolean>(false);
+  const [showOnlyStaged, setShowOnlyStaged] = useState<boolean>(false);
   const [simStripMode, setSimStripMode] = useState<'all' | 'risk' | 'off'>('all');
   const [sortMode, setSortMode] = useState<'urgency' | 'cutoff' | 'default'>('default');
   const [cutoffSlotFilter, setCutoffSlotFilter] = useState<CutoffSlotKey>('all');
@@ -466,6 +473,46 @@ export const MatOrderDayView: React.FC = () => {
       }
     } finally {
       setIsSavingSplitConfig(false);
+    }
+  }, []);
+
+  // 거래처별 권장 물량(MOQ · 차량 한도) 비차단 설정
+  const [supplierMoqConfig, setSupplierMoqConfig] = useState<SupplierMoqConfig>(DEFAULT_SUPPLIER_MOQ_CONFIG);
+  const [showMoqModal, setShowMoqModal] = useState<boolean>(false);
+  const [isSavingMoqConfig, setIsSavingMoqConfig] = useState<boolean>(false);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/gfs/supplier-moq-config', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (active && json?.success && json?.data) {
+          setSupplierMoqConfig(json.data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveMoqConfig = useCallback(async (next: SupplierMoqConfig) => {
+    setIsSavingMoqConfig(true);
+    try {
+      const res = await fetch('/api/gfs/supplier-moq-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && json?.data) {
+        setSupplierMoqConfig(json.data);
+        setShowMoqModal(false);
+      } else {
+        alert(json?.error || '물량 기준 저장에 실패했습니다.');
+      }
+    } finally {
+      setIsSavingMoqConfig(false);
     }
   }, []);
 
@@ -1799,8 +1846,90 @@ export const MatOrderDayView: React.FC = () => {
     };
   }, [baseDayRows]);
 
+  // 현재 날짜에 체크(발주 담기)한 고유 품목 수 (분할입고 건 중복 제외)
+  const currentDayStagedRowCount = useMemo(() => {
+    const rowIdSet = new Set<number>();
+    Object.values(stagedOrders).forEach((entry) => {
+      if (entry.orderDate === currentDayDate) {
+        rowIdSet.add(entry.rowId);
+      }
+    });
+    return rowIdSet.size;
+  }, [stagedOrders, currentDayDate]);
+
+  // 체크한 품목만 보기 모드일 때의 전체 행 목록 (요일패턴·정본·휴면 필터와 무관하게 체크된 모든 품목 표시)
+  const stagedOnlyRows = useMemo(() => {
+    if (!showOnlyStaged) return [];
+    const rowIdSet = new Set<number>();
+    Object.values(stagedOrders).forEach((entry) => {
+      if (entry.orderDate === currentDayDate) {
+        rowIdSet.add(entry.rowId);
+      }
+    });
+    const mapped = rows
+      .filter((r) => rowIdSet.has(r.id))
+      .map((r) => {
+        if (supplierFilter !== '전체' && r.supplier !== supplierFilter) return null;
+        if (warehouseFilter !== '전체' && (r.warehouse || '').trim() !== warehouseFilter) return null;
+        const pattern = classifyPattern(r.supplier, r.orderDay);
+        if (patternFilter !== '전체' && pattern !== patternFilter) return null;
+        if (keyword.trim() && !matchesSearchKeyword([r.name, r.supplier], keyword)) return null;
+        const m = getRowMetrics(r, dayIdx);
+        return { r, m, pattern };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (sortMode === 'urgency') {
+      const rank = (item: (typeof mapped)[number]) => {
+        if (item.m.auditStatus === 'critical') return 0;
+        if (item.m.auditStatus === 'warning') return 1;
+        if (item.m.dayQty > 0) return 2;
+        return 3;
+      };
+      mapped.sort((a, b) => rank(a) - rank(b) || a.m.stockDays - b.m.stockDays);
+    } else if (sortMode === 'cutoff') {
+      const getCutoffSortKey = (item: (typeof mapped)[number]) => {
+        const info = resolveOrderMethodInfo({
+          orderMethod: item.r.orderMethod,
+          supplier: item.r.supplier,
+          warehouse: item.r.warehouse,
+          productName: item.r.name,
+        });
+        const isCompleted = (item.r.pendingBoxes || 0) > 0;
+        if (isCompleted) return { tier: 3, mins: info.cutoffMinutes ?? 9999 };
+        if (info.cutoffMinutes === null) return { tier: 2, mins: 9999 };
+        if (info.cutoffMinutes < nowKstMinutes) return { tier: 0, mins: info.cutoffMinutes };
+        return { tier: 1, mins: info.cutoffMinutes };
+      };
+      mapped.sort((a, b) => {
+        const ka = getCutoffSortKey(a);
+        const kb = getCutoffSortKey(b);
+        return (
+          ka.tier - kb.tier ||
+          ka.mins - kb.mins ||
+          a.r.supplier.localeCompare(b.r.supplier, 'ko') ||
+          a.m.stockDays - b.m.stockDays
+        );
+      });
+    }
+    return mapped;
+  }, [
+    showOnlyStaged,
+    stagedOrders,
+    currentDayDate,
+    rows,
+    supplierFilter,
+    warehouseFilter,
+    patternFilter,
+    keyword,
+    dayIdx,
+    getRowMetrics,
+    sortMode,
+    nowKstMinutes,
+  ]);
+
   const dayRows = useMemo(() => {
-    let list = baseDayRows;
+    let list = showOnlyStaged ? stagedOnlyRows : baseDayRows;
     if (cutoffSlotFilter !== 'all') {
       list = list.filter(({ r }) => {
         const info = resolveOrderMethodInfo({
@@ -1812,14 +1941,14 @@ export const MatOrderDayView: React.FC = () => {
         return getCutoffSlotKey(info.cutoffMinutes) === cutoffSlotFilter;
       });
     }
-    if (showOnlySimShortage) {
+    if (!showOnlyStaged && showOnlySimShortage) {
       list = list.filter(({ r }) => (shortageScanData.byRowId.get(r.id)?.shortageCount || 0) > 0);
     }
-    if (showOnlyChangeover) {
+    if (!showOnlyStaged && showOnlyChangeover) {
       list = list.filter(({ r }) => Boolean(r.changeover));
     }
     return list;
-  }, [baseDayRows, cutoffSlotFilter, showOnlySimShortage, showOnlyChangeover, shortageScanData.byRowId]);
+  }, [showOnlyStaged, stagedOnlyRows, baseDayRows, cutoffSlotFilter, showOnlySimShortage, showOnlyChangeover, shortageScanData.byRowId]);
 
   // 비수주·장기무변동 휴면 재고 목록 (모달 검토용)
   const dormantRows = useMemo(() => {
@@ -2720,7 +2849,15 @@ export const MatOrderDayView: React.FC = () => {
   ): Promise<{
     ok: boolean;
     orderDate: string;
-    createdOrders: { orderNo: string; itemCount: number }[];
+    createdOrders: {
+      orderNo: string;
+      itemCount: number;
+      merged?: boolean;
+      addedBoxes?: number;
+      previousTotal?: number;
+      nextTotal?: number;
+      summary?: string;
+    }[];
     failedMat: any[];
     error?: string;
   }> => {
@@ -2824,11 +2961,14 @@ export const MatOrderDayView: React.FC = () => {
 
       if (duplicateItems.length > 0) {
         const dupMsg =
-          `⚠️ [기발주 포함 추가 발주 확인]\n\n` +
-          `바구니에 담은 품목 중 ${duplicateItems.length}개 품목은 기존 미입고 발주분이 있습니다:\n\n` +
+          `ℹ️ [기존 확정 발주서 자동 병합 안내]\n\n` +
+          `바구니에 담은 품목 중 ${duplicateItems.length}건은 이미 미입고 발주분이 있습니다:\n\n` +
           duplicateItems.slice(0, 5).join('\n') +
           (duplicateItems.length > 5 ? `\n...외 ${duplicateItems.length - 5}건` : '') +
-          `\n\n추가 발주를 진행하시겠습니까?\n(취소를 누르면 저장이 중단됩니다.)`;
+          `\n\n• 같은 발주일·거래처·입고예정일의 미입고 전표('발주')가 있으면\n` +
+          `  중복 전표를 만들지 않고 기존 전표에 수량을 합산·병합합니다.\n` +
+          `• (카톡·문자 발주 업체는 병합 후 기존/추가/총수량을 다시 안내하세요.)\n\n` +
+          `추가 발주를 진행하시겠습니까?`;
         if (!confirm(dupMsg)) return;
       }
 
@@ -2896,7 +3036,14 @@ export const MatOrderDayView: React.FC = () => {
       try {
         const succeededDates = new Set<string>();
         const failedNamesByDate = new Map<string, Set<string>>();
-        const allCreated: { orderDate: string; orderNo: string; itemCount: number }[] = [];
+        const allCreated: {
+          orderDate: string;
+          orderNo: string;
+          itemCount: number;
+          merged?: boolean;
+          addedBoxes?: number;
+          summary?: string;
+        }[] = [];
         const allFailedMat: { orderDate: string; name: string; reason: string }[] = [];
         const dateErrors: string[] = [];
 
@@ -2929,7 +3076,14 @@ export const MatOrderDayView: React.FC = () => {
           if (result.ok) {
             succeededDates.add(group.orderDate);
             result.createdOrders.forEach((o) =>
-              allCreated.push({ orderDate: group.orderDate, orderNo: o.orderNo, itemCount: o.itemCount })
+              allCreated.push({
+                orderDate: group.orderDate,
+                orderNo: o.orderNo,
+                itemCount: o.itemCount,
+                merged: o.merged,
+                addedBoxes: o.addedBoxes,
+                summary: o.summary,
+              })
             );
           } else {
             dateErrors.push(`[${group.orderDate}] ${result.error}`);
@@ -2980,13 +3134,22 @@ export const MatOrderDayView: React.FC = () => {
         const errSection = dateErrors.length > 0 ? `\n\n❌ 실패 내역:\n${dateErrors.join('\n')}` : '';
 
         if (allCreated.length > 0) {
+          const mergedCnt = allCreated.filter((o) => o.merged).length;
+          const newCnt = allCreated.length - mergedCnt;
           const orderPreview = allCreated
             .slice(0, 6)
-            .map((o) => `• ${o.orderNo} (${o.orderDate}, ${o.itemCount}품목)`)
+            .map((o) =>
+              o.merged
+                ? `• [병합] ${o.orderNo} (${o.orderDate}) ${o.summary || `+${o.addedBoxes || 0}b`}`
+                : `• [신규] ${o.orderNo} (${o.orderDate}, ${o.itemCount}품목)`
+            )
             .join('\n');
+          const summaryParts: string[] = [];
+          if (mergedCnt > 0) summaryParts.push(`기존 전표 병합 ${mergedCnt}건`);
+          if (newCnt > 0) summaryParts.push(`신규 발행 ${newCnt}건`);
           alert(
             `✅ 발주 담기 일괄 확정 완료!\n\n` +
-              `• 생성된 발주서: 총 ${allCreated.length}건 발행 완료\n` +
+              `• 처리 결과: ${summaryParts.join(' · ')}\n` +
               orderPreview +
               (allCreated.length > 6 ? `\n...외 ${allCreated.length - 6}건` : '') +
               failedWarn +
@@ -3875,9 +4038,10 @@ export const MatOrderDayView: React.FC = () => {
               onClick={() => {
                 setMainMode('order');
                 setOrderViewMode('sheet');
+                setShowOnlyStaged(false);
               }}
               className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-black transition cursor-pointer whitespace-nowrap ${
-                mainMode === 'order' && orderViewMode === 'sheet'
+                mainMode === 'order' && orderViewMode === 'sheet' && !showOnlyStaged
                   ? 'bg-slate-900 text-white shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-white'
               }`}
@@ -3886,10 +4050,43 @@ export const MatOrderDayView: React.FC = () => {
               <span>① 전체 발주시트</span>
               <span
                 className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
-                  mainMode === 'order' && orderViewMode === 'sheet' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
+                  mainMode === 'order' && orderViewMode === 'sheet' && !showOnlyStaged
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-200 text-slate-700'
                 }`}
               >
-                {dayRows.length}
+                {showOnlyStaged ? baseDayRows.length : dayRows.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMainMode('order');
+                setOrderViewMode('sheet');
+                setShowOnlyStaged(true);
+              }}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-black transition cursor-pointer whitespace-nowrap ${
+                mainMode === 'order' && orderViewMode === 'sheet' && showOnlyStaged
+                  ? 'bg-blue-600 text-white shadow-2xs'
+                  : currentDayStagedRowCount > 0
+                  ? 'text-blue-700 hover:text-blue-900 hover:bg-white'
+                  : 'text-slate-500 hover:text-slate-800 hover:bg-white'
+              }`}
+              title="각 품목 맨 앞 체크박스를 선택한 품목만 모아서 봅니다"
+            >
+              <CheckSquare className="w-3.5 h-3.5" />
+              <span>체크한 품목</span>
+              <span
+                className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full font-bold ${
+                  mainMode === 'order' && orderViewMode === 'sheet' && showOnlyStaged
+                    ? 'bg-white/20 text-white'
+                    : currentDayStagedRowCount > 0
+                    ? 'bg-blue-100 text-blue-800'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {currentDayStagedRowCount}
               </span>
             </button>
 
@@ -4623,16 +4820,24 @@ export const MatOrderDayView: React.FC = () => {
                         )}
                       </div>
 
-                      {/* 슬림 핵심 KPI 요약 (1개 통합 칩) */}
-                      <div
-                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border whitespace-nowrap ${
+                      {/* 슬림 핵심 KPI 요약 (1개 통합 칩 · 체크 항목이 있으면 클릭 시 체크한 품목만 토글) */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (currentDayStagedRowCount > 0 || showOnlyStaged) {
+                            setShowOnlyStaged((prev) => !prev);
+                          }
+                        }}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border whitespace-nowrap transition ${
                           currentDayStaged.count > 0
-                            ? 'bg-blue-600 text-white border-blue-700'
-                            : 'bg-slate-50 text-slate-800 border-slate-200'
+                            ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-700 cursor-pointer'
+                            : 'bg-slate-50 text-slate-800 border-slate-200 cursor-default'
                         }`}
                         title={
                           currentDayStaged.count > 0
-                            ? `선택(담김) ${currentDayStaged.count}건 합계`
+                            ? showOnlyStaged
+                              ? `체크한 품목만 보기 중 — 클릭하여 전체 보기`
+                              : `선택(담김) ${currentDayStagedRowCount}품목 합계 — 클릭하여 체크한 품목만 보기`
                             : `당일 예상 발주 합계 · 평균 재고유지 ${dayTotals.avgRunway.toFixed(1)}일`
                         }
                       >
@@ -4644,13 +4849,13 @@ export const MatOrderDayView: React.FC = () => {
                         <span className={`text-[11px] ${currentDayStaged.count > 0 ? 'text-blue-200' : 'text-slate-300'}`}>|</span>
                         <span className="font-mono font-bold text-[12.5px]">
                           {currentDayStaged.count > 0
-                            ? `${currentDayStaged.boxes.toLocaleString()}b (${currentDayStaged.count}건)`
+                            ? `${currentDayStaged.boxes.toLocaleString()}b (${currentDayStagedRowCount}건)`
                             : `${dayTotals.boxes.toLocaleString()}b (${dayRows.length}건)`}
                         </span>
                         <span className={`hidden xl:inline text-[11px] ${currentDayStaged.count > 0 ? 'text-blue-100' : 'text-slate-500'}`}>
                           · 유지 {dayTotals.avgRunway.toFixed(1)}일
                         </span>
-                      </div>
+                      </button>
 
                       {/* 긴급/미달 알림 칩 (필요 시에만 강조) */}
                       {dayTotals.criticalCount > 0 && (
@@ -4754,13 +4959,14 @@ export const MatOrderDayView: React.FC = () => {
                           </button>
                         ))}
                       </div>
-                      {(urgencyFilter !== 'all' || showOnlySimShortage || showOnlyChangeover) && (
+                      {(urgencyFilter !== 'all' || showOnlySimShortage || showOnlyChangeover || showOnlyStaged) && (
                         <button
                           type="button"
                           onClick={() => {
                             setUrgencyFilter('all');
                             setShowOnlySimShortage(false);
                             setShowOnlyChangeover(false);
+                            setShowOnlyStaged(false);
                           }}
                           className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 text-[11.5px] font-bold cursor-pointer"
                         >
@@ -4825,6 +5031,22 @@ export const MatOrderDayView: React.FC = () => {
                           </span>
                         )}
                         <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showSplitDrawer ? 'rotate-180' : ''}`} />
+                      </button>
+
+                      {/* 거래처 권장 물량·차량 한도 설정 (비차단) */}
+                      <button
+                        type="button"
+                        onClick={() => setShowMoqModal(true)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap bg-white hover:bg-slate-50 text-slate-600 border-slate-300"
+                        title="거래처별 최소 권장 박스·금액·차량 한도 설정 (발주 차단 없음)"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        <span>물량 기준</span>
+                        {Object.keys(supplierMoqConfig.rules || {}).length > 0 && (
+                          <span className="px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700 text-[10.5px] font-mono font-bold">
+                            {Object.keys(supplierMoqConfig.rules || {}).length}
+                          </span>
+                        )}
                       </button>
 
                       {/* 상세 필터 토글 */}
@@ -5381,6 +5603,20 @@ export const MatOrderDayView: React.FC = () => {
               >
                 {showOnlyOrderable && !showOnlyUrgentUnallocated ? '금일 발주가능' : '전체품목'}
               </button>
+              <button
+                type="button"
+                onClick={() => setShowOnlyStaged((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[13px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                  showOnlyStaged
+                    ? 'bg-blue-600 text-white border-blue-700'
+                    : currentDayStagedRowCount > 0
+                    ? 'bg-blue-50 text-blue-800 border-blue-300 hover:bg-blue-100'
+                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                <span>체크한 품목 {currentDayStagedRowCount}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-2">
@@ -5418,6 +5654,8 @@ export const MatOrderDayView: React.FC = () => {
               currentDayDate={currentDayDate}
               nowKstMinutes={nowKstMinutes}
               items={briefingSources}
+              moqConfig={supplierMoqConfig}
+              onOpenMoqModal={() => setShowMoqModal(true)}
               onChangeBoxes={(rowId, nextBoxes) => {
                 setOverrides((prev) => ({
                   ...prev,
@@ -5465,7 +5703,7 @@ export const MatOrderDayView: React.FC = () => {
           <div className="flex-1 flex flex-col min-h-0">
             {/* 마감 시간대 필터 바 (상세 필터 열림 또는 마감 필터 활성 시에만 노출) */}
             {(showAdvancedFilters || cutoffSlotFilter !== 'all') && (
-              <div className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-slate-50/80 border-b border-slate-200 overflow-x-auto">
+              <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-slate-50/80 border-b border-slate-200">
                 <span className="text-[11px] font-black text-slate-500 whitespace-nowrap mr-0.5">
                   마감시간대
                 </span>
@@ -5531,7 +5769,7 @@ export const MatOrderDayView: React.FC = () => {
                 />
               </div>
             )}
-            <div className={showLargeTableModal ? 'flex-1 overflow-auto' : 'flex-1 overflow-y-auto overflow-x-hidden'}>
+            <div className="flex-1 overflow-y-auto overflow-x-hidden">
             {isLoading ? (
               <div className="w-full h-full flex flex-col items-center justify-center p-16 gap-3 text-slate-400">
                 <RefreshCw className="w-8 h-8 animate-spin text-blue-500" />
@@ -5540,40 +5778,32 @@ export const MatOrderDayView: React.FC = () => {
                 </div>
               </div>
             ) : (
-              <table
-                className={
-                  showLargeTableModal
-                    ? 'min-w-full w-max table-auto text-left border-collapse whitespace-nowrap'
-                    : 'w-full table-fixed text-left border-collapse'
-                }
-              >
-                {!showLargeTableModal && (
-                  <colgroup>
-                    <col className="w-[2.4%]" />
-                    <col className="w-[2.4%]" />
-                    <col className="w-[7.5%]" />
-                    <col className="w-[9.0%]" />
-                    <col className="w-[17.0%]" />
-                    <col className="w-[8.5%]" />
-                    <col className="w-[7.2%]" />
-                    <col className="w-[5.5%]" />
-                    <col className="w-[7.0%]" />
-                    <col className="w-[8.0%]" />
-                    <col className="w-[9.0%]" />
-                    <col className="w-[6.8%]" />
-                    <col className="w-[5.5%]" />
-                    <col className="w-[4.2%]" />
-                  </colgroup>
-                )}
-                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-800 text-[12.5px] 2xl:text-[13.5px] font-black border-b border-slate-300 tracking-tight select-none">
+              <table className="w-full table-fixed text-left border-collapse">
+                <colgroup>
+                  <col className="w-[2.4%]" />
+                  <col className="w-[2.2%]" />
+                  <col className="w-[7.0%]" />
+                  <col className="w-[7.6%]" />
+                  <col className="w-[16.4%]" />
+                  <col className="w-[8.8%]" />
+                  <col className="w-[6.6%]" />
+                  <col className="w-[5.8%]" />
+                  <col className="w-[7.2%]" />
+                  <col className="w-[7.2%]" />
+                  <col className="w-[9.4%]" />
+                  <col className="w-[7.4%]" />
+                  <col className="w-[7.4%]" />
+                  <col className="w-[4.6%]" />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-800 text-[11px] xl:text-[12px] 2xl:text-[13px] font-black border-b border-slate-300 tracking-tight leading-tight select-none">
                   <tr>
-                    <th className="py-2.5 px-1 text-center">
+                    <th className="py-2 px-0.5 text-center">
                       <input
                         type="checkbox"
                         checked={isAllVisibleStaged}
                         disabled={visibleStageableRows.length === 0}
                         onChange={handleToggleAllVisibleStage}
-                        className="w-4 h-4 rounded text-blue-600 cursor-pointer accent-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
+                        className="w-3.5 h-3.5 xl:w-4 xl:h-4 rounded text-blue-600 cursor-pointer accent-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
                         title={
                           visibleStageableRows.length === 0
                             ? '현재 화면에 담을 수 있는 발주 수량 품목이 없습니다.'
@@ -5584,54 +5814,83 @@ export const MatOrderDayView: React.FC = () => {
                         aria-label="현재 화면 품목 전체 발주 담기"
                       />
                     </th>
-                    <th className="py-2.5 px-1 text-center">No</th>
-                    <th className="py-2.5 px-1.5">거래처</th>
-                    <th className="py-2.5 px-1.5">
-                      발주방법 · 마감
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">채널·마감시각</span>
+                    <th className="py-2 px-0.5 text-center">No</th>
+                    <th className="py-2 px-1">거래처</th>
+                    <th className="py-2 px-1">
+                      발주·마감
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">채널·시각</span>
                     </th>
-                    <th className="py-2.5 px-2">품목명</th>
-                    <th className="py-2.5 px-1 text-center">
+                    <th className="py-2 px-1.5">품목명</th>
+                    <th className="py-2 px-1 text-center">
                       패턴·창고
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">납품·입고일</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">납품·입고일</span>
                     </th>
-                    <th className="py-2.5 px-1.5 text-right bg-slate-50 text-slate-800">
+                    <th className="py-2 px-1 text-right bg-slate-50 text-slate-800">
                       가용재고
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">실+입고</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">실+입고</span>
                     </th>
-                    <th className="py-2.5 px-1.5 text-right">
+                    <th className="py-2 px-1 text-right">
                       일소진
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">봉/일</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">봉/일</span>
                     </th>
-                    <th className="py-2.5 px-1 text-center bg-slate-100 text-slate-800 font-black border-x border-slate-200">
+                    <th className="py-2 px-1 text-center bg-slate-100 text-slate-800 font-black border-x border-slate-200">
                       유지일
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">Runway · 10일시뮬</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">시뮬</span>
                     </th>
-                    <th className="py-2.5 px-1 text-center">
+                    <th className="py-2 px-1 text-center">
                       확보일수
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">며칠분 확보·목표재고</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">목표재고</span>
                     </th>
-                    <th className="py-2.5 px-1.5 text-right bg-slate-100 text-slate-900 border-x border-slate-200">
-                      {DAY_CHARS[dayIdx]}요일 발주수량
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-blue-700 font-bold leading-tight">자동계산(박스)</span>
+                    <th className="py-2 px-1 text-right bg-slate-100 text-slate-900 border-x border-slate-200">
+                      {DAY_CHARS[dayIdx]}요일 발주
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-blue-700 font-bold leading-tight">자동(박스)</span>
                     </th>
-                    <th className="py-2.5 px-1.5 text-right">
+                    <th className="py-2 px-1 text-right">
                       단가·입수
-                      <span className="block text-[10.5px] 2xl:text-[11px] text-slate-500 font-bold leading-tight">봉 / 박스</span>
+                      <span className="block text-[9.5px] xl:text-[10.5px] text-slate-500 font-bold leading-tight">봉/박스</span>
                     </th>
-                    <th className="py-2.5 px-1.5 text-right font-black">발주금액</th>
-                    <th className="py-2.5 px-0.5 text-center">
+                    <th className="py-2 px-1 text-right font-black">발주금액</th>
+                    <th className="py-2 px-0.5 text-center">
                       관리
-                      <span className="block text-[10px] 2xl:text-[10.5px] text-slate-500 font-bold leading-tight">근거·삭제</span>
+                      <span className="block text-[9.5px] xl:text-[10px] text-slate-500 font-bold leading-tight">근거·삭제</span>
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-[13.5px] 2xl:text-[14.5px]">
+                <tbody className="divide-y divide-slate-100 text-[12px] xl:text-[13px] 2xl:text-[14px]">
                   {dayRows.length === 0 ? (
                     <tr>
                       <td colSpan={14} className="py-20 text-center">
                         <div className="max-w-md mx-auto flex flex-col items-center gap-3">
-                          {confirmedPoList.length > 0 &&
+                          {showOnlyStaged ? (
+                            <>
+                              <CheckSquare className="w-12 h-12 text-blue-300" />
+                              <div className="text-[15px] font-black text-slate-700">
+                                {DAY_CHARS[dayIdx]}요일({currentDayDate})에 체크한 품목이 없습니다.
+                              </div>
+                              <p className="text-[13px] text-slate-500">
+                                {currentDayStagedRowCount > 0
+                                  ? '현재 검색어 또는 거래처·창고·패턴 필터에 맞는 체크 품목이 없습니다.'
+                                  : '전체 발주시트에서 각 품목 맨 앞 체크박스를 선택하면 이곳에 모아 볼 수 있습니다.'}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (currentDayStagedRowCount > 0) {
+                                    setSupplierFilter('전체');
+                                    setWarehouseFilter('전체');
+                                    setPatternFilter('전체');
+                                    setCutoffSlotFilter('all');
+                                    setKeyword('');
+                                  } else {
+                                    setShowOnlyStaged(false);
+                                  }
+                                }}
+                                className="mt-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-2xs transition cursor-pointer"
+                              >
+                                {currentDayStagedRowCount > 0 ? '필터 초기화' : '① 전체 발주시트로 돌아가기'}
+                              </button>
+                            </>
+                          ) : confirmedPoList.length > 0 &&
                           supplierFilter === '전체' &&
                           warehouseFilter === '전체' &&
                           patternFilter === '전체' &&
@@ -5798,11 +6057,9 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 거래처명 */}
-                          <td className="py-2 px-1.5">
+                          <td className="py-1.5 px-1">
                             <div
-                              className={`text-[12.5px] 2xl:text-[13.5px] font-black text-slate-800 tracking-tight ${
-                                showLargeTableModal ? 'whitespace-nowrap' : 'leading-snug break-keep'
-                              }`}
+                              className="text-[11.5px] xl:text-[12.5px] 2xl:text-[13.5px] font-black text-slate-800 tracking-tight leading-snug break-keep"
                               title={r.supplier}
                             >
                               {r.supplier}
@@ -5810,7 +6067,7 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 발주방법 · 마감시각 (거래처 오른쪽 인라인 표시) */}
-                          <td className="py-2 px-1.5">
+                          <td className="py-1.5 px-1">
                             {(() => {
                               const orderInfo = resolveOrderMethodInfo({
                                 orderMethod: r.orderMethod,
@@ -5849,7 +6106,7 @@ export const MatOrderDayView: React.FC = () => {
                                         partnerEmail: r.partnerEmail,
                                       });
                                     }}
-                                    className={`text-left text-[11.5px] 2xl:text-[12px] font-bold tracking-tight whitespace-nowrap hover:underline cursor-pointer ${
+                                    className={`text-left text-[10.5px] xl:text-[11.5px] 2xl:text-[12px] font-bold tracking-tight leading-tight break-keep hover:underline cursor-pointer ${
                                       badge.kind === 'completed'
                                         ? 'text-slate-400'
                                         : badge.kind === 'overdue'
@@ -5965,24 +6222,20 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 품목명 (클릭 시 현 재고상태 & 7일 재고추이 드로어 오픈) */}
-                          <td className="py-2 px-1.5 font-bold text-slate-900 min-w-0 overflow-hidden">
-                            <div className="flex items-center gap-1 min-w-0 w-full">
+                          <td className="py-1.5 px-1.5 font-bold text-slate-900 min-w-0 overflow-hidden">
+                            <div className="flex flex-col items-start gap-0.5 min-w-0 w-full">
                               <button
                                 type="button"
                                 onClick={() => setInsightRowId(r.id)}
-                                className="group flex items-center gap-1 min-w-0 text-left cursor-pointer hover:text-blue-700 transition-colors"
+                                className="group flex items-start gap-1 min-w-0 max-w-full text-left cursor-pointer hover:text-blue-700 transition-colors"
                                 title={`${r.name} — 클릭하여 현 재고상태 및 지난 7일 재고 변화·향후 발주 시뮬레이션 보기`}
                               >
-                                <span
-                                  className={`text-[13.5px] 2xl:text-[14.5px] font-bold tracking-tight min-w-0 group-hover:underline ${
-                                    showLargeTableModal ? 'whitespace-nowrap' : 'leading-snug break-keep'
-                                  }`}
-                                >
+                                <span className="text-[12px] xl:text-[13px] 2xl:text-[14px] font-bold tracking-tight min-w-0 group-hover:underline leading-snug break-keep">
                                   {r.name}
                                 </span>
-                                <BarChart3 className="w-3.5 h-3.5 shrink-0 text-slate-300 group-hover:text-blue-600 transition-colors" />
+                                <BarChart3 className="w-3 h-3 xl:w-3.5 xl:h-3.5 mt-0.5 shrink-0 text-slate-300 group-hover:text-blue-600 transition-colors" />
                               </button>
-                              <span className="shrink-0 flex items-center gap-0.5">
+                              <div className="flex flex-wrap items-center gap-0.5 max-w-full">
                                 <ProductLifecycleBadge
                                   status={r.status}
                                   discontinuedDate={r.discontinuedDate}
@@ -5999,7 +6252,7 @@ export const MatOrderDayView: React.FC = () => {
                                       if (mi) openTab(mi);
                                     }}
                                     title={`${r.changeover.detail}${r.changeover.cancelPoNos.length ? ` (${r.changeover.cancelPoNos.join(', ')})` : ''} — 클릭하여 메뉴전환/단종발주 열기`}
-                                    className={`inline-flex items-center gap-0.5 text-[10.5px] 2xl:text-[11px] font-black px-1.5 py-0.5 rounded-full border whitespace-nowrap cursor-pointer transition-opacity hover:opacity-80 ${
+                                    className={`inline-flex items-center gap-0.5 text-[10px] xl:text-[10.5px] font-black px-1.5 py-[1px] rounded-full border leading-tight cursor-pointer transition-opacity hover:opacity-80 ${
                                       r.changeover.bucket === 'delete_exclusive'
                                         ? 'bg-rose-100 text-rose-800 border-rose-300'
                                         : r.changeover.bucket === 'renewal_phaseout'
@@ -6015,13 +6268,13 @@ export const MatOrderDayView: React.FC = () => {
                                   </button>
                                 )}
                                 {m.cautionLabel && (
-                                  <span className="inline-flex items-center gap-0.5 text-[10.5px] 2xl:text-[11px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 shadow-xs whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] xl:text-[10.5px] font-black px-1.5 py-[1px] rounded-full bg-rose-100 text-rose-800 border border-rose-300 shadow-xs leading-tight">
                                     {m.cautionLabel}
                                   </span>
                                 )}
                                 {r.isDormant && (
                                   <span
-                                    className={`inline-flex items-center gap-0.5 text-[10.5px] 2xl:text-[11px] font-black px-1.5 py-0.5 rounded-full border whitespace-nowrap ${
+                                    className={`inline-flex items-center gap-0.5 text-[10px] xl:text-[10.5px] font-black px-1.5 py-[1px] rounded-full border leading-tight ${
                                       r.dormantTier === 'unlinked_dormant'
                                         ? 'bg-amber-100 text-amber-900 border-amber-300'
                                         : 'bg-slate-100 text-slate-700 border-slate-300'
@@ -6035,19 +6288,19 @@ export const MatOrderDayView: React.FC = () => {
                                     {r.dormantTier === 'unlinked_dormant' ? '미연결·휴면' : `비수주 ${dormantDays}일+`}
                                   </span>
                                 )}
-                              </span>
+                              </div>
                             </div>
                           </td>
 
                           {/* 발주요일 · 보관창고 · 입고예정 */}
-                          <td className="py-2 px-1.5 text-center align-middle">
+                          <td className="py-1.5 px-1 text-center align-middle">
                             {/* 1행: 발주패턴 + 보관창고 */}
-                            <div className="inline-flex flex-wrap items-center justify-center gap-1">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold border leading-tight bg-slate-100 text-slate-800 border-slate-200 whitespace-nowrap">
+                            <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-bold border leading-tight bg-slate-100 text-slate-800 border-slate-200">
                                 {pattern}
                               </span>
                               <span
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[12px] font-bold border leading-tight whitespace-nowrap ${
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-bold border leading-tight ${
                                   (r.warehouse || '').includes('냉동')
                                     ? 'bg-sky-50 text-sky-700 border-sky-200'
                                     : (r.warehouse || '').includes('냉장')
@@ -6097,7 +6350,7 @@ export const MatOrderDayView: React.FC = () => {
                                 <div className="mt-1.5 flex flex-col items-center gap-1">
                                   {/* 2행: 입고예정일 (클릭 시 희망입고일 직접 선택) */}
                                   <div
-                                    className={`relative inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-bold border whitespace-nowrap transition cursor-pointer ${
+                                    className={`relative inline-flex items-center justify-center gap-0.5 px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-bold border max-w-full text-center leading-tight transition cursor-pointer ${
                                       isCustomDeliv
                                         ? 'text-violet-800 bg-violet-50 border-violet-300 hover:bg-violet-100'
                                         : isNextOrderDay
@@ -6165,7 +6418,7 @@ export const MatOrderDayView: React.FC = () => {
 
                                   {/* 3행: 분할입고 · 10일 시뮬 나란히 */}
                                   {!m.isPastScheduledDeletion && (
-                                    <div className="inline-flex items-center justify-center gap-1">
+                                    <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -6188,7 +6441,7 @@ export const MatOrderDayView: React.FC = () => {
                                           })
                                         }
                                         title="서로 다른 입고일로 나눠서 발주 입력 (예: 12/08 2박스 + 12/09 2박스)"
-                                        className={`px-2 py-0.5 rounded-md text-[11.5px] font-semibold border transition cursor-pointer whitespace-nowrap ${
+                                        className={`px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
                                           rowStagedList.length >= 2
                                             ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
                                             : 'bg-white hover:bg-slate-50 text-slate-600 hover:text-indigo-700 border-slate-200 hover:border-indigo-300'
@@ -6202,7 +6455,7 @@ export const MatOrderDayView: React.FC = () => {
                                         type="button"
                                         onClick={() => setSimTargetRowId(r.id)}
                                         title="오후 입고 기준으로 향후 10일 재고·쇼트 시뮬레이션을 확인합니다."
-                                        className="px-2 py-0.5 rounded-md text-[11.5px] font-semibold border bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border-slate-200 hover:border-blue-300 transition cursor-pointer whitespace-nowrap"
+                                        className="px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-semibold border bg-white hover:bg-blue-50 text-slate-600 hover:text-blue-700 border-slate-200 hover:border-blue-300 transition cursor-pointer whitespace-nowrap"
                                       >
                                         시뮬
                                       </button>
@@ -6215,18 +6468,18 @@ export const MatOrderDayView: React.FC = () => {
 
                           {/* 현장 가용재고 (실재고 + 입고예정 - 당일예상소진) */}
                           <td
-                            className="py-1.5 px-1.5 text-right bg-slate-50/70 font-mono"
+                            className="py-1.5 px-1 text-right bg-slate-50/70 font-mono"
                             title={`실재고 ${r.currentStock.toLocaleString()}${uLabel} + 입고예정 ${r.incoming.toLocaleString()}${uLabel}${
                               (Number(r.consumedSinceSnap) || 0) > 0
                                 ? ` - 당일예상소진 ${Math.round(Number(r.consumedSinceSnap)).toLocaleString()}${uLabel}`
                                 : ''
                             }${(r.pendingBoxes || 0) > 0 ? ` (기발주 ${r.pendingBoxes}box 포함)` : ''}`}
                           >
-                            <div className="font-black text-slate-900 text-[13.5px] 2xl:text-[14.5px] tabular-nums leading-tight">
+                            <div className="font-black text-slate-900 text-[12px] xl:text-[13px] 2xl:text-[14px] tabular-nums leading-tight">
                               {m.totalStock.toLocaleString()}
-                              <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
+                              <span className="text-[10.5px] xl:text-[11px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
                             </div>
-                            <div className="text-[11px] 2xl:text-[11.5px] text-slate-500 font-sans font-medium truncate leading-tight mt-0.5">
+                            <div className="text-[10px] xl:text-[10.5px] text-slate-500 font-sans font-medium leading-tight mt-0.5 break-all">
                               재{r.currentStock.toLocaleString()}+입{r.incoming.toLocaleString()}
                               {(Number(r.consumedSinceSnap) || 0) > 0 && (
                                 <span className="text-amber-700">
@@ -6240,24 +6493,24 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 일소진량 */}
-                          <td className="py-1.5 px-1.5 text-right font-mono">
+                          <td className="py-1.5 px-1 text-right font-mono">
                             {m.dailyUsage > 0 ? (
                               <div className="flex flex-col items-end leading-tight">
-                                <span className="font-extrabold text-slate-800 text-[13.5px] 2xl:text-[14.5px] tabular-nums">
+                                <span className="font-extrabold text-slate-800 text-[12px] xl:text-[13px] 2xl:text-[14px] tabular-nums">
                                   {m.dailyUsage.toLocaleString()}
-                                  <span className="text-[11.5px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
+                                  <span className="text-[10.5px] xl:text-[11px] text-slate-500 font-sans ml-0.5">{uLabel}</span>
                                 </span>
-                                <div className="mt-0.5 flex items-center justify-end gap-1">
+                                <div className="mt-0.5 flex flex-wrap items-center justify-end gap-0.5">
                                   {r.isBomDriven && (
                                     <span
-                                      className="text-[10.5px] px-1 py-[1px] rounded bg-slate-100 text-slate-600 border border-slate-200 font-sans font-bold tracking-tight"
+                                      className="text-[9.5px] xl:text-[10px] px-1 py-[1px] rounded bg-slate-100 text-slate-600 border border-slate-200 font-sans font-bold tracking-tight"
                                       title={`오늘 GS25 수주 x 레시피 BOM 실시간 소요량: ${r.liveBomUsage?.toLocaleString()}${uLabel}/일 (엑셀 기준치: ${r.surveyDailyUsage?.toLocaleString()}${uLabel}/일)`}
                                     >
                                       BOM
                                     </span>
                                   )}
-                                  <span className="text-[10.5px] text-slate-500 font-sans font-semibold tabular-nums whitespace-nowrap">
-                                    ({(Math.round((m.dailyUsage / (m.pack > 0 ? m.pack : 1)) * 10) / 10).toLocaleString()}박스)
+                                  <span className="text-[10px] xl:text-[10.5px] text-slate-500 font-sans font-semibold tabular-nums whitespace-nowrap">
+                                    ({(Math.round((m.dailyUsage / (m.pack > 0 ? m.pack : 1)) * 10) / 10).toLocaleString()}b)
                                   </span>
                                 </div>
                               </div>
@@ -6339,7 +6592,7 @@ export const MatOrderDayView: React.FC = () => {
                                   m.targetDays > 0 && afterOrderDays >= m.targetDays;
                                 return (
                                   <div
-                                    className={`mt-0.5 inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[10.5px] font-mono font-black border leading-tight ${
+                                    className={`mt-0.5 inline-flex flex-wrap items-center justify-center gap-x-0.5 px-1 py-0.2 rounded text-[10px] font-mono font-black border leading-tight max-w-full ${
                                       reachesTarget
                                         ? 'bg-blue-50 text-blue-700 border-blue-200'
                                         : 'bg-amber-50 text-amber-800 border-amber-200'
@@ -6350,8 +6603,8 @@ export const MatOrderDayView: React.FC = () => {
                                       1
                                     )}일 (+${addedDays.toFixed(1)}일)`}
                                   >
-                                    <span>➔ {afterOrderDays.toFixed(1)}일</span>
-                                    <span className="text-[9.5px] opacity-80">
+                                    <span>➔{afterOrderDays.toFixed(1)}일</span>
+                                    <span className="text-[9px] opacity-80">
                                       (+{addedDays.toFixed(1)})
                                     </span>
                                   </div>
@@ -6390,7 +6643,7 @@ export const MatOrderDayView: React.FC = () => {
                                       setSimTargetRowId(r.id);
                                     }}
                                     title="클릭하면 10일 상세 시뮬레이션 창을 엽니다."
-                                    className={`mt-1 w-full max-w-[92px] mx-auto flex flex-col items-center px-1 py-0.5 rounded border transition cursor-pointer leading-tight ${
+                                    className={`mt-1 w-full max-w-full mx-auto flex flex-col items-center px-1 py-0.5 rounded border transition cursor-pointer leading-tight ${
                                       isShort
                                         ? 'bg-rose-50/90 hover:bg-rose-100 text-rose-700 border-rose-200'
                                         : isWarn
@@ -6398,10 +6651,10 @@ export const MatOrderDayView: React.FC = () => {
                                         : 'bg-emerald-50/80 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
                                     }`}
                                   >
-                                    <span className="text-[10px] font-black tracking-tight whitespace-nowrap">
+                                    <span className="text-[9.5px] xl:text-[10px] font-black tracking-tight leading-tight">
                                       {isShort ? shortLabel : isWarn ? warnLabel : '10일 안전'}
                                     </span>
-                                    <span className="text-[9.5px] font-mono font-bold opacity-85 whitespace-nowrap">
+                                    <span className="text-[9px] xl:text-[9.5px] font-mono font-bold opacity-85 leading-tight">
                                       {subLabel}
                                     </span>
                                   </button>
@@ -6410,17 +6663,17 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 확보일수 (마스터 기준 · ±0.5일 / 직접입력 / DB저장) */}
-                          <td className="py-1.5 px-1 text-center">
+                          <td className="py-1.5 px-0.5 text-center">
                             <div className="flex items-center justify-center gap-0.5">
                               <button
                                 type="button"
                                 onClick={() =>
                                   handleStepTargetDays(r.id, m.targetDays, -0.5, m.masterOrderDays)
                                 }
-                                className="w-[18px] h-[18px] 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                                className="w-4 h-4 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
                                 title="확보일수 0.5일 축소"
                               >
-                                <Minus size={10} />
+                                <Minus size={9} />
                               </button>
                               {editingOrderDays?.id === r.id ? (
                                 <input
@@ -6450,7 +6703,7 @@ export const MatOrderDayView: React.FC = () => {
                                       setEditingOrderDays(null);
                                     }
                                   }}
-                                  className="w-11 text-center px-0.5 py-0.5 text-[13px] font-mono font-black border border-blue-400 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                  className="w-9 xl:w-11 text-center px-0.5 py-0.5 text-[12px] font-mono font-black border border-blue-400 rounded bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
                                 />
                               ) : (
                                 <button
@@ -6461,7 +6714,7 @@ export const MatOrderDayView: React.FC = () => {
                                       value: m.targetDays > 0 ? String(m.targetDays) : '0',
                                     })
                                   }
-                                  className={`font-mono font-black text-[13px] 2xl:text-[14px] min-w-[30px] text-center px-0.5 rounded hover:bg-blue-50 transition cursor-pointer ${
+                                  className={`font-mono font-black text-[12px] xl:text-[13px] 2xl:text-[14px] min-w-[24px] text-center px-0.5 rounded hover:bg-blue-50 transition cursor-pointer ${
                                     m.targetDays > 0 ? 'text-slate-800' : 'text-slate-400'
                                   }`}
                                   title="클릭하여 확보일수 직접 입력"
@@ -6474,10 +6727,10 @@ export const MatOrderDayView: React.FC = () => {
                                 onClick={() =>
                                   handleStepTargetDays(r.id, m.targetDays, 0.5, m.masterOrderDays)
                                 }
-                                className="w-[18px] h-[18px] 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
+                                className="w-4 h-4 2xl:w-5 2xl:h-5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold flex items-center justify-center transition cursor-pointer shrink-0"
                                 title="확보일수 0.5일 가산"
                               >
-                                <Plus size={10} />
+                                <Plus size={9} />
                               </button>
                             </div>
                             <div className="flex flex-wrap items-center justify-center gap-0.5 mt-0.5 leading-tight">
@@ -6595,12 +6848,12 @@ export const MatOrderDayView: React.FC = () => {
                                   자동계산 {m.week[dayIdx]}b
                                 </span>
                               ) : null}
-                              <div className="inline-flex items-center justify-end bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs gap-0.5">
+                              <div className="inline-flex items-center justify-end bg-white border border-slate-200 rounded-lg p-0.5 shadow-2xs gap-0">
                                 <button
                                   type="button"
                                   disabled={m.isPastScheduledDeletion || m.dayQty <= 0}
                                   onClick={() => handleDayQtyChange(r, m, String(Math.max(0, m.dayQty - 1)))}
-                                  className="w-5 h-6 flex items-center justify-center rounded text-xs font-black text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                                  className="w-[18px] xl:w-5 h-6 shrink-0 flex items-center justify-center rounded text-xs font-black text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
                                   title="1박스 감소"
                                   aria-label={`${r.name} 발주수량 1박스 감소`}
                                 >
@@ -6613,7 +6866,7 @@ export const MatOrderDayView: React.FC = () => {
                                   disabled={m.isPastScheduledDeletion}
                                   onFocus={(e) => e.currentTarget.select()}
                                   onChange={(e) => handleDayQtyChange(r, m, e.target.value)}
-                                  className={`w-10 xl:w-12 2xl:w-14 text-right px-1 py-0.5 bg-white border rounded text-[13.5px] 2xl:text-[14.5px] font-black font-mono focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
+                                  className={`w-9 xl:w-11 2xl:w-13 text-right px-0.5 py-0.5 bg-white border rounded text-[12px] xl:text-[13px] 2xl:text-[14px] font-black font-mono focus:outline-none focus:ring-2 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${
                                     r.changeover &&
                                     (r.changeover.bucket === 'delete_exclusive' ||
                                       r.changeover.bucket === 'renewal_phaseout') &&
@@ -6632,13 +6885,13 @@ export const MatOrderDayView: React.FC = () => {
                                   type="button"
                                   disabled={m.isPastScheduledDeletion}
                                   onClick={() => handleDayQtyChange(r, m, String(m.dayQty + 1))}
-                                  className="w-5 h-6 flex items-center justify-center rounded text-xs font-black text-slate-600 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
+                                  className="w-[18px] xl:w-5 h-6 shrink-0 flex items-center justify-center rounded text-xs font-black text-slate-600 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-30 disabled:cursor-not-allowed transition cursor-pointer"
                                   title="1박스 추가"
                                   aria-label={`${r.name} 발주수량 1박스 증가`}
                                 >
                                   +
                                 </button>
-                                <span className="text-[11px] font-black text-amber-950 pr-1">b</span>
+                                <span className="hidden xl:inline text-[10.5px] font-black text-amber-950 pr-0.5">b</span>
                               </div>
                               {r.changeover &&
                                 (() => {
@@ -6659,7 +6912,7 @@ export const MatOrderDayView: React.FC = () => {
                                   if (overCap) {
                                     return (
                                       <div
-                                        className="mt-0.5 text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2 leading-tight whitespace-nowrap"
+                                        className="mt-0.5 text-[9.5px] xl:text-[10px] font-black text-rose-700 bg-rose-50 border border-rose-200 rounded px-1 py-0.2 leading-tight text-center max-w-full"
                                         title={`${co.cutoffDate} 종료 예정 전용 자재 — 종료 전 필요 상한 ${co.maxBoxesToCutoff}박스 초과 (불용·폐기 주의)`}
                                       >
                                         ⚠ 상한 {co.maxBoxesToCutoff}b 초과
@@ -6669,7 +6922,7 @@ export const MatOrderDayView: React.FC = () => {
                                   if (sharedDropWarn) {
                                     return (
                                       <div
-                                        className="mt-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.2 leading-tight whitespace-nowrap"
+                                        className="mt-0.5 text-[9.5px] xl:text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1 py-0.2 leading-tight text-center max-w-full"
                                         title={`${co.cutoffDate} 이후 소요량 -${co.dropPct}% 하락 예정 — 추천(${m.suggestedBoxes}b) 초과 발주 주의`}
                                       >
                                         ⚠ -{co.dropPct}% 감량주의
@@ -6683,31 +6936,31 @@ export const MatOrderDayView: React.FC = () => {
 
                           {/* 봉단가 / 박스단가 + 입수량 */}
                           <td
-                            className="py-1.5 px-1.5 text-right font-mono text-slate-800 font-bold leading-tight"
+                            className="py-1.5 px-1 text-right font-mono text-slate-800 font-bold leading-tight"
                             title={`${uLabel}단가: ₩${r.bagPrice.toLocaleString()} / 입수: ${m.pack}${uLabel} / 박스단가: ₩${calcBoxPrice(r.bagPrice, m.pack).toLocaleString()}`}
                           >
-                            <div className="flex items-center justify-end gap-1">
-                              <span className="text-[13px] 2xl:text-[14px] tabular-nums">
+                            <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
+                              <span className="text-[11.5px] xl:text-[12.5px] 2xl:text-[13.5px] tabular-nums">
                                 {r.bagPrice > 0 ? (
                                   `₩${r.bagPrice.toLocaleString()}`
                                 ) : (
-                                  <span className="text-[11.5px] font-sans text-amber-600">미등록</span>
+                                  <span className="text-[10.5px] font-sans text-amber-600">미등록</span>
                                 )}
                               </span>
-                              <span className="text-[10.5px] 2xl:text-[11px] font-sans font-bold px-1 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                              <span className="text-[9.5px] xl:text-[10.5px] font-sans font-bold px-1 rounded bg-slate-100 text-slate-600 border border-slate-200 whitespace-nowrap">
                                 {m.pack > 0 ? `${m.pack}입` : '-'}
                               </span>
                             </div>
                             {r.bagPrice > 0 && m.pack > 0 && (
-                              <div className="text-[11px] 2xl:text-[11.5px] font-medium text-slate-500 mt-0.5 tabular-nums">
-                                박 ₩{calcBoxPrice(r.bagPrice, m.pack).toLocaleString()}
+                              <div className="text-[10px] xl:text-[11px] font-medium text-slate-500 mt-0.5 tabular-nums">
+                                박₩{calcBoxPrice(r.bagPrice, m.pack).toLocaleString()}
                               </div>
                             )}
                           </td>
 
                           {/* 발주금액 */}
                           <td
-                            className={`py-2 px-1.5 text-right font-black font-mono text-[13.5px] 2xl:text-[14.5px] tabular-nums truncate ${
+                            className={`py-1.5 px-1 text-right font-black font-mono text-[11px] xl:text-[12.5px] 2xl:text-[13.5px] tabular-nums whitespace-nowrap ${
                               currentDayStaged.count > 0 && !isRowStaged
                                 ? 'text-slate-400 line-through decoration-slate-300'
                                 : isRowStaged
@@ -6724,12 +6977,12 @@ export const MatOrderDayView: React.FC = () => {
                           </td>
 
                           {/* 계산근거 팝오버 + 품목 삭제 버튼 */}
-                          <td className="py-2 px-0.5 text-center relative">
-                            <div className="inline-flex items-center justify-center gap-0.5">
+                          <td className="py-1.5 px-0.5 text-center relative">
+                            <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
                               <button
                                 type="button"
                                 onClick={() => setActiveBriefingId(isBriefingOpen ? null : r.id)}
-                                className={`px-1.5 py-0.5 rounded-md text-[12px] 2xl:text-[12.5px] font-black transition cursor-pointer border ${
+                                className={`px-1 py-0.5 rounded-md text-[11px] xl:text-[12px] font-black transition cursor-pointer border ${
                                   isBriefingOpen
                                     ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
                                     : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-200'
@@ -6741,11 +6994,11 @@ export const MatOrderDayView: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteRow(r)}
-                                className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer"
+                                className="p-0.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition cursor-pointer"
                                 title={`[${r.name}] 발주 및 재고조회 목록에서 삭제`}
                                 aria-label={`${r.name} 삭제`}
                               >
-                                <Trash2 className="w-3.5 h-3.5 2xl:w-4 2xl:h-4" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
 
@@ -6848,13 +7101,13 @@ export const MatOrderDayView: React.FC = () => {
                                   : 'border-l-transparent bg-slate-50/35'
                               }`}
                             >
-                              <td colSpan={14} className="pl-[4.8%] pr-3 pt-0 pb-2.5">
-                                <div className="flex items-center gap-2.5 max-w-[980px]">
+                              <td colSpan={14} className="pl-[4.6%] pr-2 pt-0 pb-2">
+                                <div className="flex items-center gap-2 w-full">
                                   {/* 좌측: 차분한 상태 지표 */}
                                   <button
                                     type="button"
                                     onClick={() => setSimTargetRowId(r.id)}
-                                    className={`shrink-0 w-[116px] inline-flex items-center gap-1.5 text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
+                                    className={`shrink-0 w-[92px] xl:w-[110px] inline-flex items-center gap-1 text-[11px] xl:text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
                                       isShort
                                         ? 'text-rose-700 font-bold'
                                         : isWarn
@@ -6888,7 +7141,7 @@ export const MatOrderDayView: React.FC = () => {
                                   {/* 중앙: 재고 수위 파형이 반영된 일체형 10일 게이지 트랙 */}
                                   <div
                                     onClick={() => setSimTargetRowId(r.id)}
-                                    className="flex-1 grid grid-cols-10 divide-x divide-slate-200/70 rounded-lg border border-slate-200/80 bg-slate-50/60 overflow-hidden h-8 cursor-pointer hover:border-slate-300 transition-colors"
+                                    className="flex-1 min-w-0 grid grid-cols-10 divide-x divide-slate-200/70 rounded-lg border border-slate-200/80 bg-slate-50/60 overflow-hidden h-9 xl:h-8 cursor-pointer hover:border-slate-300 transition-colors"
                                     title="클릭하면 10일 상세 시뮬레이션 창을 엽니다."
                                   >
                                     {rowSim.days.map((d, dIdx) => {
@@ -6906,7 +7159,7 @@ export const MatOrderDayView: React.FC = () => {
                                       return (
                                         <div
                                           key={d.date}
-                                          className={`relative h-full px-1.5 flex items-center justify-between gap-0.5 select-none ${
+                                          className={`relative h-full px-0.5 xl:px-1.5 flex flex-col xl:flex-row items-center justify-center xl:justify-between gap-0 xl:gap-0.5 leading-tight select-none min-w-0 ${
                                             dIdx === 0 ? 'bg-indigo-50/45' : ''
                                           }`}
                                           title={`${d.date}(${d.weekday}) | 기초 ${d.openingBags}${uLabel} · 입고 +${d.totalIncomingBoxes}b(${d.totalIncomingBags}${uLabel}) · 소진 -${d.expectedUsageBags}${uLabel} · 기말 ${d.closingBags}${uLabel} (${d.remainingDays}일치)`}
@@ -6935,7 +7188,7 @@ export const MatOrderDayView: React.FC = () => {
 
                                           {/* 날짜 · 요일 */}
                                           <span
-                                            className={`relative z-[1] text-[11px] whitespace-nowrap ${
+                                            className={`relative z-[1] text-[10px] xl:text-[11px] whitespace-nowrap ${
                                               dIdx === 0
                                                 ? 'text-indigo-700 font-extrabold'
                                                 : d.weekday === '일'
@@ -6951,12 +7204,12 @@ export const MatOrderDayView: React.FC = () => {
                                           {/* 핵심 수치: 입고(+Nb) / 쇼트(-N) / 기말재고 */}
                                           <span className="relative z-[1] font-mono tabular-nums whitespace-nowrap">
                                             {hasIncoming ? (
-                                              <span className="px-1 py-[1px] rounded bg-sky-600 text-white text-[10px] font-bold shadow-2xs">
+                                              <span className="px-1 py-[1px] rounded bg-sky-600 text-white text-[9.5px] xl:text-[10px] font-bold shadow-2xs">
                                                 +{d.totalIncomingBoxes}b
                                               </span>
                                             ) : dayShort ? (
                                               <span
-                                                className={`text-[11.5px] ${
+                                                className={`text-[10.5px] xl:text-[11.5px] ${
                                                   isFirstShort
                                                     ? 'font-extrabold text-rose-800'
                                                     : 'font-semibold text-rose-600'
@@ -6965,11 +7218,11 @@ export const MatOrderDayView: React.FC = () => {
                                                 {shortVal}
                                               </span>
                                             ) : dayWarn ? (
-                                              <span className="text-[11px] font-bold text-amber-900">
+                                              <span className="text-[10.5px] xl:text-[11px] font-bold text-amber-900">
                                                 {d.closingBags}
                                               </span>
                                             ) : (
-                                              <span className="text-[11px] font-medium text-emerald-800/85">
+                                              <span className="text-[10.5px] xl:text-[11px] font-medium text-emerald-800/85">
                                                 {d.closingBags}
                                               </span>
                                             )}
@@ -6980,7 +7233,7 @@ export const MatOrderDayView: React.FC = () => {
                                   </div>
 
                                   {/* 우측: 최저 재고 또는 즉시 보정 */}
-                                  <div className="shrink-0 w-[86px] flex justify-end">
+                                  <div className="shrink-0 w-[72px] xl:w-[86px] flex justify-end">
                                     {canQuickFix && fix ? (
                                       <button
                                         type="button"
@@ -7043,20 +7296,20 @@ export const MatOrderDayView: React.FC = () => {
             ) : (
               <table className="w-full table-fixed text-left border-collapse">
                 <colgroup>
-                  <col className="w-[3%]" />
-                  <col className="w-[2.5%]" />
+                  <col className="w-[2.6%]" />
+                  <col className="w-[2.4%]" />
                   <col className="w-[9.5%]" />
-                  <col className="w-[7.5%]" />
-                  <col className="w-[8.5%]" />
-                  <col className="w-[22%]" />
+                  <col className="w-[11.0%]" />
+                  <col className="w-[7.8%]" />
+                  <col className="w-[19.0%]" />
                   <col className="w-[4.5%]" />
-                  <col className="w-[6.5%]" />
-                  <col className="w-[9%]" />
-                  <col className="w-[9.5%]" />
-                  <col className="w-[8%]" />
-                  <col className="w-[9.5%]" />
+                  <col className="w-[6.2%]" />
+                  <col className="w-[8.5%]" />
+                  <col className="w-[10.0%]" />
+                  <col className="w-[8.5%]" />
+                  <col className="w-[10.0%]" />
                 </colgroup>
-                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-800 text-[12.5px] 2xl:text-[13.5px] font-black border-b border-slate-300 tracking-tight select-none">
+                <thead className="sticky top-0 z-10 bg-slate-100 text-slate-800 text-[11px] xl:text-[12px] 2xl:text-[13px] font-black border-b border-slate-300 tracking-tight leading-tight select-none">
                   <tr>
                     <th className="py-2.5 px-1 text-center">
                       <input
@@ -7169,7 +7422,7 @@ export const MatOrderDayView: React.FC = () => {
                                 type="date"
                                 value={item.expectedDeliveryDate || ''}
                                 onChange={(e) => handleInboundDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
-                                className={`px-1 py-0.5 rounded font-mono text-[11px] font-black border cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
+                                className={`w-full max-w-[112px] px-1 py-0.5 rounded font-mono text-[10.5px] xl:text-[11px] font-black border cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
                                   item.expectedDeliveryDate === inboundReceivingDate
                                     ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
                                     : item.expectedDeliveryDate && item.expectedDeliveryDate < inboundReceivingDate
@@ -7248,7 +7501,7 @@ export const MatOrderDayView: React.FC = () => {
                                 onChange={(e) =>
                                   handleInboundQtyChange(item.detailId, e.target.value)
                                 }
-                                className={`w-12 xl:w-14 2xl:w-16 text-right px-1.5 py-0.5 bg-white border rounded-md text-[14px] 2xl:text-[15px] font-black font-mono focus:outline-none focus:ring-2 shadow-2xs ${
+                                className={`w-10 xl:w-12 2xl:w-16 text-right px-1 py-0.5 bg-white border rounded-md text-[12.5px] xl:text-[13.5px] 2xl:text-[15px] font-black font-mono focus:outline-none focus:ring-2 shadow-2xs ${
                                   isShort
                                     ? 'border-rose-400 text-rose-700 focus:ring-rose-500'
                                     : 'border-emerald-300 text-emerald-900 focus:ring-emerald-500'
@@ -8340,6 +8593,16 @@ export const MatOrderDayView: React.FC = () => {
         onRefresh={async () => {
           await Promise.all([loadOrderSheet(), loadConfirmedPo()]);
         }}
+      />
+
+      {/* ── 거래처별 권장 물량 · 차량 한도 설정 모달 (비차단) ── */}
+      <SupplierMoqModal
+        open={showMoqModal}
+        config={supplierMoqConfig}
+        suppliers={Array.from(new Set(rows.map((r) => r.supplier).filter(Boolean)))}
+        isSaving={isSavingMoqConfig}
+        onClose={() => setShowMoqModal(false)}
+        onSave={handleSaveMoqConfig}
       />
 
       {/* ── 발주방법별 안내 및 복/붙 도우미 모달 ── */}

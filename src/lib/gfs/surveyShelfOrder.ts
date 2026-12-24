@@ -373,7 +373,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "이우유통", code: "30000253", name: "[상온] 미향(1.8L*6ea)", boxQty: 6, price: 38000 },
     { supplier: "이우유통", code: "30003717", name: "[상온] 국내산들기름1.8L*6", boxQty: 6, price: 38000 },
     { supplier: "이우유통", code: "", name: "움트리)와사비분말(200g*10pk)", boxQty: 10, price: 7800 },
-    { supplier: "일미농수산(금행)", code: "30002766", name: "[상온] 채단무지(2.8kg*4ea)", boxQty: 4, price: 4396 },
+    { supplier: "일미농수산", code: "30002766", name: "[상온] 채단무지(2.8kg*4ea)", boxQty: 4, price: 4396 },
     { supplier: "청학에프앤씨(리테일)", code: "30000006", name: "[상온] 청학/볶음참깨(1kg*10봉)", boxQty: 10, price: 6900 },
     { supplier: "청학에프앤씨(리테일)", code: "10301023", name: "[상온] 청학/청학동참기름(1.8L*6EA)", boxQty: 6, price: 13700 },
     { supplier: "청학에프앤씨(리테일)", code: "30000007", name: "[상온] 청학/청학동참기름(16.5kg/통)", boxQty: 1, price: 132000 },

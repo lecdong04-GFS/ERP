@@ -30,6 +30,21 @@ import type {
   RoomTaskRow,
   WarehouseIssueRow,
 } from '@/lib/production/recipeWorkOrderEngine';
+import {
+  buildCompactWorkOrderHtml,
+  extractOpLabel,
+  filterTasksForCompactShift,
+  fmtCompactQty,
+  fmtCompactUnit,
+  formatKoreanDateWithDay,
+  getShiftBatchCount,
+  getSortedShiftIngredients,
+  getTaskShiftQty,
+  getUniqueRoomBadges,
+  shortProdList,
+  type CompactSheetShift,
+  type CompactShiftChoice,
+} from '@/lib/production/compactWorkOrderPrint';
 
 interface Props {
   workDate: string;
@@ -113,7 +128,16 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
   const [manualTimeMap, setManualTimeMap] = useState<Record<string, string>>({});
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [dragTaskKey, setDragTaskKey] = useState<string | null>(null);
+  const [dragOverTaskKey, setDragOverTaskKey] = useState<string | null>(null);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [printLayout, setPrintLayout] = useState<'compact' | 'classic'>('compact');
+  const [compactShiftChoice, setCompactShiftChoice] = useState<CompactShiftChoice>('BOTH_SPLIT');
+
+  const openPreview = useCallback(() => {
+    setCompactShiftChoice(shiftFilter === '2편' ? '2편' : shiftFilter === '1편' ? '1편' : 'BOTH_SPLIT');
+    setIsPreviewOpen(true);
+  }, [shiftFilter]);
 
   useEffect(() => {
     if (!isPreviewOpen) return;
@@ -337,6 +361,17 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     persistCustomOrder(ids);
   };
 
+  const moveTaskByKey = (fromKey: string, toKey: string) => {
+    if (!fromKey || !toKey || fromKey === toKey) return;
+    const ids = filteredTasks.map((t) => getTaskOrderKey(t));
+    const fromIdx = ids.indexOf(fromKey);
+    const toIdx = ids.indexOf(toKey);
+    if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return;
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    persistCustomOrder(ids);
+  };
+
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -354,10 +389,50 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = (overrideSheets?: CompactSheetShift[]) => {
     if (!data) return;
     const isSingleRoom = !isWarehouseMode && !isGlobalSearch && selectedGyeKey !== 'ALL';
     const isSingleWh = isWarehouseMode && selectedWhKey !== 'ALL';
+
+    if (!isWarehouseMode && (printLayout === 'compact' || overrideSheets)) {
+      const roomTitle = isGlobalSearch
+        ? `전체검색 "${search.trim()}"`
+        : isSingleRoom
+          ? selectedGyeKey.split('::')[1]
+          : selectedGroup;
+      const sheets: CompactSheetShift[] =
+        overrideSheets ??
+        (compactShiftChoice === 'BOTH_SPLIT'
+          ? ['2편', '1편']
+          : compactShiftChoice === 'ALL'
+            ? ['전체']
+            : [compactShiftChoice]);
+      const startHint = isSingleRoom && selectedGyeKey.startsWith('5::')
+        ? '김밥포장 개시 09:50 (+20분)'
+        : selectedGroup === '성형장'
+          ? '성형장 개시 09:30'
+          : undefined;
+      const html = buildCompactWorkOrderHtml({
+        roomTitle,
+        workDate: data.workDate,
+        orderSourceDate: data.orderSourceDate,
+        shift2Ea: data.summary.shift2Ea,
+        shift1Ea: data.summary.shift1Ea,
+        totalOrderEa: data.summary.totalOrderEa,
+        tasks: filteredTasks,
+        sheets,
+        manualTimeMap,
+        isSingleRoom,
+        startHint,
+      });
+      const win = window.open('', '_blank', 'width=900,height=1100');
+      if (win) {
+        win.document.open();
+        win.document.write(html);
+        win.document.close();
+      }
+      return;
+    }
 
     const titleSuffix = isWarehouseMode
       ? isSingleWh
@@ -787,7 +862,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
 
           <button
             type="button"
-            onClick={() => setIsPreviewOpen(true)}
+            onClick={openPreview}
             disabled={!data}
             className="px-3 py-1.5 rounded-lg bg-teal-600 text-white text-[12.5px] font-bold flex items-center gap-1.5 hover:bg-teal-700 cursor-pointer disabled:opacity-50 shadow-2xs"
           >
@@ -1225,14 +1300,59 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
               className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <div className="font-extrabold text-[15px] flex items-center gap-2">
                   <Printer size={17} className="text-teal-400" />
                   <span>A4 세로 인쇄 미리보기</span>
                 </div>
                 {!isWarehouseMode && (
-                  <span className="text-[12.5px] text-amber-300 font-semibold bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
-                    이 화면에서 행 드래그 또는 ↑↓ 버튼으로 순서를 바꾼 뒤 바로 인쇄할 수 있습니다
+                  <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[12px]">
+                    <button
+                      type="button"
+                      onClick={() => setPrintLayout('compact')}
+                      className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
+                        printLayout === 'compact' ? 'bg-teal-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      세로 압축 (1장)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintLayout('classic')}
+                      className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
+                        printLayout === 'classic' ? 'bg-teal-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      기존 상세
+                    </button>
+                  </div>
+                )}
+                {!isWarehouseMode && printLayout === 'compact' && (
+                  <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[12px]">
+                    {(
+                      [
+                        { key: '2편', label: '2편(오전)' },
+                        { key: '1편', label: '1편(오후)' },
+                        { key: 'BOTH_SPLIT', label: '2편·1편 각각' },
+                        { key: 'ALL', label: '합산' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setCompactShiftChoice(opt.key)}
+                        className={`px-2 py-1 rounded-md font-bold cursor-pointer transition ${
+                          compactShiftChoice === opt.key ? 'bg-blue-500 text-white' : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {!isWarehouseMode && (
+                  <span className="text-[12px] text-amber-300 font-semibold bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
+                    드래그 또는 ↑↓로 순서 변경 가능
                   </span>
                 )}
               </div>
@@ -1249,11 +1369,15 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                 )}
                 <button
                   type="button"
-                  onClick={handlePrint}
+                  onClick={() => handlePrint()}
                   className="px-4 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[13px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-md"
                 >
                   <Printer size={15} />
-                  <span>이대로 A4 인쇄</span>
+                  <span>
+                    {!isWarehouseMode && printLayout === 'compact' && compactShiftChoice === 'BOTH_SPLIT'
+                      ? '2편·1편 각각 인쇄'
+                      : '이대로 A4 인쇄'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1267,7 +1391,318 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
             </div>
 
             {/* A4 용지 영역 */}
-            <div className="flex-1 overflow-y-auto py-6 px-4 flex justify-center">
+            <div className="flex-1 overflow-y-auto py-6 px-4 flex flex-col items-center gap-6">
+              {!isWarehouseMode && printLayout === 'compact' ? (
+                (() => {
+                  const roomTitle = isGlobalSearch
+                    ? `전체검색 "${search.trim()}"`
+                    : isSingleRoom
+                      ? selectedGyeKey.split('::')[1]
+                      : selectedGroup;
+                  const sheets: CompactSheetShift[] =
+                    compactShiftChoice === 'BOTH_SPLIT'
+                      ? ['2편', '1편']
+                      : compactShiftChoice === 'ALL'
+                        ? ['전체']
+                        : [compactShiftChoice];
+                  const dateLabel = formatKoreanDateWithDay(data.workDate);
+                  const startHint =
+                    isSingleRoom && selectedGyeKey.startsWith('5::')
+                      ? '김밥포장 개시 09:50 (+20분)'
+                      : selectedGroup === '성형장'
+                        ? '성형장 개시 09:30'
+                        : undefined;
+
+                  return sheets.map((sheet, pageIdx) => {
+                    const sheetTasks = filterTasksForCompactShift(filteredTasks, sheet);
+                    const eaCount =
+                      sheet === '2편' ? data.summary.shift2Ea : sheet === '1편' ? data.summary.shift1Ea : data.summary.totalOrderEa;
+                    const pillText = sheet === '2편' ? '2편 (오전)' : sheet === '1편' ? '1편 (오후)' : '전체 합산 (2편+1편)';
+                    const pillColor =
+                      sheet === '2편'
+                        ? { border: 'border-blue-700', bg: 'bg-blue-700', text: 'text-blue-900', light: 'bg-blue-50' }
+                        : sheet === '1편'
+                          ? { border: 'border-teal-700', bg: 'bg-teal-700', text: 'text-teal-900', light: 'bg-teal-50' }
+                          : { border: 'border-slate-700', bg: 'bg-slate-700', text: 'text-slate-900', light: 'bg-slate-100' };
+                    let prevGye = '';
+
+                    return (
+                      <div
+                        key={sheet}
+                        className="w-[210mm] max-w-full bg-white text-slate-900 shadow-2xl rounded-sm p-[22px] h-fit shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {/* 헤더 */}
+                        <div className="flex justify-between items-end border-b-[2.5px] border-slate-900 pb-2 mb-2 gap-2">
+                          <div>
+                            <h2 className="text-[22px] font-black tracking-[0.06em] text-slate-900 leading-none flex items-center gap-2">
+                              <span>작업지시서</span>
+                              <span className="inline-block px-2.5 py-0.5 bg-slate-900 text-white text-[13.5px] font-extrabold rounded tracking-normal">
+                                {roomTitle}
+                              </span>
+                            </h2>
+                            <div className="text-[10.5px] text-slate-600 mt-1 font-semibold">
+                              (주)GFS · {dateLabel} · {sheet === '전체' ? '전체 합산 출력' : `${sheet} 단독 1장`}
+                            </div>
+                          </div>
+                          <table className="border-collapse shrink-0">
+                            <tbody>
+                              <tr>
+                                <th
+                                  rowSpan={2}
+                                  className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-1.5 w-6 text-center leading-tight"
+                                >
+                                  결
+                                  <br />재
+                                </th>
+                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">담당</th>
+                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">검토</th>
+                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">승인</th>
+                              </tr>
+                              <tr>
+                                <td className="border border-slate-700 h-7 w-11" />
+                                <td className="border border-slate-700 h-7 w-11" />
+                                <td className="border border-slate-700 h-7 w-11" />
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        {/* 메타 행 */}
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] mb-2">
+                          <div className={`inline-flex items-center border-[1.5px] ${pillColor.border} rounded overflow-hidden`}>
+                            <b className={`${pillColor.bg} text-white px-2 py-0.5 font-extrabold`}>편명</b>
+                            <span className={`${pillColor.light} ${pillColor.text} px-2.5 py-0.5 font-black text-[12.5px]`}>
+                              {pillText}
+                            </span>
+                          </div>
+                          <span className="font-bold text-slate-700">
+                            수주 <b>{eaCount.toLocaleString()}개</b> 기준 · 총 <b>{sheetTasks.length}건</b>
+                          </span>
+                          {startHint && (
+                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 border border-amber-400 bg-amber-50 text-amber-900 rounded">
+                              {startHint}
+                            </span>
+                          )}
+                          <span className="ml-auto text-[9.5px] font-semibold text-slate-500">
+                            A4 세로 압축 · {pageIdx + 1}/{sheets.length}장
+                          </span>
+                        </div>
+
+                        {/* 10컬럼 압축 표 (드래그 & ↑↓ 순서변경 지원) */}
+                        <table className="w-full border-collapse table-fixed">
+                          <colgroup>
+                            <col style={{ width: '4.6%' }} />
+                            <col style={{ width: '19.8%' }} />
+                            <col style={{ width: '22.8%' }} />
+                            <col style={{ width: '8.6%' }} />
+                            <col style={{ width: '4.8%' }} />
+                            <col style={{ width: '13.8%' }} />
+                            <col style={{ width: '13.0%' }} />
+                            <col style={{ width: '4.2%' }} />
+                            <col style={{ width: '4.2%' }} />
+                            <col style={{ width: '4.2%' }} />
+                          </colgroup>
+                          <thead>
+                            <tr className="bg-slate-200 text-slate-900 font-black text-[10.8px]">
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">순서</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">제품명</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">투입재료</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">보관실</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">구분</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">작업명</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">지시수량</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">시작</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">종료</th>
+                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">완료</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {isSingleRoom && (
+                              <tr className="bg-slate-200">
+                                <td colSpan={10} className="border border-slate-700 border-t-[1.5px] border-t-slate-900 px-2 py-1 text-[10.5px] font-black text-slate-900">
+                                  ■ {roomTitle} — {sheet === '전체' ? '2편+1편 합산' : `${sheet} 작업 지시`}
+                                </td>
+                              </tr>
+                            )}
+                            {sheetTasks.length === 0 ? (
+                              <tr>
+                                <td colSpan={10} className="border border-slate-700 py-8 text-center text-[12px] font-bold text-slate-500">
+                                  {pillText}에 해당하는 작업 지시가 없습니다.
+                                </td>
+                              </tr>
+                            ) : (
+                              sheetTasks.map((t, idx) => {
+                                const showGroup = !isSingleRoom && t.gyeName !== prevGye;
+                                if (showGroup) prevGye = t.gyeName;
+                                const orderKey = getTaskOrderKey(t);
+                                const isDragOver = dragOverTaskKey === orderKey && dragTaskKey !== null && dragTaskKey !== orderKey;
+                                const qty = getTaskShiftQty(t, sheet);
+                                const batch = getShiftBatchCount(t, sheet);
+                                const { main, subs } = getSortedShiftIngredients(t.ingredients, sheet);
+                                const { shown: badges, moreCount } = getUniqueRoomBadges(t.ingredients, sheet);
+                                const op = extractOpLabel(t.gyeName, t.name);
+                                const prodText = shortProdList(t.usedInProducts, t.name);
+                                const manualNote = (manualTimeMap[t.id] || '').trim();
+                                const isFirstForming = t.roomGroup === '성형장' && idx === 0;
+                                const defaultStart = isFirstForming ? (t.gyeCode === '5' ? '09:50' : '09:30') : ':';
+
+                                return (
+                                  <React.Fragment key={`${sheet}::${t.id}`}>
+                                    {showGroup && (
+                                      <tr className="bg-slate-200">
+                                        <td colSpan={10} className="border border-slate-700 border-t-[1.5px] border-t-slate-900 px-2 py-1 text-[10.5px] font-black text-slate-900">
+                                          ■ {t.gyeName} — {sheet === '전체' ? '합산' : `${sheet} 단독`}
+                                        </td>
+                                      </tr>
+                                    )}
+                                    <tr
+                                      draggable
+                                      onDragStart={() => setDragTaskKey(orderKey)}
+                                      onDragOver={(e) => {
+                                        e.preventDefault();
+                                        if (dragOverTaskKey !== orderKey) setDragOverTaskKey(orderKey);
+                                      }}
+                                      onDrop={(e) => {
+                                        e.preventDefault();
+                                        if (dragTaskKey && dragTaskKey !== orderKey) {
+                                          moveTaskByKey(dragTaskKey, orderKey);
+                                        }
+                                        setDragTaskKey(null);
+                                        setDragOverTaskKey(null);
+                                      }}
+                                      onDragEnd={() => {
+                                        setDragTaskKey(null);
+                                        setDragOverTaskKey(null);
+                                      }}
+                                      className={`${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} ${
+                                        isDragOver ? 'ring-2 ring-teal-500 bg-teal-50' : ''
+                                      } hover:bg-teal-50/40 transition`}
+                                    >
+                                      <td className="border border-slate-700 py-0.5 px-0.5 text-center">
+                                        <div className="flex flex-col items-center leading-none">
+                                          <button
+                                            type="button"
+                                            disabled={idx === 0}
+                                            onClick={() => moveTaskByKey(orderKey, getTaskOrderKey(sheetTasks[idx - 1]))}
+                                            className="p-0.2 text-slate-500 hover:text-teal-700 disabled:opacity-20 cursor-pointer"
+                                            title="위로 이동"
+                                          >
+                                            <ArrowUp size={9} />
+                                          </button>
+                                          <span
+                                            className="text-[11px] font-black text-slate-700 cursor-grab active:cursor-grabbing"
+                                            title="드래그하여 순서 변경"
+                                          >
+                                            {idx + 1}
+                                          </span>
+                                          <button
+                                            type="button"
+                                            disabled={idx === sheetTasks.length - 1}
+                                            onClick={() => moveTaskByKey(orderKey, getTaskOrderKey(sheetTasks[idx + 1]))}
+                                            className="p-0.2 text-slate-500 hover:text-teal-700 disabled:opacity-20 cursor-pointer"
+                                            title="아래로 이동"
+                                          >
+                                            <ArrowDown size={9} />
+                                          </button>
+                                        </div>
+                                      </td>
+                                      <td
+                                        className="border border-slate-700 px-1 py-1 font-extrabold text-[9.6px] whitespace-nowrap overflow-hidden text-ellipsis tracking-[-0.02em]"
+                                        title={prodText}
+                                      >
+                                        {prodText}
+                                      </td>
+                                      <td className="border border-slate-700 px-1 py-1 align-middle">
+                                        {main ? (
+                                          <div className="font-extrabold text-[9.6px] text-slate-900 leading-tight break-all">
+                                            {main.name} ({main.qtyText})
+                                          </div>
+                                        ) : (
+                                          <div className="text-slate-400 text-center text-[10px]">-</div>
+                                        )}
+                                        {subs.length > 0 && (
+                                          <div className="text-[8.4px] text-slate-700 leading-tight mt-0.5 line-clamp-2">
+                                            + {subs.join(', ')}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td className="border border-slate-700 px-0.5 py-0.5 text-center">
+                                        {badges.length > 0 ? (
+                                          <div className="flex flex-col items-center gap-0.5">
+                                            {badges.map((b) => (
+                                              <span
+                                                key={b.label}
+                                                className={`inline-block text-[8px] font-extrabold px-1 py-0 rounded border whitespace-nowrap ${b.tailwind}`}
+                                              >
+                                                {b.label}
+                                              </span>
+                                            ))}
+                                            {moreCount > 0 && (
+                                              <span className="text-[7.5px] font-bold text-slate-500 leading-none">
+                                                +{moreCount}곳
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-slate-400 text-[10px]">-</span>
+                                        )}
+                                      </td>
+                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-black text-[9.8px] whitespace-nowrap">
+                                        {op}
+                                      </td>
+                                      <td className="border border-slate-700 px-1 py-1 text-[9.8px] font-extrabold break-words leading-tight">
+                                        <div>
+                                          {t.name}
+                                          {t.riceColorBadge && (
+                                            <span className="ml-1 inline-block text-[8px] font-extrabold px-1 border border-slate-600 rounded bg-white">
+                                              {t.riceColorBadge}
+                                            </span>
+                                          )}
+                                        </div>
+                                        {batch !== null && (
+                                          <span className="inline-block mt-0.5 px-1 py-0 text-[8.2px] font-extrabold bg-amber-100 border border-amber-500 text-amber-900 rounded">
+                                            {batch.toFixed(1)}배치
+                                          </span>
+                                        )}
+                                        {manualNote && (
+                                          <span className="inline-block mt-0.5 ml-1 px-1 py-0 text-[8px] font-extrabold bg-blue-50 border border-blue-400 text-blue-900 rounded">
+                                            시간 {manualNote}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="border border-slate-700 px-1 py-1 text-right font-black text-[15.5px] text-slate-900 whitespace-nowrap bg-slate-50/70 tabular-nums tracking-[-0.02em]">
+                                        {fmtCompactQty(qty, t.unit)}
+                                        <span className="text-[9px] font-bold text-slate-600 ml-0.5">{fmtCompactUnit(t.unit)}</span>
+                                      </td>
+                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-mono text-[10.5px] font-bold text-slate-500">
+                                        {defaultStart}
+                                      </td>
+                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-mono text-[10.5px] font-bold text-slate-500">
+                                        :
+                                      </td>
+                                      <td className="border border-slate-700 px-0.5 py-1 text-center">
+                                        <span className="inline-block w-3.5 h-3.5 border-[1.6px] border-slate-900 rounded-[2px] bg-white align-middle" />
+                                      </td>
+                                    </tr>
+                                  </React.Fragment>
+                                );
+                              })
+                            )}
+                          </tbody>
+                        </table>
+
+                        <div className="mt-2 px-2.5 py-1 border border-slate-300 bg-slate-50 text-[9.2px] text-slate-600 flex justify-between">
+                          <span>※ 시작·종료 시각과 완료 체크를 현장에서 수기 기록해 주세요.</span>
+                          <span>
+                            {data.workDate} · {roomTitle} ({pillText})
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  });
+                })()
+              ) : (
               <div
                 className="w-[210mm] max-w-full bg-white text-black shadow-2xl rounded-sm p-7 h-fit"
                 onClick={(e) => e.stopPropagation()}
@@ -1541,6 +1976,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </table>
                 )}
               </div>
+              )}
             </div>
           </div>
         );

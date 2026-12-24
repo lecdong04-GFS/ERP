@@ -1050,6 +1050,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         carClean: r.carClean,
         totalJudge: r.totalJudge,
         remark: r.partnerName || r.remark,
+        warehouse: r.warehouse,
         receiveStatus: (r.status === '부분입고' ? 'partial' : 'done') as 'done' | 'partial' | 'pending',
       }));
 
@@ -1083,6 +1084,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         carClean: '',
         totalJudge: '',
         remark: r.partnerName,
+        warehouse: r.warehouse,
         receiveStatus: 'pending' as 'done' | 'partial' | 'pending',
       }));
 

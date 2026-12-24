@@ -398,9 +398,11 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
         </td>
 
         {!hideSupplier && (
-          <td className="py-3 px-2 align-top whitespace-nowrap">
-            <div className="text-[13.5px] font-semibold text-slate-800">{r.supplier || '-'}</div>
-            <div className="text-[11.5px] text-slate-500 mt-0.5">
+          <td className="py-3 px-2 align-top">
+            <div className="text-[13px] xl:text-[13.5px] font-semibold text-slate-800 leading-snug break-keep">
+              {r.supplier || '-'}
+            </div>
+            <div className="text-[11px] xl:text-[11.5px] text-slate-500 mt-0.5 leading-snug">
               D+{it.effectiveLeadDays}
               {it.isPost10Delayed && <span className="text-rose-600 font-bold"> (+1일)</span>}
               {it.orderInfo.cutoffTime ? ` · ${it.orderInfo.cutoffTime} 마감` : ''}
@@ -408,34 +410,34 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
           </td>
         )}
 
-        <td className="py-3 px-2 align-top whitespace-nowrap text-[13px] tabular-nums">
+        <td className="py-3 px-2 align-top text-[12.5px] xl:text-[13px] tabular-nums leading-snug">
           <div className={it.netBagsAtArrival < 0 ? 'font-bold text-rose-700' : 'font-semibold text-slate-700'}>
             {it.shortageDate ? `${fmtShortDate(it.shortageDate)} 소진` : '여유'}
-            <span className="text-[11.5px] font-normal text-slate-500 ml-1">
+            <span className="text-[11px] xl:text-[11.5px] font-normal text-slate-500 ml-1 inline-block">
               ({it.daysLeft >= 30 ? '30일+' : `${it.daysLeft.toFixed(1)}일`})
             </span>
           </div>
-          <div className="text-[12px] text-slate-500 mt-0.5">
+          <div className="text-[11.5px] xl:text-[12px] text-slate-500 mt-0.5">
             입고 {fmtShortDate(it.arrivalDate)}
           </div>
         </td>
 
-        <td className="py-3 px-2 align-top text-right whitespace-nowrap">
-          <div className="inline-flex items-center gap-1">
+        <td className="py-3 px-1.5 align-top text-right">
+          <div className="inline-flex items-center gap-0.5 xl:gap-1">
             <button
               type="button"
               onClick={() => onChangeBoxes(r.id, Math.max(0, curBoxes - 1))}
-              className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
+              className="w-6 h-6 xl:w-7 xl:h-7 shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
               aria-label="수량 감소"
             >
-              <Minus className="w-3.5 h-3.5" />
+              <Minus className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
             </button>
             <input
               type="number"
               min={0}
               value={curBoxes}
               onChange={(e) => onChangeBoxes(r.id, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
-              className={`w-14 h-7 text-center text-[14px] font-bold tabular-nums rounded border focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
+              className={`w-11 xl:w-14 h-6 xl:h-7 text-center text-[13px] xl:text-[14px] font-bold tabular-nums rounded border focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
                 curBoxes > 0
                   ? 'border-blue-500 bg-blue-50/40 text-blue-900'
                   : 'border-slate-300 bg-white text-slate-500'
@@ -444,35 +446,35 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onChangeBoxes(r.id, curBoxes + 1)}
-              className="w-7 h-7 inline-flex items-center justify-center rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
+              className="w-6 h-6 xl:w-7 xl:h-7 shrink-0 inline-flex items-center justify-center rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 cursor-pointer"
               aria-label="수량 증가"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3 h-3 xl:w-3.5 xl:h-3.5" />
             </button>
           </div>
-          <div className="text-[11.5px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-[11px] xl:text-[11.5px] text-slate-500 mt-0.5 tabular-nums leading-snug">
             {activeTier === 'tomorrow' && curBoxes === 0 ? (
               <button
                 type="button"
                 onClick={() => onChangeBoxes(r.id, it.recommendedBoxes)}
                 className="text-blue-700 hover:underline font-semibold cursor-pointer"
               >
-                오늘 미리 담기 ({it.recommendedBoxes}박스)
+                미리 담기 ({it.recommendedBoxes}b)
               </button>
             ) : (
               <span>
-                권장 {it.recommendedBoxes}박스 ({fmtBags(curBoxes * it.packUnit)}{getDisplayUnit(r.unit)})
+                권장 {it.recommendedBoxes}b ({fmtBags(curBoxes * it.packUnit)}{getDisplayUnit(r.unit)})
               </span>
             )}
           </div>
         </td>
 
-        <td className="py-3 pl-2 pr-4 align-top text-right whitespace-nowrap">
-          <div className="text-[14px] font-bold text-slate-900 tabular-nums">{fmtWon(amount)}</div>
+        <td className="py-3 pl-1.5 pr-3 align-top text-right">
+          <div className="text-[12.5px] xl:text-[14px] font-bold text-slate-900 tabular-nums">{fmtWon(amount)}</div>
           <button
             type="button"
             onClick={() => onOpenSimulation(r)}
-            className="mt-1 inline-flex items-center gap-1 text-[11.5px] text-slate-500 hover:text-blue-700 cursor-pointer"
+            className="mt-1 inline-flex items-center gap-1 text-[11px] xl:text-[11.5px] text-slate-500 hover:text-blue-700 cursor-pointer"
           >
             <BarChart3 className="w-3 h-3" />
             <span>시뮬</span>
@@ -645,16 +647,24 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
             : '표시할 여유 품목이 없습니다.'}
         </div>
       ) : groupMode === 'item' ? (
-        <div className="w-full overflow-x-auto">
-          <table className="w-full border-collapse">
+        <div className="w-full overflow-x-hidden">
+          <table className="w-full table-fixed border-collapse">
+            <colgroup>
+              <col className="w-[4%]" />
+              <col className="w-[38%]" />
+              <col className="w-[16%]" />
+              <col className="w-[15%]" />
+              <col className="w-[15%]" />
+              <col className="w-[12%]" />
+            </colgroup>
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[12.5px] font-bold text-slate-600">
-                <th className="py-2.5 pl-4 pr-2 text-left w-10">#</th>
+              <tr className="bg-slate-50 border-b border-slate-200 text-[11.5px] xl:text-[12.5px] font-bold text-slate-600">
+                <th className="py-2.5 pl-3 pr-1 text-left">#</th>
                 <th className="py-2.5 px-2 text-left">품목명 · 1줄 산출 근거</th>
                 <th className="py-2.5 px-2 text-left">거래처 · 마감</th>
                 <th className="py-2.5 px-2 text-left">소진 → 입고</th>
-                <th className="py-2.5 px-2 text-right">발주 수량 (박스)</th>
-                <th className="py-2.5 pl-2 pr-4 text-right">예상 금액</th>
+                <th className="py-2.5 px-1.5 text-right">발주 수량 (박스)</th>
+                <th className="py-2.5 pl-1.5 pr-3 text-right">예상 금액</th>
               </tr>
             </thead>
             <tbody>{visibleItems.map((it, idx) => renderItemRow(it, idx, false))}</tbody>
@@ -728,7 +738,14 @@ export const ExpectedOrderBriefingPanel: React.FC<Props> = ({
                 </div>
               )}
 
-              <table className="w-full border-collapse">
+              <table className="w-full table-fixed border-collapse">
+                <colgroup>
+                  <col className="w-[4%]" />
+                  <col className="w-[50%]" />
+                  <col className="w-[17%]" />
+                  <col className="w-[16%]" />
+                  <col className="w-[13%]" />
+                </colgroup>
                 <tbody>{grp.items.map((it, idx) => renderItemRow(it, idx, true))}</tbody>
               </table>
             </div>

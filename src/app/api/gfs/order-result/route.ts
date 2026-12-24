@@ -37,12 +37,14 @@ export async function POST(req: NextRequest) {
     const actorLabel = `${me.name}(${me.loginId})`;
 
     const body = await req.json();
-    const { orderDate, partnerId, memo, items } = body as {
+    const { orderDate, partnerId, memo, items, mergeMode } = body as {
       orderDate?: string;
       partnerId?: string;
       memo?: string;
       items?: OrderResultItem[];
+      mergeMode?: 'merge' | 'separate';
     };
+    const shouldMergeExisting = mergeMode !== 'separate';
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
@@ -297,6 +299,113 @@ export async function POST(req: NextRequest) {
           let orderSeq = maxSeq;
 
           for (const batch of preparedBatches) {
+            // 같은 발주일·거래처·입고예정일의 미입고 확정 전표('발주')가 이미 있으면 중복 생성 대신 자동 병합
+            const existingCandidates = shouldMergeExisting
+              ? await tx.purchaseOrder.findMany({
+                  where: {
+                    partnerId: batch.partner.id,
+                    orderDate: today,
+                    deliveryDate: batch.earliestDeliveryDate,
+                    status: '발주',
+                  },
+                  include: { details: true },
+                  orderBy: { id: 'asc' },
+                })
+              : [];
+            const mergeTarget = existingCandidates.find(
+              (po) => po.details.every((d) => (Number(d.receivedQty) || 0) <= 0)
+            );
+
+            if (mergeTarget) {
+              const previousTotal = Math.round(Number(mergeTarget.totalAmount) || 0);
+              const mergedDeltas: string[] = [];
+              let addedBoxes = 0;
+
+              for (const line of batch.detailData) {
+                const existingLine = mergeTarget.details.find(
+                  (d) =>
+                    d.productId === line.productId &&
+                    (d.unit || 'box') === (line.unit || 'box')
+                );
+                if (existingLine) {
+                  const prevQty = Number(existingLine.orderQty) || 0;
+                  const nextQty = Math.round((prevQty + line.orderQty) * 100) / 100;
+                  const nextRemain = Math.max(0, Math.round((nextQty - (Number(existingLine.receivedQty) || 0)) * 100) / 100);
+                  const unitPrice = line.unitPrice > 0 ? line.unitPrice : Number(existingLine.unitPrice) || 0;
+                  const nextAmt = Math.round(nextQty * unitPrice);
+                  const addNote = `추가 +${line.orderQty}`;
+                  const nextRemark = existingLine.remark
+                    ? `${existingLine.remark} · ${addNote}`
+                    : addNote;
+                  await tx.purchaseOrderDetail.update({
+                    where: { id: existingLine.id },
+                    data: {
+                      orderQty: nextQty,
+                      remainQty: nextRemain,
+                      unitPrice,
+                      amount: nextAmt,
+                      remark: nextRemark,
+                    },
+                  });
+                  mergedDeltas.push(`${line.productName} ${prevQty}→${nextQty}(+${line.orderQty})`);
+                  addedBoxes += line.orderQty;
+                } else {
+                  await tx.purchaseOrderDetail.create({
+                    data: {
+                      purchaseOrderId: mergeTarget.id,
+                      ...line,
+                      remark: '추가발주 품목',
+                    },
+                  });
+                  mergedDeltas.push(`${line.productName} 신규 +${line.orderQty}`);
+                  addedBoxes += line.orderQty;
+                }
+              }
+
+              const refreshedDetails = await tx.purchaseOrderDetail.findMany({
+                where: { purchaseOrderId: mergeTarget.id },
+                select: { amount: true },
+              });
+              const nextTotal = Math.round(
+                refreshedDetails.reduce((s, d) => s + (Number(d.amount) || 0), 0)
+              );
+              const baseRemark = mergeTarget.remark || '';
+              const nextHeaderRemark = baseRemark.includes('추가발주')
+                ? baseRemark
+                : baseRemark
+                  ? `${baseRemark} · 추가발주 병합`
+                  : '추가발주 병합';
+
+              await tx.purchaseOrder.update({
+                where: { id: mergeTarget.id },
+                data: {
+                  totalAmount: nextTotal,
+                  remark: nextHeaderRemark,
+                },
+              });
+
+              createdOrders.push({
+                orderNo: mergeTarget.orderNo,
+                itemCount: batch.detailData.length,
+                merged: true,
+                addedBoxes,
+                previousTotal,
+                nextTotal,
+                summary: mergedDeltas.join(', '),
+              } as any);
+              logRows.push({
+                logDate: new Date().toISOString(),
+                ...(Number.isFinite(Number((me as any)?.id)) ? { userId: Number((me as any).id) } : {}),
+                loginId: String(me.loginId || ''),
+                userName: String(me.name || ''),
+                action: '자재발주추가병합',
+                menuId: 'pur-mat-order-day',
+                menuName: '자재발주(요일별)',
+                detail: `${actorLabel} 기존 발주서 ${mergeTarget.orderNo} 병합 (${mergedDeltas.join(', ')}, ₩${previousTotal.toLocaleString()} → ₩${nextTotal.toLocaleString()})`,
+              });
+              continue;
+            }
+
             orderSeq += 1;
             let orderNo = `${prefix}-${String(orderSeq).padStart(3, '0')}`;
             while (await tx.purchaseOrder.findUnique({ where: { orderNo }, select: { id: true } })) {
@@ -390,11 +499,37 @@ export async function POST(req: NextRequest) {
 
       await prisma.$transaction(
         async (tx) => {
-          await tx.materialRequirement.deleteMany({
-            where: { reqDate: today, OR: [{ remark: { contains: '스마트발주' } }, { remark: { contains: '자재발주' } }] },
-          });
-          if (matReqData.length > 0) {
-            await tx.materialRequirement.createMany({ data: matReqData });
+          if (shouldMergeExisting) {
+            // 기존 당일 다른 거래처 자재소요 내역을 보존하고, 이번에 병합/추가된 품목만 갱신
+            const existingReqs = await tx.materialRequirement.findMany({
+              where: {
+                reqDate: today,
+                OR: [{ remark: { contains: '스마트발주' } }, { remark: { contains: '자재발주' } }],
+              },
+            });
+            for (const row of matReqData) {
+              const prev = existingReqs.find((x) => x.materialCode === row.materialCode);
+              if (prev) {
+                const nextQty = Math.round(((Number(prev.requiredQty) || 0) + row.requiredQty) * 100) / 100;
+                await tx.materialRequirement.update({
+                  where: { id: prev.id },
+                  data: {
+                    requiredQty: nextQty,
+                    shortageQty: nextQty,
+                    remark: prev.remark.includes('추가발주') ? prev.remark : `${prev.remark} · 추가발주`,
+                  },
+                });
+              } else {
+                await tx.materialRequirement.create({ data: row });
+              }
+            }
+          } else {
+            await tx.materialRequirement.deleteMany({
+              where: { reqDate: today, OR: [{ remark: { contains: '스마트발주' } }, { remark: { contains: '자재발주' } }] },
+            });
+            if (matReqData.length > 0) {
+              await tx.materialRequirement.createMany({ data: matReqData });
+            }
           }
         },
         { maxWait: 20000, timeout: 60000 }
@@ -403,9 +538,15 @@ export async function POST(req: NextRequest) {
       console.warn('MaterialRequirement sync warning in order-result:', mrErr);
     }
 
+    const mergedCount = createdOrders.filter((o: any) => o.merged).length;
+    const newCount = createdOrders.length - mergedCount;
+    const messageParts: string[] = [];
+    if (mergedCount > 0) messageParts.push(`기존 전표 병합 ${mergedCount}건`);
+    if (newCount > 0) messageParts.push(`신규 생성 ${newCount}건`);
+
     return NextResponse.json({
       success: true,
-      message: `${createdOrders.length}건의 발주서가 생성되었습니다.`,
+      message: `${messageParts.join(' · ')} 처리되었습니다.`,
       data: createdOrders,
     });
   } catch (error: any) {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Trash2, Save, RotateCcw, CheckCircle2, Calendar, PackageCheck } from 'lucide-react';
+import { X, Trash2, Save, RotateCcw, CheckCircle2, Calendar, PackageCheck, Copy, Check } from 'lucide-react';
 import { addDaysYmd, getDisplayUnit, getWeekdayCharYmd, type PendingPoDetail, type SheetRowInput } from '@/lib/gfs/orderCalc';
 
 interface PendingPoDetailModalProps {
@@ -37,6 +37,7 @@ export function PendingPoDetailModal({
   const [savingId, setSavingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [savedNoticeId, setSavedNoticeId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const details = row?.pendingDetails || [];
 
@@ -356,9 +357,29 @@ export function PendingPoDetailModal({
                         </div>
                       </div>
 
-                      {/* 발주수량 */}
-                      <div className="sm:col-span-2 bg-white rounded-xl border border-slate-200 px-2.5 py-2">
-                        <div className="text-[11px] font-bold text-slate-500 mb-1">발주량</div>
+                      {/* 발주수량 (+1/+2/+5 원클릭 추가발주 버튼 포함) */}
+                      <div className="sm:col-span-3 bg-white rounded-xl border border-slate-200 px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="text-[11px] font-bold text-slate-500">발주량</span>
+                          {draft.status !== '입고완료' && (
+                            <div className="flex items-center gap-0.5">
+                              {[1, 2, 5].map((inc) => (
+                                <button
+                                  key={inc}
+                                  type="button"
+                                  onClick={() => {
+                                    const nextOrd = Math.round((draft.orderQty + inc) * 100) / 100;
+                                    updateDraft(d.detailId, { orderQty: nextOrd });
+                                  }}
+                                  className="px-1 py-0.2 rounded bg-blue-50 hover:bg-blue-100 text-[10px] font-black text-blue-700 border border-blue-200 cursor-pointer"
+                                  title={`기존 발주량에 +${inc}${unitLabel} 추가`}
+                                >
+                                  +{inc}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                         <div className="flex items-center gap-1">
                           <input
                             type="number"
@@ -373,14 +394,25 @@ export function PendingPoDetailModal({
                                   : Math.min(draft.receivedQty, nextOrd);
                               updateDraft(d.detailId, { orderQty: nextOrd, receivedQty: nextRec });
                             }}
-                            className="w-full px-1.5 py-1 rounded-lg border border-slate-300 text-right font-mono text-xs font-black text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                            className={`w-full px-1.5 py-1 rounded-lg border text-right font-mono text-xs font-black focus:outline-none focus:ring-2 focus:ring-blue-500/30 ${
+                              draft.orderQty !== Number(d.orderQty)
+                                ? 'border-blue-400 bg-blue-50/50 text-blue-900'
+                                : 'border-slate-300 text-slate-900'
+                            }`}
                           />
-                          <span className="text-[11px] font-bold text-slate-400">{unitLabel}</span>
+                          <span className="text-[11px] font-bold text-slate-400 shrink-0">{unitLabel}</span>
                         </div>
+                        {draft.orderQty !== Number(d.orderQty) && (
+                          <div className={`mt-1 text-[10px] font-black font-mono ${draft.orderQty > Number(d.orderQty) ? 'text-blue-700' : 'text-rose-600'}`}>
+                            {Number(d.orderQty)} → {draft.orderQty}{unitLabel} (
+                            {draft.orderQty > Number(d.orderQty) ? '+' : ''}
+                            {Math.round((draft.orderQty - Number(d.orderQty)) * 100) / 100})
+                          </div>
+                        )}
                       </div>
 
                       {/* 기입고 수량 */}
-                      <div className="sm:col-span-3 bg-white rounded-xl border border-slate-200 px-2.5 py-2">
+                      <div className="sm:col-span-2 bg-white rounded-xl border border-slate-200 px-2.5 py-2">
                         <div className="text-[11px] font-bold text-slate-500 mb-1">기입고 수량</div>
                         <div className="flex items-center gap-1">
                           <input
@@ -430,7 +462,44 @@ export function PendingPoDetailModal({
                         className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/25"
                       />
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                        {draft.orderQty > Number(d.orderQty) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const diff = Math.round((draft.orderQty - Number(d.orderQty)) * 100) / 100;
+                              const od = d.orderDate ? d.orderDate.slice(5).replace('-', '/') : '';
+                              const dd = draft.deliveryDate
+                                ? `${draft.deliveryDate.slice(5).replace('-', '/')}(${getWeekdayCharYmd(draft.deliveryDate) || ''})`
+                                : '-';
+                              const text =
+                                `[${row.supplier || ''}] 추가 발주 요청\n` +
+                                `- 품목: ${row.name}\n` +
+                                `- 수량: 기존 ${d.orderQty}${unitLabel} → 총 ${draft.orderQty}${unitLabel} (+${diff}${unitLabel} 추가)\n` +
+                                `- 발주일: ${od || '-'} / 입고예정: ${dd}\n` +
+                                `- 기존 전표: ${d.orderNo || '-'}`;
+                              navigator.clipboard?.writeText(text).catch(() => {});
+                              setCopiedId(d.detailId);
+                              window.setTimeout(() => {
+                                setCopiedId((cur) => (cur === d.detailId ? null : cur));
+                              }, 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 cursor-pointer transition"
+                            title="기존 수량·추가 수량·최종 총수량이 구분된 카톡/문자 안내 문구 복사 (이중출고 방지)"
+                          >
+                            {copiedId === d.detailId ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-700">문구 복사됨</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>추가발주 문구</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                         {isDirty && (
                           <>
                             <button

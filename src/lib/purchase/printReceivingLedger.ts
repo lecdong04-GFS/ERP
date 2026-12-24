@@ -16,8 +16,39 @@ export interface ReceivingLedgerItem {
   remark?: string;        // 비고 (공급업체명)
   carNo?: string;         // 차량번호 (수기 기재용 공란 기본)
   logisticsGroup?: string; // 합차 물류 그룹명 (선택)
+  warehouse?: string;     // 보관창고/온도대 (냉동/냉장/상온 등, 선택)
   deviationNote?: string; // 이탈사항 (자동/수기)
   receiveStatus?: 'done' | 'partial' | 'pending'; // 입고 진행 상태 표시
+}
+
+export interface StorageTempInfo {
+  key: 'frozen' | 'chilled' | 'ambient' | 'other';
+  label: string;
+  rank: number;
+}
+
+/**
+ * 창고명(warehouse) 또는 품목명(productName)에서 보관 온도대 판별
+ * — 합차 묶음 안에서 냉동(1) → 냉장(2) → 상온(3) → 기타(4) 순서로 정렬
+ */
+export function resolveStorageTemp(
+  warehouse?: string,
+  productName?: string
+): StorageTempInfo {
+  const wh = String(warehouse || '').replace(/\s+/g, '');
+  const nm = String(productName || '').replace(/\s+/g, '');
+
+  const check = (src: string): StorageTempInfo | null => {
+    if (!src) return null;
+    if (src.includes('냉동')) return { key: 'frozen', label: '냉동', rank: 1 };
+    if (src.includes('냉장')) return { key: 'chilled', label: '냉장', rank: 2 };
+    if (src.includes('상온') || src.includes('실온') || src.includes('포장')) {
+      return { key: 'ambient', label: '상온', rank: 3 };
+    }
+    return null;
+  };
+
+  return check(wh) || check(nm) || { key: 'ambient', label: '상온', rank: 3 };
 }
 
 export interface LogisticsGroupInfo {
@@ -198,13 +229,16 @@ function formatOx(val?: string): string {
  */
 export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptions): string {
   const rowsPerPage = options.rowsPerPage ?? 13;
-  // 합차(공동배송) 물류 그룹 → 거래처명 → 품목명 순으로 자동 정렬 (같은 차로 오는 업체끼리 연속 배치)
+  // 합차(공동배송) 물류 그룹 → 보관온도(냉동→냉장→상온) → 거래처명 → 품목명 순으로 자동 정렬
   const items = [...(options.items || [])].sort((a, b) => {
     const ga = resolveLogisticsGroup(a.remark, a.logisticsGroup);
     const gb = resolveLogisticsGroup(b.remark, b.logisticsGroup);
+    const ta = resolveStorageTemp(a.warehouse, a.productName);
+    const tb = resolveStorageTemp(b.warehouse, b.productName);
     return (
       ga.rank - gb.rank ||
       ga.key.localeCompare(gb.key, 'ko') ||
+      ta.rank - tb.rank ||
       String(a.remark || '').localeCompare(String(b.remark || ''), 'ko') ||
       String(a.productName || '').localeCompare(String(b.productName || ''), 'ko')
     );
@@ -235,6 +269,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
       }
 
       let prevGroupKey = '';
+      let prevTempKey = '';
       const bodyRowsHtml = paddedRows
         .map((r) => {
           if (!r) {
@@ -277,19 +312,26 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
               : '';
 
           const grp = resolveLogisticsGroup(r.remark, r.logisticsGroup);
+          const temp = resolveStorageTemp(r.warehouse, r.productName);
           const isGroupStart = prevGroupKey !== '' && prevGroupKey !== grp.key;
           const isFirstRowOfGroup = prevGroupKey !== grp.key;
+          const isTempChangeInGroup = !isFirstRowOfGroup && prevTempKey !== '' && prevTempKey !== temp.key;
+          const isFirstRowOfTemp = isFirstRowOfGroup || prevTempKey !== temp.key;
           prevGroupKey = grp.key;
+          prevTempKey = temp.key;
           const lgTagHtml =
             isFirstRowOfGroup && grp.shortTag
               ? `<span class="lg-tag lg-${escapeHtml(grp.key)}">${escapeHtml(grp.shortTag)}</span>`
               : '';
+          const tempTagHtml = isFirstRowOfTemp
+            ? `<span class="tp-tag tp-${escapeHtml(temp.key)}">${escapeHtml(temp.label)}</span>`
+            : '';
 
           const split = splitLedgerNameAndSpec(r.productName, r.spec);
           return `
-            <tr class="data-row ${rowStatusClass} ${isGroupStart ? 'group-divider' : ''}">
+            <tr class="data-row ${rowStatusClass} ${isGroupStart ? 'group-divider' : isTempChangeInGroup ? 'temp-divider' : ''}">
               <td class="c">${escapeHtml(formatMonthDay(r.orderDate))}</td>
-              <td class="name-cell" title="${escapeHtml(r.productName)}">${statusBadgeHtml}${escapeHtml(split.name)}</td>
+              <td class="name-cell" title="${escapeHtml(r.productName)}">${statusBadgeHtml}${tempTagHtml}${escapeHtml(split.name)}</td>
               <td class="c spec-cell" title="${escapeHtml(split.spec)}">${escapeHtml(split.spec)}</td>
               <td class="c">${escapeHtml(r.unit || 'box')}</td>
               <td class="c qty-cell">${Number(r.totalQty || 0).toLocaleString()}</td>
@@ -758,6 +800,24 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     .main-table tbody tr.group-divider td {
       border-top: 2px solid #0f172a !important;
     }
+    .main-table tbody tr.temp-divider td {
+      border-top: 1.5px dashed #64748b !important;
+    }
+    .tp-tag {
+      display: inline-block;
+      font-size: 7.5px;
+      font-weight: 900;
+      padding: 0 3px;
+      border-radius: 2px;
+      margin-right: 3px;
+      vertical-align: middle;
+      line-height: 1.25;
+      border: 0.6px solid #64748b;
+    }
+    .tp-frozen { background: #e0f2fe; border-color: #0284c7; color: #0c4a6e; }
+    .tp-chilled { background: #ccfbf1; border-color: #0d9488; color: #134e4a; }
+    .tp-ambient { background: #fef3c7; border-color: #b45309; color: #78350f; }
+    .tp-other { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
     .lg-tag {
       display: inline-block;
       font-size: 7.5px;

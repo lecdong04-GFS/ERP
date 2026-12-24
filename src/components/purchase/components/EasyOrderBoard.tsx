@@ -29,6 +29,12 @@ import {
   resolveOrderMethodInfo,
   type ResolvedOrderMethod,
 } from '@/lib/gfs/orderMethodHelper';
+import {
+  evaluateSupplierMoq,
+  resolveSupplierMoqRule,
+  type SupplierMoqConfig,
+  type SupplierMoqEvaluation,
+} from '@/lib/gfs/supplierMoq';
 
 const KOREAN_HOLIDAYS: Record<string, string> = {
   '2026-12-25': '성탄절',
@@ -86,12 +92,16 @@ interface SupplierCardData {
   warnings: string[];
   dispatched: boolean;
   dispatchedAt?: string;
+  moqEval: SupplierMoqEvaluation | null;
+  moqFillCandidates: BriefingRowSource[];
 }
 
 export interface EasyOrderBoardProps {
   currentDayDate: string;
   nowKstMinutes: number;
   items: BriefingRowSource[];
+  moqConfig?: SupplierMoqConfig | null;
+  onOpenMoqModal?: () => void;
   onChangeBoxes: (rowId: number, nextBoxes: number) => void;
   onOpenSupplierSheet: (supplier: string) => void;
   onOpenOrderGuide: (supplier: string, info: ResolvedOrderMethod, partnerEmail?: string) => void;
@@ -113,6 +123,8 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
   currentDayDate,
   nowKstMinutes,
   items,
+  moqConfig,
+  onOpenMoqModal,
   onChangeBoxes,
   onOpenSupplierSheet,
   onOpenOrderGuide,
@@ -281,6 +293,36 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
       const isEffectivelyDone = Boolean(disp?.done);
       const cutoffBadge = getCutoffBadgeState(info.cutoffMinutes, nowKstMinutes, isEffectivelyDone);
 
+      // 비차단(Non-blocking) 거래처 권장 물량·차량 한도 평가 (설정된 업체에만 노출)
+      const matchedRule = resolveSupplierMoqRule(supplier, moqConfig);
+      const isCutoffImminent = cutoffBadge.kind === 'overdue' || cutoffBadge.kind === 'urgent';
+      const moqEval =
+        matchedRule && (orderItems.length > 0 || confirmedItems.length > 0)
+          ? evaluateSupplierMoq({
+              ruleKey: matchedRule.key,
+              rule: matchedRule.rule,
+              totalBoxes,
+              totalAmount,
+              hasUrgentShortage: hasShortage,
+              isCutoffImminent,
+            })
+          : null;
+
+      // 여유 물량 채우기 후보: 단종·리뉴얼·휴면·대체·냉장신선품 자동 제외
+      const moqFillCandidates =
+        moqEval &&
+        (moqEval.status === 'under_boxes' ||
+          moqEval.status === 'under_amount' ||
+          moqEval.status === 'under_both')
+          ? srcList.filter((s) => {
+              const r = s.row;
+              if (s.dayQty > 0 || s.isConfirmedToday) return false;
+              if (r.isDormant || r.isReplaced || r.changeover) return false;
+              if ((r.warehouse || '').includes('냉장')) return false;
+              return s.nextDayAutoQty > 0;
+            })
+          : [];
+
       list.push({
         supplier,
         info,
@@ -298,6 +340,8 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
         warnings,
         dispatched: isEffectivelyDone,
         dispatchedAt: disp?.at,
+        moqEval,
+        moqFillCandidates,
       });
     }
 
@@ -316,7 +360,7 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
     });
 
     return list;
-  }, [items, currentDayDate, nowKstMinutes, dispatchMap]);
+  }, [items, currentDayDate, nowKstMinutes, dispatchMap, moqConfig]);
 
   const stats = useMemo(() => {
     const actionable = cards.filter((c) => c.tone !== 'pass');
@@ -458,15 +502,27 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
             ))}
           </div>
 
-          <div className="relative w-full sm:w-56">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="거래처 · 품명 검색..."
-              className="w-full h-8 pl-8 pr-2.5 rounded-xl border border-slate-200 bg-slate-50 text-[12.5px] focus:bg-white focus:border-blue-400 focus:outline-none"
-            />
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-56">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                placeholder="거래처 · 품명 검색..."
+                className="w-full h-8 pl-8 pr-2.5 rounded-xl border border-slate-200 bg-slate-50 text-[12.5px] focus:bg-white focus:border-blue-400 focus:outline-none"
+              />
+            </div>
+            {onOpenMoqModal && (
+              <button
+                type="button"
+                onClick={onOpenMoqModal}
+                className="h-8 px-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11.5px] font-bold text-slate-600 cursor-pointer whitespace-nowrap"
+                title="거래처별 최소 권장 박스·금액·차량 한도 설정 (발주 차단 없음)"
+              >
+                물량 기준
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -588,9 +644,43 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
                       )}
                     </div>
 
-                    {/* 고정 주의사항 + 자동 안전 경고 칩 */}
-                    {(card.info.note || card.warnings.length > 0) && (
+                    {/* 고정 주의사항 + 비차단 물량기준 칩 + 자동 안전 경고 칩 */}
+                    {(card.info.note || card.moqEval || card.warnings.length > 0) && (
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {card.moqEval && (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold border ${
+                              card.moqEval.status === 'ok'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : card.moqEval.status === 'over_max'
+                                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                : 'bg-slate-100 text-slate-700 border-slate-300'
+                            }`}
+                            title={`${card.moqEval.detailLabel} (참고용 — 발주를 막지 않습니다)`}
+                          >
+                            <span>{card.moqEval.shortLabel}</span>
+                            {card.moqEval.orderFirst && card.moqEval.status !== 'ok' && (
+                              <span className="text-rose-700 font-black">· 긴급·마감 우선</span>
+                            )}
+                            {card.moqEval.canSuggestDefer && (
+                              <span className="text-slate-500 font-semibold">· 여유시 이월 가능</span>
+                            )}
+                          </span>
+                        )}
+                        {card.moqFillCandidates.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              for (const cand of card.moqFillCandidates) {
+                                onChangeBoxes(cand.row.id, cand.nextDayAutoQty);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 cursor-pointer transition"
+                            title="단종·리뉴얼·냉장신선품을 제외한 내일 예정 품목만 오늘 발주에 합칩니다 (선택 사항)"
+                          >
+                            내일분 +{card.moqFillCandidates.reduce((s, c) => s + c.nextDayAutoQty, 0)}b 합쳐 채우기
+                          </button>
+                        )}
                         {card.info.note && (
                           <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 font-semibold">
                             💡 {card.info.note}
