@@ -83,24 +83,32 @@ export function resolveLogisticsGroup(
     return { key: 'geumhaeng', label: '금행물류(합차)', shortTag: '금행', rank: 2 };
   }
   if (
-    both.includes('한성물류') ||
-    /한성기업|사조대림|사조오양|씨제이|CJ제일제당|엠디에스/i.test(n)
+    both.includes('CJ·사조') ||
+    both.includes('CJ물류') ||
+    /씨제이|CJ제일제당|\(CJ\)|엠디에스|사조대림|사조오양|사조/i.test(n)
   ) {
-    return { key: 'hansung', label: '한성물류(합차)', shortTag: '한성', rank: 3 };
+    return { key: 'cj_sajo', label: 'CJ·사조(합차)', shortTag: 'CJ·사조', rank: 3 };
+  }
+  if (
+    both.includes('한성·진주') ||
+    both.includes('한성물류') ||
+    /한성기업|한성|진주햄/i.test(n)
+  ) {
+    return { key: 'hansung_jinju', label: '한성·진주햄(합차)', shortTag: '한성·진주', rank: 4 };
   }
   if (
     both.includes('이우유통') ||
     /이우유통|매일유업|반찬단지/.test(n)
   ) {
-    return { key: 'iwoo', label: '이우유통(합차)', shortTag: '이우', rank: 4 };
+    return { key: 'iwoo', label: '이우유통(합차)', shortTag: '이우', rank: 5 };
   }
   if (both.includes('진보물류') || /그래도푸드/.test(n)) {
-    return { key: 'jinbo', label: '진보물류', shortTag: '진보', rank: 5 };
+    return { key: 'jinbo', label: '진보물류', shortTag: '진보', rank: 6 };
   }
   if (/대상/.test(n)) {
-    return { key: 'daesang', label: '대상(합차)', shortTag: '대상', rank: 6 };
+    return { key: 'daesang', label: '대상(합차)', shortTag: '대상', rank: 7 };
   }
-  return { key: `single:${n || 'etc'}`, label: partnerName || '단독', shortTag: '', rank: 7 };
+  return { key: `single:${n || 'etc'}`, label: partnerName || '단독', shortTag: '', rank: 8 };
 }
 
 export interface ReceivingLedgerPrintOptions {
@@ -134,10 +142,54 @@ function formatJudgeHtml(judge?: string): string {
   return '적 / 부';
 }
 
-const SPEC_UNIT_RE = '(?:kg|g|ml|l|ea|pk|p|장|매|롤|봉|개입|개|캔|팩|줄|통|병|box|박스|inch|m|mic)';
+const SPEC_UNIT_RE = '(?:kg|g|ml|l|ea|pk|p|장|매|롤|봉|개입|개|캔|팩|줄|통|병|box|박스|inch|mm|cm|m|mic)';
+const NUM_RE = '\\d{1,3}(?:,\\d{3})*(?:\\.\\d+)?|\\d+(?:\\.\\d+)?';
 
 /**
- * GFS 품목명에서 뒤에 붙은 규격(중량·입수 등)을 분리해
+ * 맨 끝의 균형 잡힌 (...) 또는 [...] 블록을 추출 (중첩 괄호 및 여분의 닫는 괄호 허용)
+ */
+function popTrailingBalancedGroup(input: string): { rest: string; inner: string } | null {
+  const s = input.trim();
+  if (!s) return null;
+  let end = s.length - 1;
+  // 비정상 중복 닫힘 예: ((1봉*6EA)*6봉))
+  while (end > 0 && s[end] === ')' && s[end - 1] === ')') {
+    const opens = (s.match(/\(/g) || []).length;
+    const closes = (s.match(/\)/g) || []).length;
+    if (closes > opens) end--;
+    else break;
+  }
+  const closeCh = s[end];
+  const openCh = closeCh === ')' ? '(' : closeCh === ']' ? '[' : '';
+  if (!openCh) return null;
+
+  let depth = 0;
+  for (let i = end; i >= 0; i--) {
+    if (s[i] === closeCh) depth++;
+    else if (s[i] === openCh) {
+      depth--;
+      if (depth === 0) {
+        return {
+          rest: s.slice(0, i).trim(),
+          inner: s.slice(i + 1, end).trim(),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function looksLikeSpecToken(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (new RegExp(`^\\d{3,4}$`).test(t)) return true; // (1000), (1500), (3000), (4000) 롤 매수
+  if (new RegExp(`(?:${NUM_RE})\\s*${SPEC_UNIT_RE}`, 'i').test(t)) return true;
+  if (new RegExp(`^(?:${NUM_RE})\\s*[*xX×]\\s*(?:${NUM_RE})(?:\\s*${SPEC_UNIT_RE})?$`, 'i').test(t)) return true;
+  return false;
+}
+
+/**
+ * GFS 품목명에서 뒤에 붙은 규격(중량·입수·치수·롤수 등)을 분리해
  * 원재료명 칸에는 순수 품목명만, 규격 칸에는 규격만 깔끔하게 표시
  */
 export function splitLedgerNameAndSpec(
@@ -150,67 +202,111 @@ export function splitLedgerNameAndSpec(
 
   const specParts: string[] = [];
   let work = src;
-
-  // 1) 괄호 뒤에 배수가 붙는 형태: 예) (5kg)*3 → spec: 5kg*3
-  const mParenMult = work.match(
-    new RegExp(`^(.*?)\\s*\\(([^()]*\\d+\\s*${SPEC_UNIT_RE}[^()]*)\\)\\s*([*xX×]\\s*\\d+\\s*${SPEC_UNIT_RE}?)\\s*$`, 'i')
-  );
-  if (mParenMult && mParenMult[1].trim()) {
-    return {
-      name: mParenMult[1].trim(),
-      spec: `${mParenMult[2].trim()}${mParenMult[3].replace(/\s+/g, '')}`,
-    };
-  }
-
-  // 2) 맨 끝 태그([PP], -리뉴얼, ★ 등) 잠시 보존 후 규격 추출
   let tailNote = '';
-  const mTail = work.match(/(\s*(?:\[(?:PP|PET|PS|냉동|냉장|상온|실온)\]|-(?:리뉴얼|한성|반찬단지|대림|이우유통|NS유통|금행|변경|저염|고급)|★|\(D-\d+\)))\s*$/i);
-  if (mTail) {
+
+  // 1) 맨 끝 꼬리표 보존: [PP], -S&P, -한성, 업무용, ★, (D-2) 등
+  const mTail = work.match(
+    /(\s*(?:\[(?:PP|PET|PS|냉동|냉장|상온|실온)\]|-(?:리뉴얼|한성|반찬단지|대림|이우유통|NS유통|금행|변경|저염|고급|S&P)|업무용|행복한맛남|★|\(D-\d+\)))\s*$/i
+  );
+  if (mTail && mTail.index !== undefined && mTail.index > 0) {
     tailNote = mTail[1].trim();
     work = work.slice(0, mTail.index).trim();
   }
 
-  // 3) 맨 끝 괄호 규격: 예) (10kg*1ea), (100ea*6pk/box), (1.02kg*12ea), (1000장*1롤)
-  const mParen = work.match(
-    new RegExp(`^(.*?)\\s*\\(([^()]*\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}[^()]*)\\)\\s*$`, 'i')
+  // 2) 괄호 뒤에 곱셈 배수가 바로 붙은 형태: 예) (5kg)*3
+  const mParenMult = work.match(
+    new RegExp(`^(.*?)\\s*\\(([^()]*\\d+\\s*${SPEC_UNIT_RE}[^()]*)\\)\\s*([*xX×]\\s*(?:${NUM_RE})\\s*${SPEC_UNIT_RE}?)\\s*$`, 'i')
   );
-  if (mParen && mParen[1].trim()) {
-    work = mParen[1].trim();
-    specParts.unshift(mParen[2].trim());
+  if (mParenMult && mParenMult[1].trim()) {
+    work = mParenMult[1].trim();
+    specParts.unshift(`${mParenMult[2].trim()}${mParenMult[3].replace(/\s+/g, '')}`);
   }
 
-  // 4) 괄호 바깥 뒤쪽 수량/규격: 예) 2KG*7팩, 2KG*10개입, 400개입, 500매*12봉, 10kg
-  const mTrail = work.match(
-    new RegExp(
-      `^(.*?)\\s+((?:\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}(?:\\s*[*xX×/]\\s*\\d+(?:\\.\\d+)?\\s*${SPEC_UNIT_RE}?)*)|(?:\\d+\\s*개입))\\s*$`,
-      'i'
-    )
-  );
-  if (mTrail && mTrail[1].trim() && !/^\[\S+\]$/.test(mTrail[1].trim())) {
-    work = mTrail[1].trim();
-    specParts.unshift(mTrail[2].trim());
+  // 3) 반복 추출: 맨 끝 괄호 규격(중첩 포함) · 이어붙은 수량/입수 · 공백 구분 규격
+  for (let iter = 0; iter < 5; iter++) {
+    // 3a) 끝 괄호/대괄호 규격 그룹
+    const grp = popTrailingBalancedGroup(work);
+    if (grp && grp.rest && looksLikeSpecToken(grp.inner)) {
+      work = grp.rest;
+      specParts.unshift(grp.inner.replace(/\s*\*\s*/g, '*'));
+      continue;
+    }
+
+    // 3b) 공백 유무 무관, 괄호 바깥 뒤쪽 규격 (콤마 천단위 포함: 1,000매*1봉, 100ea*32봉, 1,000개입)
+    const mTrail = work.match(
+      new RegExp(
+        `^(.*?)(?:\\s+|(?<=\\))|(?<=\\])|(?<=mm))((?:(?:${NUM_RE})\\s*${SPEC_UNIT_RE}(?:\\s*[*xX×/]\\s*(?:${NUM_RE})\\s*${SPEC_UNIT_RE}?)*)|(?:(?:${NUM_RE})\\s*개입)|(?:(?:${NUM_RE})\\s*[*xX×]\\s*(?:${NUM_RE})))\\s*$`,
+        'i'
+      )
+    );
+    if (mTrail && mTrail[1].trim() && !/^\[\S+\]$/.test(mTrail[1].trim()) && mTrail[1].trim().length >= 2) {
+      work = mTrail[1].replace(/[/_-]+$/, '').trim();
+      specParts.unshift(mTrail[2].trim().replace(/\s*\*\s*/g, '*'));
+      continue;
+    }
+
+    // 3c) 공백 없이 붙은 중량·배수 규격 (예: 국내산들기름1.8L*6, 더진한고추장돼지불고기2kg, 숯불갈비맛소스_2kg)
+    const mCompact = work.match(
+      new RegExp(
+        `^(.*?)[_\\s]*((?:${NUM_RE})\\s*(?:kg|g|ml|l)(?:\\s*[*xX×]\\s*(?:${NUM_RE})\\s*${SPEC_UNIT_RE}?)?)(?:\\s*(pk|p|ea))?\\s*$`,
+        'i'
+      )
+    );
+    if (mCompact && mCompact[1].trim().length >= 3) {
+      const baseSpec = mCompact[2].trim().replace(/\s*\*\s*/g, '*');
+      const suffix = mCompact[3] ? mCompact[3].trim() : '';
+      const compactSpec = suffix ? `${baseSpec} ${suffix}` : baseSpec;
+      work = mCompact[1].replace(/[_]+$/, '').trim();
+      const baseNorm = baseSpec.toLowerCase().replace(/\s+/g, '');
+      const dup = specParts.some((sp) => sp.toLowerCase().replace(/\s+/g, '').includes(baseNorm));
+      if (!dup) specParts.unshift(compactSpec);
+      continue;
+    }
+
+    // 3d) 규격을 떼어낸 뒤 남는 꼬리 접미사 정리 (예: ...2.5kg(냉장)BOX, ...PK, ...1/2김(...)PK)
+    if (specParts.length > 0) {
+      const cleaned = work
+        .replace(/\s*\((?:냉동|냉장|상온|실온|원)\)\s*(?:BOX|PK)?$/i, '')
+        .replace(/\s*BOX$/i, '')
+        .replace(/\s*PK$/i, '')
+        .replace(/\s*\/\s*$/, '')
+        .trim();
+      if (cleaned !== work && cleaned.length >= 2) {
+        work = cleaned;
+        continue;
+      }
+    }
+
+    break;
   }
 
+  // 4) 규격을 떼고 남은 이름 안에 '1곽-1000장/74*57mm' 같은 치수·단위가 끝부분에 붙어 있으면 마저 분리
+  const mSlashDim = work.match(
+    new RegExp(`^(.*?)\\s*/\\s*((?:${NUM_RE})\\s*[*xX×]\\s*(?:${NUM_RE})\\s*(?:mm|cm|inch)?)\\s*$`, 'i')
+  );
+  if (mSlashDim && mSlashDim[1].trim().length >= 2) {
+    work = mSlashDim[1].trim();
+    specParts.unshift(mSlashDim[2].trim());
+  }
+
+  // 5) 남은 규격이 있다면 기존 이름 꼬리표 복원
   if (specParts.length > 0) {
+    // 예: '두레)바란小(1곽-1000장)' → 괄호 안의 중복 매수도 깔끔히 규격으로 합칠지 유지할지
     const cleanName = tailNote
       ? tailNote.startsWith('-')
         ? `${work}${tailNote}`.trim()
         : `${work} ${tailNote}`.trim()
       : work;
+    const dedupSpecs = specParts.filter((sp, idx) => {
+      if (idx === 0 && specParts.length > 1) {
+        const norm = sp.toLowerCase().replace(/\s+/g, '');
+        return !specParts.slice(1).some((later) => later.toLowerCase().replace(/\s+/g, '').includes(norm));
+      }
+      return true;
+    });
     return {
       name: cleanName,
-      spec: specParts.join(' '),
-    };
-  }
-
-  // 5) 공백 없이 바로 붙은 중량 규격: 예) 더진한고추장돼지불고기2kg, 바싹불고기2kgPK
-  const mCompact = work.match(
-    new RegExp(`^(.*?)(\\d+(?:\\.\\d+)?\\s*(?:kg|g|ml|l))(?:\\s*(pk|p|ea))?\\s*$`, 'i')
-  );
-  if (mCompact && mCompact[1].trim().length >= 3) {
-    return {
-      name: mCompact[1].trim(),
-      spec: `${mCompact[2].trim()}${mCompact[3] ? ` ${mCompact[3].trim()}` : ''}`,
+      spec: dedupSpecs.join(' '),
     };
   }
 
@@ -460,20 +556,20 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
           <table class="main-table">
             <thead>
               <tr>
-                <th style="width:5.5%;">발주일</th>
-                <th style="width:22%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
-                <th style="width:9.5%;">규 격</th>
+                <th style="width:5.0%;">발주일</th>
+                <th style="width:25.0%;">원 &nbsp; 재 &nbsp; 료 &nbsp; 명</th>
+                <th style="width:10.0%;">규 격</th>
                 <th style="width:3.5%;">단위</th>
                 <th style="width:5.5%;">총입하량</th>
-                <th style="width:5.5%;">미입하량</th>
-                <th style="width:7.5%;">유통기한</th>
-                <th style="width:5%;">차량온도</th>
+                <th style="width:5.0%;">미입하량</th>
+                <th style="width:7.0%;">유통기한</th>
+                <th style="width:5.0%;">차량온도</th>
                 <th style="width:4.5%;">표시사항</th>
                 <th style="width:4.5%;">외관상태</th>
                 <th style="width:4.5%;">차량청결</th>
-                <th style="width:5%;">종합판정</th>
-                <th style="width:8.5%;">차량번호</th>
-                <th style="width:9%;">비 고</th>
+                <th style="width:5.0%;">종합판정</th>
+                <th style="width:7.0%;">차량번호</th>
+                <th style="width:8.5%;">비 고</th>
               </tr>
             </thead>
             <tbody>
@@ -834,6 +930,8 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     .lg-networks { background: #dbeafe; border-color: #3b82f6; color: #1e3a8a; }
     .lg-geumhaeng { background: #fef3c7; border-color: #d97706; color: #78350f; }
     .lg-hansung { background: #e0e7ff; border-color: #6366f1; color: #312e81; }
+    .lg-cj_sajo { background: #ffedd5; border-color: #ea580c; color: #9a3412; }
+    .lg-hansung_jinju { background: #e0e7ff; border-color: #6366f1; color: #312e81; }
     .lg-iwoo { background: #dcfce7; border-color: #16a34a; color: #14532d; }
     .lg-jinbo { background: #f3e8ff; border-color: #9333ea; color: #581c87; }
     .lg-daesang { background: #ffe4e6; border-color: #e11d48; color: #881337; }
@@ -858,10 +956,10 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
 
     .c { text-align: center; white-space: nowrap; }
     .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 700; }
-    .qty-cell { font-variant-numeric: tabular-nums; font-weight: 700; }
+    .main-table td.qty-cell { font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 800; color: #0f172a; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; }
-    .name-cell { font-weight: 700; color: #0f172a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .spec-cell { text-align: center; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .main-table td.name-cell { font-size: 12.8px; font-weight: 700; color: #0f172a; letter-spacing: -0.025em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .main-table td.spec-cell { font-size: 9.5px; text-align: center; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .remark-cell { color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
     .judge-selected { font-weight: 900; color: #047857; text-decoration: underline; }

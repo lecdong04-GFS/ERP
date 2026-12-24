@@ -41,6 +41,7 @@ import {
   getSortedShiftIngredients,
   getTaskShiftQty,
   getUniqueRoomBadges,
+  shiftDisplayLabel,
   shortProdList,
   type CompactSheetShift,
   type CompactShiftChoice,
@@ -1297,30 +1298,30 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
           >
             {/* 미리보기 상단 툴바 */}
             <div
-              className="bg-slate-900 text-white px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 shrink-0"
+              className="bg-zinc-900 text-zinc-100 px-5 py-3 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="font-extrabold text-[15px] flex items-center gap-2">
-                  <Printer size={17} className="text-teal-400" />
-                  <span>A4 세로 인쇄 미리보기</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="font-semibold text-[14px] flex items-center gap-2 text-white">
+                  <Printer size={16} strokeWidth={1.5} className="text-zinc-300" />
+                  <span>A4 인쇄 미리보기</span>
                 </div>
                 {!isWarehouseMode && (
-                  <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[12px]">
+                  <div className="inline-flex rounded-md border border-zinc-700 bg-zinc-800 p-0.5 text-[12px]">
                     <button
                       type="button"
                       onClick={() => setPrintLayout('compact')}
-                      className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
-                        printLayout === 'compact' ? 'bg-teal-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                      className={`px-2.5 py-1 rounded-[4px] font-medium cursor-pointer transition-colors ${
+                        printLayout === 'compact' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-300 hover:text-white'
                       }`}
                     >
-                      세로 압축 (1장)
+                      전표 (편당 1장)
                     </button>
                     <button
                       type="button"
                       onClick={() => setPrintLayout('classic')}
-                      className={`px-2.5 py-1 rounded-md font-bold cursor-pointer transition ${
-                        printLayout === 'classic' ? 'bg-teal-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                      className={`px-2.5 py-1 rounded-[4px] font-medium cursor-pointer transition-colors ${
+                        printLayout === 'classic' ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-300 hover:text-white'
                       }`}
                     >
                       기존 상세
@@ -1328,7 +1329,7 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </div>
                 )}
                 {!isWarehouseMode && printLayout === 'compact' && (
-                  <div className="inline-flex rounded-lg border border-slate-700 bg-slate-800 p-0.5 text-[12px]">
+                  <div className="inline-flex rounded-md border border-zinc-700 bg-zinc-800 p-0.5 text-[12px]">
                     {(
                       [
                         { key: '2편', label: '2편(오전)' },
@@ -1341,8 +1342,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                         key={opt.key}
                         type="button"
                         onClick={() => setCompactShiftChoice(opt.key)}
-                        className={`px-2 py-1 rounded-md font-bold cursor-pointer transition ${
-                          compactShiftChoice === opt.key ? 'bg-blue-500 text-white' : 'text-slate-300 hover:text-white'
+                        className={`px-2 py-1 rounded-[4px] font-medium cursor-pointer transition-colors ${
+                          compactShiftChoice === opt.key ? 'bg-zinc-600 text-white' : 'text-zinc-300 hover:text-white'
                         }`}
                       >
                         {opt.label}
@@ -1351,8 +1352,8 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   </div>
                 )}
                 {!isWarehouseMode && (
-                  <span className="text-[12px] text-amber-300 font-semibold bg-amber-500/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
-                    드래그 또는 ↑↓로 순서 변경 가능
+                  <span className="text-[12px] text-zinc-400">
+                    행 드래그 또는 ↑↓로 순서 변경
                   </span>
                 )}
               </div>
@@ -1361,37 +1362,37 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                   <button
                     type="button"
                     onClick={() => persistCustomOrder([])}
-                    className="px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-amber-300 text-[12.5px] font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-md border border-zinc-700 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
-                    <RotateCcw size={13} />
+                    <RotateCcw size={13} strokeWidth={1.5} />
                     <span>순서 초기화</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={() => handlePrint()}
-                  className="px-4 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-[13px] font-extrabold flex items-center gap-1.5 cursor-pointer shadow-md"
+                  className="px-4 py-1.5 rounded-md bg-white hover:bg-zinc-100 text-zinc-950 text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
                 >
-                  <Printer size={15} />
+                  <Printer size={15} strokeWidth={1.5} />
                   <span>
                     {!isWarehouseMode && printLayout === 'compact' && compactShiftChoice === 'BOTH_SPLIT'
-                      ? '2편·1편 각각 인쇄'
-                      : '이대로 A4 인쇄'}
+                      ? '2편·1편 인쇄'
+                      : '인쇄'}
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsPreviewOpen(false)}
-                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-md hover:bg-zinc-800 text-zinc-400 hover:text-white cursor-pointer transition-colors"
                   title="닫기 (ESC)"
                 >
-                  <X size={18} />
+                  <X size={18} strokeWidth={1.5} />
                 </button>
               </div>
             </div>
 
             {/* A4 용지 영역 */}
-            <div className="flex-1 overflow-y-auto py-6 px-4 flex flex-col items-center gap-6">
+            <div className="flex-1 overflow-y-auto py-6 px-4 flex flex-col items-center gap-6 bg-zinc-800/40">
               {!isWarehouseMode && printLayout === 'compact' ? (
                 (() => {
                   const roomTitle = isGlobalSearch
@@ -1417,32 +1418,23 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                     const sheetTasks = filterTasksForCompactShift(filteredTasks, sheet);
                     const eaCount =
                       sheet === '2편' ? data.summary.shift2Ea : sheet === '1편' ? data.summary.shift1Ea : data.summary.totalOrderEa;
-                    const pillText = sheet === '2편' ? '2편 (오전)' : sheet === '1편' ? '1편 (오후)' : '전체 합산 (2편+1편)';
-                    const pillColor =
-                      sheet === '2편'
-                        ? { border: 'border-blue-700', bg: 'bg-blue-700', text: 'text-blue-900', light: 'bg-blue-50' }
-                        : sheet === '1편'
-                          ? { border: 'border-teal-700', bg: 'bg-teal-700', text: 'text-teal-900', light: 'bg-teal-50' }
-                          : { border: 'border-slate-700', bg: 'bg-slate-700', text: 'text-slate-900', light: 'bg-slate-100' };
+                    const shiftLabel = shiftDisplayLabel(sheet);
                     let prevGye = '';
 
                     return (
                       <div
                         key={sheet}
-                        className="w-[210mm] max-w-full bg-white text-slate-900 shadow-2xl rounded-sm p-[22px] h-fit shrink-0"
+                        className="w-[210mm] max-w-full bg-white text-zinc-950 shadow-xl p-[26px] h-fit shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {/* 헤더 */}
-                        <div className="flex justify-between items-end border-b-[2.5px] border-slate-900 pb-2 mb-2 gap-2">
-                          <div>
-                            <h2 className="text-[22px] font-black tracking-[0.06em] text-slate-900 leading-none flex items-center gap-2">
-                              <span>작업지시서</span>
-                              <span className="inline-block px-2.5 py-0.5 bg-slate-900 text-white text-[13.5px] font-extrabold rounded tracking-normal">
-                                {roomTitle}
-                              </span>
+                        {/* 표제부 + 결재란 */}
+                        <div className="flex justify-between items-end pb-2 gap-3">
+                          <div className="pb-0.5">
+                            <h2 className="text-[22px] font-bold tracking-[0.24em] text-zinc-950 leading-none m-0">
+                              작업지시서
                             </h2>
-                            <div className="text-[10.5px] text-slate-600 mt-1 font-semibold">
-                              (주)GFS · {dateLabel} · {sheet === '전체' ? '전체 합산 출력' : `${sheet} 단독 1장`}
+                            <div className="mt-1 text-[10px] text-zinc-600">
+                              {startHint ? `${startHint} · ` : ''}(주)GFS
                             </div>
                           </div>
                           <table className="border-collapse shrink-0">
@@ -1450,85 +1442,83 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                               <tr>
                                 <th
                                   rowSpan={2}
-                                  className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-1.5 w-6 text-center leading-tight"
+                                  className="border border-zinc-950 bg-zinc-100 text-[9.5px] font-semibold px-1 w-6 text-center leading-tight"
                                 >
                                   결
                                   <br />재
                                 </th>
-                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">담당</th>
-                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">검토</th>
-                                <th className="border border-slate-700 bg-slate-100 text-[9.5px] font-bold px-2.5 py-0.5">승인</th>
+                                <th className="border border-zinc-950 bg-zinc-100 text-[9.5px] font-semibold px-2 py-0.5 w-12">담당</th>
+                                <th className="border border-zinc-950 bg-zinc-100 text-[9.5px] font-semibold px-2 py-0.5 w-12">검토</th>
+                                <th className="border border-zinc-950 bg-zinc-100 text-[9.5px] font-semibold px-2 py-0.5 w-12">승인</th>
                               </tr>
                               <tr>
-                                <td className="border border-slate-700 h-7 w-11" />
-                                <td className="border border-slate-700 h-7 w-11" />
-                                <td className="border border-slate-700 h-7 w-11" />
+                                <td className="border border-zinc-950 h-7 w-12 bg-white" />
+                                <td className="border border-zinc-950 h-7 w-12 bg-white" />
+                                <td className="border border-zinc-950 h-7 w-12 bg-white" />
                               </tr>
                             </tbody>
                           </table>
                         </div>
 
-                        {/* 메타 행 */}
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] mb-2">
-                          <div className={`inline-flex items-center border-[1.5px] ${pillColor.border} rounded overflow-hidden`}>
-                            <b className={`${pillColor.bg} text-white px-2 py-0.5 font-extrabold`}>편명</b>
-                            <span className={`${pillColor.light} ${pillColor.text} px-2.5 py-0.5 font-black text-[12.5px]`}>
-                              {pillText}
-                            </span>
-                          </div>
-                          <span className="font-bold text-slate-700">
-                            수주 <b>{eaCount.toLocaleString()}개</b> 기준 · 총 <b>{sheetTasks.length}건</b>
-                          </span>
-                          {startHint && (
-                            <span className="text-[10px] font-extrabold px-1.5 py-0.5 border border-amber-400 bg-amber-50 text-amber-900 rounded">
-                              {startHint}
-                            </span>
-                          )}
-                          <span className="ml-auto text-[9.5px] font-semibold text-slate-500">
-                            A4 세로 압축 · {pageIdx + 1}/{sheets.length}장
-                          </span>
-                        </div>
-
-                        {/* 10컬럼 압축 표 (드래그 & ↑↓ 순서변경 지원) */}
-                        <table className="w-full border-collapse table-fixed">
+                        {/* 문서 정보 격자 */}
+                        <table className="w-full border-collapse border-[1.5px] border-zinc-950 mb-2 table-fixed text-[10.5px]">
                           <colgroup>
-                            <col style={{ width: '4.6%' }} />
+                            <col style={{ width: '9%' }} />
+                            <col style={{ width: '23%' }} />
+                            <col style={{ width: '9%' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '9%' }} />
+                            <col style={{ width: '16%' }} />
+                            <col style={{ width: '8%' }} />
+                            <col style={{ width: '10%' }} />
+                          </colgroup>
+                          <tbody>
+                            <tr>
+                              <th className="border border-zinc-400 bg-zinc-100 text-zinc-700 font-semibold py-1 px-1 text-center">작업실</th>
+                              <td className="border border-zinc-400 font-bold text-[11px] py-1 px-1.5 text-center truncate">{roomTitle}</td>
+                              <th className="border border-zinc-400 bg-zinc-100 text-zinc-700 font-semibold py-1 px-1 text-center">편명</th>
+                              <td className="border border-zinc-400 font-bold text-[11px] py-1 px-1 text-center">{shiftLabel}</td>
+                              <th className="border border-zinc-400 bg-zinc-100 text-zinc-700 font-semibold py-1 px-1 text-center">작업일</th>
+                              <td className="border border-zinc-400 font-medium py-1 px-1 text-center tabular-nums">{dateLabel}</td>
+                              <th className="border border-zinc-400 bg-zinc-100 text-zinc-700 font-semibold py-1 px-1 text-center">건수</th>
+                              <td className="border border-zinc-400 font-medium py-1 px-1 text-center tabular-nums">{sheetTasks.length}건</td>
+                            </tr>
+                          </tbody>
+                        </table>
+
+                        {/* 본문 작업표 (흑백 전표형 + 드래그/↑↓ 순서변경 유지) */}
+                        <table className="w-full border-collapse table-fixed border-[1.5px] border-zinc-950">
+                          <colgroup>
+                            <col style={{ width: '3.6%' }} />
                             <col style={{ width: '22.8%' }} />
                             <col style={{ width: '21.0%' }} />
-                            <col style={{ width: '8.2%' }} />
+                            <col style={{ width: '8.0%' }} />
                             <col style={{ width: '4.8%' }} />
                             <col style={{ width: '14.2%' }} />
-                            <col style={{ width: '12.2%' }} />
-                            <col style={{ width: '4.1%' }} />
-                            <col style={{ width: '4.1%' }} />
-                            <col style={{ width: '4.0%' }} />
+                            <col style={{ width: '10.0%' }} />
+                            <col style={{ width: '6.3%' }} />
+                            <col style={{ width: '6.3%' }} />
+                            <col style={{ width: '3.0%' }} />
                           </colgroup>
                           <thead>
-                            <tr className="bg-slate-200 text-slate-900 font-black text-[10.8px]">
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">순서</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">제품명</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">투입재료</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">보관실</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">구분</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">작업명</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-1 whitespace-nowrap">지시수량</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">시작</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">종료</th>
-                              <th className="border border-slate-700 border-t-2 border-b-2 border-t-slate-900 border-b-slate-900 py-1.5 px-0.5 whitespace-nowrap">완료</th>
+                            <tr className="bg-zinc-100 text-zinc-950 font-bold text-[10.2px]">
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">No</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-1 whitespace-nowrap">제품명</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-1 whitespace-nowrap">투입재료</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">보관실</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">구분</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-1 whitespace-nowrap">작업명</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-1 whitespace-nowrap">지시수량</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">시작</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">종료</th>
+                              <th className="border border-zinc-400 border-b-[1.5px] border-b-zinc-950 py-1.5 px-0.5 whitespace-nowrap">완료</th>
                             </tr>
                           </thead>
                           <tbody>
-                            {isSingleRoom && (
-                              <tr className="bg-slate-200">
-                                <td colSpan={10} className="border border-slate-700 border-t-[1.5px] border-t-slate-900 px-2 py-1 text-[10.5px] font-black text-slate-900">
-                                  ■ {roomTitle} — {sheet === '전체' ? '2편+1편 합산' : `${sheet} 작업 지시`}
-                                </td>
-                              </tr>
-                            )}
                             {sheetTasks.length === 0 ? (
                               <tr>
-                                <td colSpan={10} className="border border-slate-700 py-8 text-center text-[12px] font-bold text-slate-500">
-                                  {pillText}에 해당하는 작업 지시가 없습니다.
+                                <td colSpan={10} className="border border-zinc-400 py-8 text-center text-[11px] font-medium text-zinc-500">
+                                  해당 편에 작업 지시가 없습니다.
                                 </td>
                               </tr>
                             ) : (
@@ -1550,9 +1540,9 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                 return (
                                   <React.Fragment key={`${sheet}::${t.id}`}>
                                     {showGroup && (
-                                      <tr className="bg-slate-200">
-                                        <td colSpan={10} className="border border-slate-700 border-t-[1.5px] border-t-slate-900 px-2 py-1 text-[10.5px] font-black text-slate-900">
-                                          ■ {t.gyeName} — {sheet === '전체' ? '합산' : `${sheet} 단독`}
+                                      <tr className="bg-zinc-200">
+                                        <td colSpan={10} className="border border-zinc-400 border-t-[1.2px] border-t-zinc-950 border-b border-b-zinc-500 px-2 py-1 text-[10px] font-bold text-zinc-950">
+                                          {t.gyeName}
                                         </td>
                                       </tr>
                                     )}
@@ -1575,23 +1565,23 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                         setDragTaskKey(null);
                                         setDragOverTaskKey(null);
                                       }}
-                                      className={`${idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'} ${
-                                        isDragOver ? 'ring-2 ring-teal-500 bg-teal-50' : ''
-                                      } hover:bg-teal-50/40 transition`}
+                                      className={`${idx % 2 === 1 ? 'bg-zinc-50' : 'bg-white'} ${
+                                        isDragOver ? 'outline-2 outline-zinc-900 bg-zinc-100' : ''
+                                      } hover:bg-zinc-100/70 transition-colors`}
                                     >
-                                      <td className="border border-slate-700 py-0.5 px-0.5 text-center">
+                                      <td className="border border-zinc-400 py-0.5 px-0.5 text-center">
                                         <div className="flex flex-col items-center leading-none">
                                           <button
                                             type="button"
                                             disabled={idx === 0}
                                             onClick={() => moveTaskByKey(orderKey, getTaskOrderKey(sheetTasks[idx - 1]))}
-                                            className="p-0.2 text-slate-500 hover:text-teal-700 disabled:opacity-20 cursor-pointer"
+                                            className="p-0.2 text-zinc-400 hover:text-zinc-900 disabled:opacity-20 cursor-pointer"
                                             title="위로 이동"
                                           >
-                                            <ArrowUp size={9} />
+                                            <ArrowUp size={9} strokeWidth={1.75} />
                                           </button>
                                           <span
-                                            className="text-[11px] font-black text-slate-700 cursor-grab active:cursor-grabbing"
+                                            className="text-[10px] font-medium text-zinc-700 cursor-grab active:cursor-grabbing tabular-nums"
                                             title="드래그하여 순서 변경"
                                           >
                                             {idx + 1}
@@ -1600,89 +1590,87 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                                             type="button"
                                             disabled={idx === sheetTasks.length - 1}
                                             onClick={() => moveTaskByKey(orderKey, getTaskOrderKey(sheetTasks[idx + 1]))}
-                                            className="p-0.2 text-slate-500 hover:text-teal-700 disabled:opacity-20 cursor-pointer"
+                                            className="p-0.2 text-zinc-400 hover:text-zinc-900 disabled:opacity-20 cursor-pointer"
                                             title="아래로 이동"
                                           >
-                                            <ArrowDown size={9} />
+                                            <ArrowDown size={9} strokeWidth={1.75} />
                                           </button>
                                         </div>
                                       </td>
                                       <td
-                                        className="border border-slate-700 px-1.5 py-1 font-extrabold text-[11.6px] whitespace-nowrap overflow-hidden text-ellipsis tracking-[-0.04em]"
+                                        className="border border-zinc-400 px-1.5 py-1.5 font-semibold text-[11.4px] whitespace-nowrap overflow-hidden text-ellipsis tracking-[-0.02em] text-zinc-950"
                                         title={prodText}
                                       >
                                         {prodText}
                                       </td>
-                                      <td className="border border-slate-700 px-1 py-1 align-middle">
+                                      <td className="border border-zinc-400 px-1 py-1 align-middle">
                                         {main ? (
-                                          <div className="font-extrabold text-[9.6px] text-slate-900 leading-tight break-all">
-                                            {main.name} ({main.qtyText})
+                                          <div className="font-medium text-[9.6px] text-zinc-950 leading-snug break-all">
+                                            {main.name}{' '}
+                                            <span className="font-semibold tabular-nums">{main.qtyText}</span>
                                           </div>
                                         ) : (
-                                          <div className="text-slate-400 text-center text-[10px]">-</div>
+                                          <div className="text-zinc-400 text-center text-[10px]">-</div>
                                         )}
                                         {subs.length > 0 && (
-                                          <div className="text-[8.4px] text-slate-700 leading-tight mt-0.5 line-clamp-2">
-                                            + {subs.join(', ')}
+                                          <div className="text-[8.4px] font-normal text-zinc-600 leading-snug mt-0.5 line-clamp-2">
+                                            {subs.join(', ')}
                                           </div>
                                         )}
                                       </td>
-                                      <td className="border border-slate-700 px-0.5 py-0.5 text-center">
+                                      <td className="border border-zinc-400 px-0.5 py-0.5 text-center">
                                         {badges.length > 0 ? (
-                                          <div className="flex flex-col items-center gap-0.5">
+                                          <div className="flex flex-col items-center">
                                             {badges.map((b) => (
                                               <span
                                                 key={b.label}
-                                                className={`inline-block text-[8px] font-extrabold px-1 py-0 rounded border whitespace-nowrap ${b.tailwind}`}
+                                                className="text-[8.5px] font-medium text-zinc-800 leading-[1.32] whitespace-nowrap"
                                               >
                                                 {b.label}
                                               </span>
                                             ))}
                                             {moreCount > 0 && (
-                                              <span className="text-[7.5px] font-bold text-slate-500 leading-none">
-                                                +{moreCount}곳
+                                              <span className="text-[8px] font-normal text-zinc-500 leading-tight">
+                                                외 {moreCount}
                                               </span>
                                             )}
                                           </div>
                                         ) : (
-                                          <span className="text-slate-400 text-[10px]">-</span>
+                                          <span className="text-zinc-400 text-[10px]">-</span>
                                         )}
                                       </td>
-                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-black text-[9.8px] whitespace-nowrap">
+                                      <td className="border border-zinc-400 px-0.5 py-1 text-center font-semibold text-[9.6px] text-zinc-950 whitespace-nowrap">
                                         {op}
                                       </td>
-                                      <td className="border border-slate-700 px-1 py-1 text-[9.8px] font-extrabold break-words leading-tight">
+                                      <td className="border border-zinc-400 px-1 py-1 text-[9.6px] font-semibold text-zinc-950 break-words leading-snug">
                                         <div>
                                           {t.name}
                                           {t.riceColorBadge && (
-                                            <span className="ml-1 inline-block text-[8px] font-extrabold px-1 border border-slate-600 rounded bg-white">
-                                              {t.riceColorBadge}
+                                            <span className="ml-1 text-[8.5px] font-medium text-zinc-700">
+                                              [{t.riceColorBadge}]
                                             </span>
                                           )}
                                         </div>
-                                        {batch !== null && (
-                                          <span className="inline-block mt-0.5 px-1 py-0 text-[8.2px] font-extrabold bg-amber-100 border border-amber-500 text-amber-900 rounded">
-                                            {batch.toFixed(1)}배치
-                                          </span>
-                                        )}
-                                        {manualNote && (
-                                          <span className="inline-block mt-0.5 ml-1 px-1 py-0 text-[8px] font-extrabold bg-blue-50 border border-blue-400 text-blue-900 rounded">
-                                            시간 {manualNote}
-                                          </span>
+                                        {(batch !== null || manualNote) && (
+                                          <div className="mt-0.5 text-[8.4px] font-normal text-zinc-600 tabular-nums">
+                                            {batch !== null ? `${batch.toFixed(1)}배치` : ''}
+                                            {batch !== null && manualNote ? ' · ' : ''}
+                                            {manualNote ? `시간 ${manualNote}` : ''}
+                                          </div>
                                         )}
                                       </td>
-                                      <td className="border border-slate-700 px-1 py-1 text-right font-black text-[15.5px] text-slate-900 whitespace-nowrap bg-slate-50/70 tabular-nums tracking-[-0.02em]">
+                                      <td className="border border-zinc-400 px-1.5 py-1 text-right font-bold text-[15px] text-zinc-950 whitespace-nowrap tabular-nums tracking-[-0.01em]">
                                         {fmtCompactQty(qty, t.unit)}
-                                        <span className="text-[9px] font-bold text-slate-600 ml-0.5">{fmtCompactUnit(t.unit)}</span>
+                                        <span className="text-[9px] font-medium text-zinc-600 ml-0.5">{fmtCompactUnit(t.unit)}</span>
                                       </td>
-                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-mono text-[10.5px] font-bold text-slate-500">
+                                      <td className="border border-zinc-400 px-0.5 py-1 text-center font-mono text-[10.5px] font-normal text-zinc-400">
                                         {defaultStart}
                                       </td>
-                                      <td className="border border-slate-700 px-0.5 py-1 text-center font-mono text-[10.5px] font-bold text-slate-500">
+                                      <td className="border border-zinc-400 px-0.5 py-1 text-center font-mono text-[10.5px] font-normal text-zinc-400">
                                         :
                                       </td>
-                                      <td className="border border-slate-700 px-0.5 py-1 text-center">
-                                        <span className="inline-block w-3.5 h-3.5 border-[1.6px] border-slate-900 rounded-[2px] bg-white align-middle" />
+                                      <td className="border border-zinc-400 px-0.5 py-1 text-center">
+                                        <span className="inline-block w-[13px] h-[13px] border-[1.2px] border-zinc-950 bg-white align-middle" />
                                       </td>
                                     </tr>
                                   </React.Fragment>
@@ -1692,10 +1680,10 @@ export function RoomWorkOrderPanel({ workDate, onWorkDateChange }: Props) {
                           </tbody>
                         </table>
 
-                        <div className="mt-2 px-2.5 py-1 border border-slate-300 bg-slate-50 text-[9.2px] text-slate-600 flex justify-between">
-                          <span>※ 시작·종료 시각과 완료 체크를 현장에서 수기 기록해 주세요.</span>
-                          <span>
-                            {data.workDate} · {roomTitle} ({pillText})
+                        <div className="mt-2 pt-1.5 border-t border-zinc-300 text-[9px] text-zinc-600 flex justify-between">
+                          <span>※ 시작·종료 시각과 완료 여부를 현장에서 수기 기록해 주세요.</span>
+                          <span className="tabular-nums">
+                            수주 {eaCount.toLocaleString()}개 기준 · {pageIdx + 1}/{sheets.length}
                           </span>
                         </div>
                       </div>

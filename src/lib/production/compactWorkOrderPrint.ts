@@ -6,8 +6,6 @@ export type CompactSheetShift = '2편' | '1편' | '전체';
 
 export interface CompactRoomBadge {
   label: string;
-  className: 'rm-froz' | 'rm-cold' | 'rm-cut' | 'rm-cook' | 'rm-rice' | 'rm-weigh' | 'rm-amb';
-  tailwind: string;
 }
 
 const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
@@ -17,7 +15,7 @@ export function formatKoreanDateWithDay(isoDate: string): string {
   if (!m) return isoDate || '';
   const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   const dow = WEEKDAY_KO[d.getDay()] || '';
-  return `${m[1]}년 ${Number(m[2])}월 ${Number(m[3])}일 (${dow})`;
+  return `${m[1]}-${m[2]}-${m[3]} (${dow})`;
 }
 
 export function getTaskShiftQty(t: RoomTaskRow, shift: CompactSheetShift): number {
@@ -71,7 +69,6 @@ export function shortProdName(raw: string): string {
     .replace(/^이벤트\)/, '')
     .replace(/(1편|2편)$/, '')
     .replace(/[12]$/, (m, offset, str) => {
-      // Keep numbers that are part of explicit spec like (3,900원) or 10월, only trim trailing shift digit after Korean/paren
       const prev = str[offset - 1] || '';
       return /[가-힣)]/.test(prev) && str.length > 5 ? '' : m;
     })
@@ -97,65 +94,26 @@ export function shortProdList(usedInProducts: RoomTaskRow['usedInProducts'], fal
 
 export function mapRoomBadge(fromGyeName: string): CompactRoomBadge {
   const raw = (fromGyeName || '').trim();
-  if (/상온/.test(raw)) {
-    return { label: '상온고', className: 'rm-amb', tailwind: 'bg-slate-100 border-slate-400 text-slate-700' };
-  }
-  if (/냉동/.test(raw) && /보관|창고|고$/.test(raw)) {
-    return { label: '냉동고', className: 'rm-froz', tailwind: 'bg-sky-100 border-sky-400 text-sky-900' };
-  }
-  if (/육류/.test(raw)) {
-    return { label: '육류냉장', className: 'rm-cold', tailwind: 'bg-blue-100 border-blue-400 text-blue-900' };
-  }
-  if (/채소/.test(raw) && /냉장|보관|고$/.test(raw)) {
-    return { label: '채소냉장', className: 'rm-cold', tailwind: 'bg-blue-100 border-blue-400 text-blue-900' };
-  }
-  if (/냉장/.test(raw)) {
-    return { label: '냉장고', className: 'rm-cold', tailwind: 'bg-blue-100 border-blue-400 text-blue-900' };
-  }
-  if (/커팅/.test(raw)) {
-    return { label: '커팅실', className: 'rm-cut', tailwind: 'bg-emerald-100 border-emerald-400 text-emerald-900' };
-  }
-  if (/채소작업/.test(raw)) {
-    return { label: '채소실', className: 'rm-cut', tailwind: 'bg-emerald-100 border-emerald-400 text-emerald-900' };
-  }
-  if (/튀김|오븐/.test(raw)) {
-    return { label: '튀김실', className: 'rm-cook', tailwind: 'bg-orange-100 border-orange-400 text-orange-900' };
-  }
-  if (/조리/.test(raw)) {
-    return { label: '조리실', className: 'rm-cook', tailwind: 'bg-orange-100 border-orange-400 text-orange-900' };
-  }
-  if (/취반.*계량/.test(raw)) {
-    return { label: '취반계량', className: 'rm-rice', tailwind: 'bg-yellow-100 border-yellow-500 text-yellow-900' };
-  }
-  if (/취반|로터리/.test(raw)) {
-    return { label: '취반실', className: 'rm-rice', tailwind: 'bg-yellow-100 border-yellow-500 text-yellow-900' };
-  }
-  if (/계량.*소스/.test(raw)) {
-    return { label: '계량(소스)', className: 'rm-weigh', tailwind: 'bg-purple-100 border-purple-400 text-purple-900' };
-  }
-  if (/계량.*양념/.test(raw)) {
-    return { label: '계량(양념)', className: 'rm-weigh', tailwind: 'bg-purple-100 border-purple-400 text-purple-900' };
-  }
-  if (/계량.*분말/.test(raw)) {
-    return { label: '계량(분말)', className: 'rm-weigh', tailwind: 'bg-purple-100 border-purple-400 text-purple-900' };
-  }
-  if (/계량.*냉동|해동/.test(raw)) {
-    return { label: '계량(냉동)', className: 'rm-weigh', tailwind: 'bg-purple-100 border-purple-400 text-purple-900' };
-  }
-  if (/계량|선별/.test(raw)) {
-    return { label: '계량실', className: 'rm-weigh', tailwind: 'bg-purple-100 border-purple-400 text-purple-900' };
-  }
-  if (/샐러드/.test(raw)) {
-    return { label: '샐러드실', className: 'rm-cut', tailwind: 'bg-teal-100 border-teal-400 text-teal-900' };
-  }
-  if (/성형/.test(raw)) {
-    return { label: '성형장', className: 'rm-amb', tailwind: 'bg-slate-100 border-slate-400 text-slate-800' };
-  }
-  if (/부자재/.test(raw)) {
-    return { label: '부자재실', className: 'rm-amb', tailwind: 'bg-slate-100 border-slate-400 text-slate-700' };
-  }
-  const short = raw.replace(/\(.*\)/g, '').slice(0, 5) || '기타';
-  return { label: short, className: 'rm-amb', tailwind: 'bg-slate-100 border-slate-400 text-slate-700' };
+  if (/상온/.test(raw)) return { label: '상온고' };
+  if (/냉동/.test(raw) && /보관|창고|고$/.test(raw)) return { label: '냉동고' };
+  if (/육류/.test(raw)) return { label: '육류냉장' };
+  if (/채소/.test(raw) && /냉장|보관|고$/.test(raw)) return { label: '채소냉장' };
+  if (/냉장/.test(raw)) return { label: '냉장고' };
+  if (/커팅/.test(raw)) return { label: '커팅실' };
+  if (/채소작업/.test(raw)) return { label: '채소실' };
+  if (/튀김|오븐/.test(raw)) return { label: '튀김실' };
+  if (/조리/.test(raw)) return { label: '조리실' };
+  if (/취반.*계량/.test(raw)) return { label: '취반계량' };
+  if (/취반|로터리/.test(raw)) return { label: '취반실' };
+  if (/계량.*소스/.test(raw)) return { label: '계량(소스)' };
+  if (/계량.*양념/.test(raw)) return { label: '계량(양념)' };
+  if (/계량.*분말/.test(raw)) return { label: '계량(분말)' };
+  if (/계량.*냉동|해동/.test(raw)) return { label: '계량(냉동)' };
+  if (/계량|선별/.test(raw)) return { label: '계량실' };
+  if (/샐러드/.test(raw)) return { label: '샐러드실' };
+  if (/성형/.test(raw)) return { label: '성형장' };
+  if (/부자재/.test(raw)) return { label: '부자재실' };
+  return { label: raw.replace(/\(.*\)/g, '').slice(0, 5) || '기타' };
 }
 
 export function getUniqueRoomBadges(
@@ -223,7 +181,7 @@ export function getSortedShiftIngredients(ingredients: TaskIngredientRow[], shif
   if (active.length === 0) return { main: null, subs: [] };
 
   const formatItem = (x: { ing: TaskIngredientRow; qty: number }) =>
-    `${x.ing.name}(${fmtCompactQty(x.qty, x.ing.unit)}${x.ing.unit})`;
+    `${x.ing.name} ${fmtCompactQty(x.qty, x.ing.unit)}${x.ing.unit}`;
 
   const first = active[0];
   return {
@@ -235,14 +193,10 @@ export function getSortedShiftIngredients(ingredients: TaskIngredientRow[], shif
   };
 }
 
-export function shiftPillInfo(shift: CompactSheetShift): { label: string; bg: string; border: string; text: string; lightBg: string } {
-  if (shift === '2편') {
-    return { label: '2편 (오전)', bg: '#1d4ed8', border: '#1d4ed8', text: '#1e3a8a', lightBg: '#eff6ff' };
-  }
-  if (shift === '1편') {
-    return { label: '1편 (오후)', bg: '#0f766e', border: '#0f766e', text: '#115e59', lightBg: '#f0fdfa' };
-  }
-  return { label: '전체 합산 (2편+1편)', bg: '#334155', border: '#334155', text: '#0f172a', lightBg: '#f1f5f9' };
+export function shiftDisplayLabel(shift: CompactSheetShift): string {
+  if (shift === '2편') return '2편 (오전)';
+  if (shift === '1편') return '1편 (오후)';
+  return '전체 (2편+1편)';
 }
 
 export function buildCompactWorkOrderHtml(params: {
@@ -276,20 +230,19 @@ export function buildCompactWorkOrderHtml(params: {
   const pagesHtml = sheets
     .map((sheet, pageIdx) => {
       const sheetTasks = filterTasksForCompactShift(tasks, sheet);
-      const pill = shiftPillInfo(sheet);
+      const shiftLabel = shiftDisplayLabel(sheet);
       const eaCount = sheet === '2편' ? shift2Ea : sheet === '1편' ? shift1Ea : totalOrderEa;
       const isDense = sheetTasks.length > 22;
       const isVeryDense = sheetTasks.length > 30;
       const denseClass = isVeryDense ? 'very-dense' : isDense ? 'dense' : '';
 
-      // Group consecutive rows by gyeName if viewing multiple sub-rooms
       const rowHtmls: string[] = [];
       let prevGye = '';
       sheetTasks.forEach((t, idx) => {
         if (!isSingleRoom && t.gyeName !== prevGye) {
           prevGye = t.gyeName;
           rowHtmls.push(
-            `<tr class="group-row"><td colspan="10">■ ${escapeHtml(t.gyeName)} — ${escapeHtml(sheet === '전체' ? '합산' : `${sheet} 단독`)}</td></tr>`
+            `<tr class="group-row"><td colspan="10">${escapeHtml(t.gyeName)}</td></tr>`
           );
         }
         const qty = getTaskShiftQty(t, sheet);
@@ -308,23 +261,20 @@ export function buildCompactWorkOrderHtml(params: {
           <td class="mat">
             ${
               main
-                ? `<div class="mat-main">${escapeHtml(main.name)} (${escapeHtml(main.qtyText)})</div>`
+                ? `<div class="mat-main">${escapeHtml(main.name)} <span class="mat-qty">${escapeHtml(main.qtyText)}</span></div>`
                 : `<div class="muted-c">-</div>`
             }
-            ${subs.length > 0 ? `<div class="mat-sub">+ ${escapeHtml(subs.join(', '))}</div>` : ''}
+            ${subs.length > 0 ? `<div class="mat-sub">${escapeHtml(subs.join(', '))}</div>` : ''}
           </td>
           <td class="c rooms">
-            ${badges
-              .map((b) => `<div class="rm-wrap"><span class="rm ${b.className}">${escapeHtml(b.label)}</span></div>`)
-              .join('')}
-            ${moreCount > 0 ? `<div class="rm-more">+${moreCount}곳</div>` : ''}
+            ${badges.map((b) => `<div class="rm">${escapeHtml(b.label)}</div>`).join('')}
+            ${moreCount > 0 ? `<div class="rm-more">외 ${moreCount}</div>` : ''}
             ${badges.length === 0 ? `<span class="muted-c">-</span>` : ''}
           </td>
           <td class="c op">${escapeHtml(op)}</td>
           <td class="task">
-            <div>${escapeHtml(t.name)}${t.riceColorBadge ? `<span class="rice-tag">${escapeHtml(t.riceColorBadge)}</span>` : ''}</div>
-            ${batch !== null ? `<div class="batch">${batch.toFixed(1)}배치</div>` : ''}
-            ${manualNote ? `<div class="manual-time">시간 ${escapeHtml(manualNote)}</div>` : ''}
+            <div>${escapeHtml(t.name)}${t.riceColorBadge ? `<span class="rice-tag">[${escapeHtml(t.riceColorBadge)}]</span>` : ''}</div>
+            ${batch !== null || manualNote ? `<div class="task-meta">${batch !== null ? `${batch.toFixed(1)}배치` : ''}${batch !== null && manualNote ? ' · ' : ''}${manualNote ? `시간 ${escapeHtml(manualNote)}` : ''}</div>` : ''}
           </td>
           <td class="r qty">${fmtCompactQty(qty, t.unit)}<span class="u">${escapeHtml(fmtCompactUnit(t.unit))}</span></td>
           <td class="c time">${escapeHtml(defaultStart)}</td>
@@ -335,50 +285,60 @@ export function buildCompactWorkOrderHtml(params: {
 
       const emptyRowHtml =
         sheetTasks.length === 0
-          ? `<tr><td colspan="10" style="padding:28px;text-align:center;color:#64748b;font-weight:700;">${escapeHtml(pill.label)}에 해당하는 작업 지시가 없습니다.</td></tr>`
+          ? `<tr><td colspan="10" class="empty-cell">해당 편에 작업 지시가 없습니다.</td></tr>`
           : '';
-
-      const groupBanner = isSingleRoom
-        ? `<tr class="group-row"><td colspan="10">■ ${escapeHtml(roomTitle)} — ${escapeHtml(sheet === '전체' ? '2편+1편 합산' : `${sheet} 작업 지시`)}</td></tr>`
-        : '';
 
       return `<div class="page ${denseClass} ${pageIdx < sheets.length - 1 ? 'page-break' : ''}">
         <div class="hdr">
-          <div>
-            <h1 class="hdr-title">작업지시서<span class="hdr-room">${escapeHtml(roomTitle)}</span></h1>
-            <div class="hdr-sub">(주)GFS · ${escapeHtml(dateLabel)} · ${escapeHtml(sheet === '전체' ? '전체 합산 출력' : `${sheet} 단독 1장`)}</div>
+          <div class="hdr-left">
+            <h1 class="hdr-title">작업지시서</h1>
+            <div class="hdr-sub">${escapeHtml(startHint ? `${startHint} · ` : '')}(주)GFS</div>
           </div>
           <table class="sign">
-            <tr><th rowspan="2" style="padding:2px 5px;width:24px;">결<br/>재</th><th>담당</th><th>검토</th><th>승인</th></tr>
+            <tr><th rowspan="2" class="sign-label">결<br/>재</th><th>담당</th><th>검토</th><th>승인</th></tr>
             <tr><td></td><td></td><td></td></tr>
           </table>
         </div>
-        <div class="meta">
-          <div class="pill" style="border-color:${pill.border};">
-            <b style="background:${pill.bg};">편명</b>
-            <span style="color:${pill.text};background:${pill.lightBg};">${escapeHtml(pill.label)}</span>
-          </div>
-          <span style="font-weight:700;color:#334155;">수주 <b>${eaCount.toLocaleString()}개</b> 기준 · 총 <b>${sheetTasks.length}건</b></span>
-          ${startHint ? `<span class="hint-pill">${escapeHtml(startHint)}</span>` : ''}
-          <span class="meta-right">A4 세로 압축 · ${pageIdx + 1}/${sheets.length}장</span>
-        </div>
+
+        <table class="meta-grid">
+          <colgroup>
+            <col style="width:9%;" />
+            <col style="width:23%;" />
+            <col style="width:9%;" />
+            <col style="width:16%;" />
+            <col style="width:9%;" />
+            <col style="width:16%;" />
+            <col style="width:8%;" />
+            <col style="width:10%;" />
+          </colgroup>
+          <tr>
+            <th>작업실</th>
+            <td class="meta-strong">${escapeHtml(roomTitle)}</td>
+            <th>편명</th>
+            <td class="meta-strong">${escapeHtml(shiftLabel)}</td>
+            <th>작업일</th>
+            <td class="num">${escapeHtml(dateLabel)}</td>
+            <th>건수</th>
+            <td class="num">${sheetTasks.length}건</td>
+          </tr>
+        </table>
 
         <table class="wo">
           <colgroup>
-            <col style="width:3.8%;" />
-            <col style="width:23.0%;" />
+            <col style="width:3.0%;" />
+            <col style="width:23.4%;" />
             <col style="width:21.2%;" />
-            <col style="width:8.2%;" />
-            <col style="width:5.0%;" />
+            <col style="width:8.0%;" />
+            <col style="width:4.8%;" />
             <col style="width:14.2%;" />
-            <col style="width:12.2%;" />
-            <col style="width:4.2%;" />
-            <col style="width:4.2%;" />
-            <col style="width:4.0%;" />
+            <col style="width:10.0%;" />
+            <col style="width:6.2%;" />
+            <col style="width:6.2%;" />
+            <col style="width:3.0%;" />
           </colgroup>
           <thead>
             <tr>
-              <th>순서</th>
+              <th>No</th>
               <th>제품명</th>
               <th>투입재료</th>
               <th>보관실</th>
@@ -391,14 +351,13 @@ export function buildCompactWorkOrderHtml(params: {
             </tr>
           </thead>
           <tbody>
-            ${groupBanner}
             ${emptyRowHtml || rowHtmls.join('')}
           </tbody>
         </table>
 
         <div class="ftr">
-          <span>※ 시작·종료 시각과 완료 체크를 현장에서 수기 기록해 주세요.</span>
-          <span>${escapeHtml(workDate)} · ${escapeHtml(roomTitle)} (${escapeHtml(pill.label)})</span>
+          <span>※ 시작·종료 시각과 완료 여부를 현장에서 수기 기록해 주세요.</span>
+          <span class="num">수주 ${eaCount.toLocaleString()}개 기준 · ${pageIdx + 1}/${sheets.length}</span>
         </div>
       </div>`;
     })
@@ -410,22 +369,21 @@ export function buildCompactWorkOrderHtml(params: {
 <meta charset="utf-8" />
 <title>작업지시서 ${escapeHtml(roomTitle)} (${escapeHtml(workDate)})</title>
 <style>
-  @page { size: A4 portrait; margin: 7mm 6mm; }
+  @page { size: A4 portrait; margin: 8mm 7mm; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
-    background: #fff;
-    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
-    color: #0f172a;
+    background: #ffffff;
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    color: #111111;
     -webkit-font-smoothing: antialiased;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
   .page {
     width: 100%;
-    padding: 0;
-    background: #fff;
+    background: #ffffff;
     display: flex;
     flex-direction: column;
   }
@@ -433,250 +391,264 @@ export function buildCompactWorkOrderHtml(params: {
     page-break-after: always;
     break-after: page;
   }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* 정통 전표 표제부 */
   .hdr {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    border-bottom: 2.5px solid #0f172a;
-    padding-bottom: 6px;
-    margin-bottom: 7px;
+    padding-bottom: 8px;
+    gap: 12px;
   }
+  .hdr-left { padding-bottom: 2px; }
   .hdr-title {
-    font-size: 22px;
-    font-weight: 900;
-    letter-spacing: 0.08em;
     margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    color: #111111;
     line-height: 1.1;
   }
-  .hdr-room {
-    display: inline-block;
-    margin-left: 8px;
-    padding: 2px 10px;
-    background: #0f172a;
-    color: #fff;
-    font-size: 13.5px;
-    font-weight: 800;
-    border-radius: 4px;
-    letter-spacing: 0;
-    vertical-align: middle;
-  }
   .hdr-sub {
-    font-size: 10.2px;
-    color: #475569;
-    margin-top: 3px;
-    font-weight: 600;
+    margin-top: 4px;
+    font-size: 10px;
+    font-weight: 400;
+    color: #52525b;
   }
   .sign { border-collapse: collapse; flex: 0 0 auto; }
   .sign th, .sign td {
-    border: 1px solid #334155;
+    border: 1px solid #111111;
     text-align: center;
-    font-size: 9.8px;
+    font-size: 9.5px;
+    color: #111111;
   }
-  .sign th { background: #f1f5f9; padding: 2px 8px; font-weight: 700; }
-  .sign td { height: 26px; width: 44px; }
-  .meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    margin-bottom: 6px;
+  .sign th {
+    background: #f4f4f5;
+    padding: 3px 8px;
+    font-weight: 600;
   }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    border: 1.5px solid #1d4ed8;
-    border-radius: 4px;
-    overflow: hidden;
+  .sign th.sign-label {
+    width: 24px;
+    padding: 2px 4px;
+    line-height: 1.3;
   }
-  .pill b { color: #fff; padding: 2.5px 8px; font-weight: 800; }
-  .pill span { padding: 2.5px 10px; font-weight: 900; font-size: 12.5px; }
-  .hint-pill {
-    font-size: 10px;
-    font-weight: 800;
-    padding: 2px 7px;
-    border: 1px solid #f59e0b;
-    background: #fffbeb;
-    color: #92400e;
-    border-radius: 4px;
+  .sign td {
+    height: 28px;
+    width: 48px;
+    background: #ffffff;
   }
-  .meta-right { margin-left: auto; color: #64748b; font-size: 9.6px; font-weight: 600; }
 
+  /* 문서 정보 격자 */
+  table.meta-grid {
+    width: 100%;
+    border-collapse: collapse;
+    border: 1.5px solid #111111;
+    margin-bottom: 8px;
+    table-layout: fixed;
+  }
+  table.meta-grid th, table.meta-grid td {
+    border: 0.75px solid #a1a1aa;
+    padding: 4px 6px;
+    font-size: 10.5px;
+    line-height: 1.3;
+  }
+  table.meta-grid th {
+    background: #f4f4f5;
+    color: #3f3f46;
+    font-weight: 600;
+    text-align: center;
+  }
+  table.meta-grid td {
+    color: #111111;
+    font-weight: 500;
+    text-align: center;
+  }
+  table.meta-grid td.meta-strong {
+    font-weight: 700;
+    font-size: 11px;
+  }
+
+  /* 본문 작업표 */
   table.wo {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
+    border: 1.5px solid #111111;
   }
   thead { display: table-header-group; }
   table.wo tr { page-break-inside: avoid; break-inside: avoid; }
   table.wo th, table.wo td {
-    border: 1px solid #334155;
-    padding: 4px 4px;
-    font-size: 10.2px;
-    line-height: 1.24;
+    border: 0.75px solid #a1a1aa;
+    padding: 5px 4px;
+    font-size: 10px;
+    line-height: 1.32;
   }
   table.wo thead th {
-    background: #e2e8f0;
-    font-weight: 900;
-    font-size: 10.8px;
+    background: #f4f4f5;
+    color: #111111;
+    font-weight: 700;
+    font-size: 10.2px;
     text-align: center;
-    border-top: 2px solid #0f172a;
-    border-bottom: 2px solid #0f172a;
+    border-bottom: 1.5px solid #111111;
     padding: 6px 2px;
     white-space: nowrap;
   }
   table.wo tbody td {
     vertical-align: middle;
     word-break: keep-all;
+    color: #111111;
   }
-  table.wo tbody tr:nth-child(even) td { background: #f8fafc; }
+  table.wo tbody tr:nth-child(even) td { background: #fafafa; }
   .group-row td {
-    background: #e2e8f0 !important;
-    font-weight: 900;
-    font-size: 10.4px;
+    background: #e4e4e7 !important;
+    font-weight: 700;
+    font-size: 10px;
     padding: 4px 8px !important;
-    border-top: 1.5px solid #0f172a !important;
-    color: #0f172a;
+    border-top: 1.2px solid #111111 !important;
+    border-bottom: 1px solid #71717a !important;
+    color: #111111;
+  }
+  .empty-cell {
+    padding: 28px !important;
+    text-align: center;
+    color: #71717a;
+    font-weight: 500;
   }
   .c { text-align: center; }
   .r { text-align: right; font-variant-numeric: tabular-nums; }
-  .seq { font-weight: 900; font-size: 11px; color: #334155; }
+  .seq { font-weight: 500; font-size: 10px; color: #3f3f46; }
   .prod {
-    font-weight: 800;
-    font-size: 11.6px;
+    font-weight: 600;
+    font-size: 11.4px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    letter-spacing: -0.04em;
+    letter-spacing: -0.02em;
     padding-left: 5px !important;
     padding-right: 4px !important;
   }
   .mat-main {
-    font-weight: 800;
+    font-weight: 500;
     font-size: 9.6px;
-    color: #0f172a;
+    color: #111111;
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  .mat-qty {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
   .mat-sub {
-    font-size: 8.5px;
-    color: #334155;
-    margin-top: 1.5px;
-    line-height: 1.2;
+    font-size: 8.4px;
+    font-weight: 400;
+    color: #52525b;
+    margin-top: 2px;
+    line-height: 1.28;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .rooms { padding: 2px 2px !important; }
-  .rm-wrap { margin: 1.2px 0; }
+  .rooms { padding: 3px 2px !important; }
   .rm {
-    display: inline-block;
-    font-size: 8.2px;
-    font-weight: 800;
-    padding: 1px 4px;
-    border-radius: 3px;
-    border: 0.8px solid;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: #27272a;
+    line-height: 1.32;
     white-space: nowrap;
   }
-  .rm-froz { background: #e0f2fe; border-color: #38bdf8; color: #0c4a6e; }
-  .rm-cold { background: #dbeafe; border-color: #60a5fa; color: #1e3a8a; }
-  .rm-cut { background: #d1fae5; border-color: #34d399; color: #065f46; }
-  .rm-cook { background: #ffedd5; border-color: #fb923c; color: #9a3412; }
-  .rm-rice { background: #fef9c3; border-color: #eab308; color: #713f12; }
-  .rm-weigh { background: #f3e8ff; border-color: #a855f7; color: #581c87; }
-  .rm-amb { background: #f1f5f9; border-color: #94a3b8; color: #334155; }
-  .rm-more { font-size: 7.8px; color: #64748b; font-weight: 700; line-height: 1.1; }
-  .op { font-weight: 900; font-size: 9.8px; white-space: nowrap; }
+  .rm-more {
+    font-size: 8px;
+    font-weight: 400;
+    color: #71717a;
+    line-height: 1.2;
+  }
+  .op {
+    font-weight: 600;
+    font-size: 9.6px;
+    color: #111111;
+    white-space: nowrap;
+  }
   .task {
-    font-weight: 800;
-    font-size: 9.8px;
+    font-weight: 600;
+    font-size: 9.6px;
+    color: #111111;
     overflow: hidden;
     overflow-wrap: break-word;
     word-break: keep-all;
   }
   .rice-tag {
-    display: inline-block;
     margin-left: 3px;
-    font-size: 8px;
-    font-weight: 800;
-    padding: 0 3px;
-    border: 1px solid #475569;
-    border-radius: 2px;
-    background: #fff;
+    font-size: 8.5px;
+    font-weight: 500;
+    color: #3f3f46;
   }
-  .batch {
-    display: inline-block;
+  .task-meta {
     margin-top: 2px;
-    padding: 0.5px 4.5px;
-    font-size: 8.2px;
-    font-weight: 800;
-    background: #fef3c7;
-    border: 0.8px solid #d97706;
-    color: #92400e;
-    border-radius: 3px;
-  }
-  .manual-time {
-    display: inline-block;
-    margin-top: 2px;
-    margin-left: 3px;
-    padding: 0.5px 4px;
-    font-size: 8px;
-    font-weight: 800;
-    background: #eff6ff;
-    border: 0.8px solid #3b82f6;
-    color: #1e40af;
-    border-radius: 3px;
+    font-size: 8.4px;
+    font-weight: 400;
+    color: #52525b;
+    font-variant-numeric: tabular-nums;
   }
   .qty {
-    font-weight: 900;
-    font-size: 15.5px;
-    color: #0f172a;
+    font-weight: 700;
+    font-size: 15px;
+    color: #111111;
     white-space: nowrap;
-    background: #f8fafc;
-    letter-spacing: -0.02em;
-    padding-right: 4px !important;
+    letter-spacing: -0.01em;
+    padding-right: 5px !important;
   }
-  .u { font-size: 9px; color: #475569; font-weight: 700; margin-left: 1.5px; }
-  .time { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #475569; font-weight: 700; }
+  .u {
+    font-size: 9px;
+    color: #52525b;
+    font-weight: 500;
+    margin-left: 2px;
+  }
+  .time {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 10.5px;
+    color: #a1a1aa;
+    font-weight: 400;
+  }
   .chk {
     display: inline-block;
-    width: 14px;
-    height: 14px;
-    border: 1.6px solid #0f172a;
-    border-radius: 2px;
-    background: #fff;
+    width: 13px;
+    height: 13px;
+    border: 1.2px solid #111111;
+    background: #ffffff;
     vertical-align: middle;
   }
-  .muted-c { color: #94a3b8; font-weight: 700; }
+  .muted-c { color: #a1a1aa; }
+
   .ftr {
-    margin-top: 6px;
-    padding: 4px 10px;
-    border: 1px solid #cbd5e1;
-    background: #f8fafc;
-    font-size: 9.2px;
-    color: #475569;
+    margin-top: 8px;
+    padding-top: 5px;
+    border-top: 0.75px solid #d4d4d8;
+    font-size: 9px;
+    color: #52525b;
     display: flex;
     justify-content: space-between;
   }
 
-  /* Dense auto-scaling so 23~30+ task rooms still fit crisply on 1 portrait page */
-  .page.dense table.wo th, .page.dense table.wo td { padding: 2.5px 3px; font-size: 9.2px; line-height: 1.18; }
-  .page.dense .prod { font-size: 10.4px; }
-  .page.dense .mat-main { font-size: 8.8px; }
+  /* 23건+ 자동 밀도 조정 (1장 인쇄 유지) */
+  .page.dense table.wo th, .page.dense table.wo td { padding: 3px 3px; font-size: 9px; line-height: 1.2; }
+  .page.dense .prod { font-size: 10.2px; }
+  .page.dense .mat-main { font-size: 8.6px; }
   .page.dense .mat-sub { font-size: 7.8px; -webkit-line-clamp: 1; }
-  .page.dense .task { font-size: 8.8px; }
-  .page.dense .qty { font-size: 13.5px; }
-  .page.dense .chk { width: 12px; height: 12px; }
-  .page.dense .rm { font-size: 7.5px; padding: 0.5px 3px; }
+  .page.dense .task { font-size: 8.6px; }
+  .page.dense .qty { font-size: 13px; }
+  .page.dense .chk { width: 11px; height: 11px; }
+  .page.dense .rm { font-size: 7.8px; }
 
-  .page.very-dense table.wo th, .page.very-dense table.wo td { padding: 2px 2.5px; font-size: 8.4px; line-height: 1.14; }
-  .page.very-dense .prod { font-size: 9.5px; }
-  .page.very-dense .mat-main { font-size: 8.2px; }
+  .page.very-dense table.wo th, .page.very-dense table.wo td { padding: 2px 2.5px; font-size: 8.2px; line-height: 1.15; }
+  .page.very-dense .prod { font-size: 9.4px; }
+  .page.very-dense .mat-main { font-size: 8px; }
   .page.very-dense .mat-sub { display: none; }
-  .page.very-dense .task { font-size: 8.2px; }
-  .page.very-dense .qty { font-size: 12px; }
-  .page.very-dense .chk { width: 11px; height: 11px; }
-  .page.very-dense .rm { font-size: 7px; padding: 0 2.5px; }
+  .page.very-dense .task { font-size: 8px; }
+  .page.very-dense .qty { font-size: 11.5px; }
+  .page.very-dense .chk { width: 10px; height: 10px; }
+  .page.very-dense .rm { font-size: 7.2px; }
 </style>
 </head>
 <body>
