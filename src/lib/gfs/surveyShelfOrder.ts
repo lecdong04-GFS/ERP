@@ -306,6 +306,7 @@ export const CANONICAL_SURVEY_ITEMS: Record<SurveyWarehouse, readonly CanonicalS
     { supplier: "풍림푸드(리테일)", code: "30003013", name: "[냉동] 얇은고명지단H700G", boxQty: 10, price: 5900 },
     { supplier: "하늘푸드", code: "", name: "[냉동]떡강정(1kg*10봉)(1봉=150ea)", boxQty: 10, price: 900 },
     { supplier: "SPC삼립", code: "30003715", name: "[냉동] 핫도그번 ((1봉*6EA)*6봉))", boxQty: 6, price: 900 },
+    { supplier: "NS유통", code: "30003810", name: "[냉동] 동원)동그랑땡(710g*10봉)", boxQty: 10, price: 3000 },
   ],
   상온: [
     { supplier: "평화영농조합", code: "30003009", name: "[상온] 평화햅쌀(500kg/포)", boxQty: 500, price: 3000 },

@@ -37,9 +37,15 @@ export function PendingPoDetailModal({
   const [savingId, setSavingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [savedNoticeId, setSavedNoticeId] = useState<number | null>(null);
+  const [splitBanner, setSplitBanner] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const details = row?.pendingDetails || [];
+  const rowIdentity = row ? `${row.productId || ''}|${row.name}` : '';
+
+  useEffect(() => {
+    setSplitBanner(null);
+  }, [rowIdentity]);
 
   useEffect(() => {
     if (!row) return;
@@ -137,6 +143,20 @@ export function PendingPoDetailModal({
         return;
       }
       setSavedNoticeId(d.detailId);
+      if (json?.data?.wasSplit) {
+        const destNo = json.data.orderNo;
+        const fromNo = json.data.splitFromOrderNo || d.orderNo;
+        const deliv = json.data.deliveryDate || draft.deliveryDate;
+        const delivDow = getWeekdayCharYmd(deliv);
+        const actionText = json.data.mergedIntoExisting
+          ? '기존 전표로 자동 병합'
+          : '별도 전표로 자동 분리';
+        setSplitBanner(
+          `${fromNo} → ${destNo} (${deliv}${delivDow ? `(${delivDow})` : ''} 입고) · 이 품목만 ${actionText}되었습니다.`
+        );
+      } else {
+        setSplitBanner(null);
+      }
       await onRefresh();
       if (draft.status === '입고완료' && details.length <= 1) {
         onClose();
@@ -220,6 +240,22 @@ export function PendingPoDetailModal({
 
         {/* 본문 리스트 */}
         <div className="p-5 max-h-[65vh] overflow-y-auto">
+          {splitBanner && (
+            <div className="mb-3.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-emerald-900">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">{splitBanner}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSplitBanner(null)}
+                className="text-emerald-700 hover:text-emerald-950 p-0.5 rounded cursor-pointer shrink-0"
+                aria-label="알림 닫기"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {details.length === 0 ? (
             <div className="py-10 text-center text-base text-slate-500">
               표시할 미입고 기발주 상세 내역이 없습니다.
@@ -328,20 +364,31 @@ export function PendingPoDetailModal({
                             입고예정일
                           </span>
                           <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => updateDraft(d.detailId, { deliveryDate: todayYmd })}
-                              className="px-1.5 py-0.2 rounded bg-slate-100 hover:bg-blue-50 text-[10px] font-bold text-slate-600 hover:text-blue-700 cursor-pointer"
-                            >
-                              오늘
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => updateDraft(d.detailId, { deliveryDate: addDaysYmd(todayYmd, 1) })}
-                              className="px-1.5 py-0.2 rounded bg-slate-100 hover:bg-blue-50 text-[10px] font-bold text-slate-600 hover:text-blue-700 cursor-pointer"
-                            >
-                              내일
-                            </button>
+                            {[
+                              { offset: 0, label: '오늘' },
+                              { offset: 1, label: '내일' },
+                              { offset: 2, label: '모레' },
+                              { offset: 3, label: '+3일' },
+                            ].map(({ offset, label }) => {
+                              const targetYmd = addDaysYmd(todayYmd, offset);
+                              const targetDow = getWeekdayCharYmd(targetYmd);
+                              const isActive = draft.deliveryDate === targetYmd;
+                              return (
+                                <button
+                                  key={offset}
+                                  type="button"
+                                  onClick={() => updateDraft(d.detailId, { deliveryDate: targetYmd })}
+                                  title={`${targetYmd}${targetDow ? `(${targetDow})` : ''}`}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer transition ${
+                                    isActive
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-slate-100 hover:bg-blue-50 text-slate-600 hover:text-blue-700'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -355,6 +402,11 @@ export function PendingPoDetailModal({
                             {delivDow ? `(${delivDow})` : ''}
                           </span>
                         </div>
+                        {draft.deliveryDate && draft.deliveryDate !== (d.deliveryDate || '') && (
+                          <div className="mt-1 text-[10px] font-bold text-blue-700 leading-tight">
+                            저장 시 이 품목만 {draft.deliveryDate.slice(5)}({delivDow || '-'}) 납기 전표로 자동 분리
+                          </div>
+                        )}
                       </div>
 
                       {/* 발주수량 (+1/+2/+5 원클릭 추가발주 버튼 포함) */}
@@ -545,7 +597,7 @@ export function PendingPoDetailModal({
         {/* 푸터 */}
         <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11.5px] font-medium text-slate-500">
-            ※ 상태(입고완료/부분입고) 수정은 발주서 잔량과 추천 발주량에 즉시 반영됩니다. (창고 실재고 가산은 [② 입고 검수]에서 진행)
+            ※ 입고예정일 변경 시 다른 품목은 유지되고 이 품목만 별도 납기 전표로 자동 분리(또는 동일 납기 전표 병합)됩니다. (실재고 가산은 [② 입고 검수])
           </span>
           <button
             type="button"

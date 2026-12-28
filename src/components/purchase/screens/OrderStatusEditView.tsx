@@ -547,13 +547,17 @@ export const OrderStatusEditView: React.FC = () => {
     }
   };
 
-  // 5-1) 입고예정일(납기일) 즉시 변경 핸들러
-  const handleQuickDeliveryDateChange = async (orderId: number, orderNo: string, newDate: string) => {
+  // 5-1) 입고예정일(납기일) 즉시 변경 핸들러 — 품목 단위 변경 시 자동 분리
+  const handleQuickDeliveryDateChange = async (
+    detailId: number,
+    orderNo: string,
+    newDate: string
+  ) => {
     if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
     const prevSnapshot = flatItems;
     setFlatItems((prev) =>
       prev.map((x) =>
-        x.orderId === orderId
+        x.id === detailId
           ? { ...x, expectedDeliveryDate: newDate, expectedDate: newDate }
           : x
       )
@@ -561,11 +565,10 @@ export const OrderStatusEditView: React.FC = () => {
     setStatusMsg(`${orderNo} 입고예정일(${newDate}) 저장 중...`);
     try {
       const res = await fetch('/api/purchase/order', {
-        method: 'POST',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'update_order',
-          orderId,
+          detailId,
           deliveryDate: newDate,
         }),
       });
@@ -573,7 +576,17 @@ export const OrderStatusEditView: React.FC = () => {
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || `HTTP ${res.status}`);
       }
-      setStatusMsg(`✅ ${orderNo} 입고예정일이 ${newDate}(${getWeekdayCharYmd(newDate) || '-'})로 즉시 변경되었습니다.`);
+      const dow = getWeekdayCharYmd(newDate) || '-';
+      if (json?.data?.wasSplit) {
+        const destNo = json.data.orderNo;
+        const actionLabel = json.data.mergedIntoExisting ? '기존 전표 병합' : '별도 전표 분리';
+        setStatusMsg(
+          `✅ ${json.data.splitFromOrderNo} → ${destNo} (${newDate}(${dow}) 입고) ${actionLabel} 완료`
+        );
+        await loadData(startDate, endDate);
+      } else {
+        setStatusMsg(`✅ ${orderNo} 입고예정일이 ${newDate}(${dow})로 즉시 변경되었습니다.`);
+      }
     } catch (e: any) {
       setFlatItems(prevSnapshot);
       alert('입고예정일 변경 실패: ' + (e?.message || '오류'));
@@ -1157,9 +1170,9 @@ export const OrderStatusEditView: React.FC = () => {
                       <input
                         type="date"
                         value={item.expectedDeliveryDate || ''}
-                        onChange={(e) => handleQuickDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
+                        onChange={(e) => handleQuickDeliveryDateChange(item.id, item.orderNo, e.target.value)}
                         className="w-full max-w-[122px] font-mono text-[11px] font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 hover:border-emerald-400 px-1 py-0.5 rounded cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 box-border"
-                        title={`${item.orderNo} 입고예정일 즉시 변경 (클릭하여 날짜 선택)`}
+                        title={`${item.productName} 입고예정일 변경 (다른 품목과 납기가 다르면 자동 분리)`}
                       />
                       <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 whitespace-nowrap leading-tight">
                         {item.expectedDeliveryDate && (

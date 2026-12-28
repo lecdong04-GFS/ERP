@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
       productIds.length > 0
         ? prisma.inventory.findMany({
             where: { productId: { in: productIds } },
-            select: { id: true, productId: true, warehouse: true, unitPrice: true, expiryDate: true },
+            select: { id: true, productId: true, warehouse: true, currentQty: true, unitPrice: true, expiryDate: true },
           })
         : Promise.resolve([]),
     ]);
@@ -221,6 +221,23 @@ export async function POST(req: NextRequest) {
                   remark: `${date} 화면 재고조사표 반영`,
                 },
               });
+              // 동일 창고 내 구 품명/구 LOT 중복 행이 남아있으면 이중합산 방지를 위해 0 정리
+              const sameWhDups = candidates.filter(
+                (c) =>
+                  c.id !== targetInv.id &&
+                  c.warehouse === targetInv.warehouse &&
+                  Number(c.currentQty || 0) !== 0
+              );
+              for (const dup of sameWhDups) {
+                await tx.inventory.update({
+                  where: { id: dup.id },
+                  data: {
+                    currentQty: 0,
+                    stockAmount: 0,
+                    remark: `${date} 중복행 자동 정리 (정본 ID:${targetInv.id})`,
+                  },
+                });
+              }
               invUpdatedCount++;
             }
           }

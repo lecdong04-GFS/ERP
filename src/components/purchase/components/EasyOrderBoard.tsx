@@ -20,6 +20,7 @@ import type { BriefingRowSource } from '@/components/purchase/modals/ExpectedOrd
 import {
   addDaysYmd,
   calcExpectedDeliveryInfo,
+  getScheduledExclusion,
   getWeekdayCharYmd,
   type SheetRowInput,
 } from '@/lib/gfs/orderCalc';
@@ -771,6 +772,7 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
                       {displayItems.map((src) => {
                         const r = src.row;
                         const co = r.changeover;
+                        const schedExcl = getScheduledExclusion(r.name);
                         const isOverCap = Boolean(
                           co &&
                             (co.bucket === 'delete_exclusive' || co.bucket === 'renewal_phaseout') &&
@@ -825,6 +827,14 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
                                   >
                                     {co.label}
                                   </button>
+                                )}
+                                {schedExcl && (
+                                  <span
+                                    className="text-[10.5px] font-black px-1.5 py-0.2 rounded-full border bg-rose-100 text-rose-800 border-rose-300"
+                                    title={`적용일: ${schedExcl.effectiveDate}`}
+                                  >
+                                    {schedExcl.label}
+                                  </span>
                                 )}
                                 {isOverCap && (
                                   <span className="text-[10.5px] font-black px-1.5 py-0.2 rounded bg-rose-600 text-white">

@@ -3,7 +3,7 @@ import { isTerminalProductStatus } from '@/lib/gfs/productStatus';
 
 export { normalizeDateYmd, pickLatestValidPrice };
 
-export type StrategyMode = 'tight' | 'standard' | 'safety';
+export type StrategyMode = 'tight' | 'standard' | 'safety' | 'twoDay';
 
 /** 발주주기 문자열(예: 'D+2', 'D+2/1', 'D-2')에서 리드타임 일수 파싱 */
 export function parseLeadTimeDays(orderCycle?: string): number {
@@ -64,12 +64,31 @@ export function calcExpectedDeliveryInfo(params: {
 }
 
 /**
- * 3대 발주 전략 모드(타이트/표준/안전)별 적용 발주일수 및 로스 버퍼 산출
+ * 창고별 실측 기반 차등 로스·감모 버퍼율 (2026-12-21~23 2일 누적 실사 대비 편차 기준)
+ * - 냉동: +20% (해동·감모, 중앙값 +21.8%)
+ * - 냉장1: +20% (신선 원물·두부류, 중앙값 +15.0%)
+ * - 냉장2: +15% (소스류, 2일 누적 74% 방어)
+ * - 상온: +10% (건식·캔·양념류, 2일 누적 중앙값 +3.4%)
+ * - 부자재/기타: +5%
+ */
+export function getWarehouseBufferRate(warehouse?: string | null): number {
+  const wh = String(warehouse || '').trim();
+  if (wh.includes('냉동')) return 1.2;
+  if (wh.includes('냉장1')) return 1.2;
+  if (wh.includes('냉장2')) return 1.15;
+  if (wh.includes('냉장')) return 1.15;
+  if (wh.includes('상온')) return 1.1;
+  return 1.05;
+}
+
+/**
+ * 발주 전략 모드(2일치/타이트/표준/안전)별 적용 발주일수 및 창고별 로스 버퍼 산출
  * - 365일 가동(토·일 포함 매일 소진) 기준: orderDowMon0 전달 시 오늘 발주분이 다음 발주 입고일 전날까지 버텨야 하는
  *   실제 달력 일수(calendarCoverageDays)를 하한으로 자동 보장 (예: 목요일 발주 → 월요일 입고)
- * - 표준: max(마스터 발주일수, 365일 기준 실제 커버 일수)
- * - 타이트: 리드타임·납품주기·365일 커버 일수 하한선을 유지하면서 여유일 압축
- * - 안전: 기준 일수 +1.0일 및 공정 감모 버퍼 +5% 가산 (0일 미설정 품목은 0 유지)
+ * - 2일치: 전 활성 품목 2일 목표재고 + 창고별 차등 버퍼
+ * - 표준: max(마스터 발주일수, 365일 기준 실제 커버 일수) + 창고별 차등 버퍼 (기본 실사용 보정)
+ * - 타이트: 리드타임·납품주기·365일 커버 일수 하한선 유지, 버퍼 미적용(0%)
+ * - 안전: 기준 일수 +1.0일 + 창고별 차등 버퍼 (0일 미설정 품목은 0 유지)
  */
 export function calcStrategyOrderDays(params: {
   masterOrderDays: number;
@@ -80,6 +99,7 @@ export function calcStrategyOrderDays(params: {
   supplier?: string;
   orderDay?: string;
   leadDays?: number;
+  warehouse?: string;
 }): {
   effectiveDays: number;
   lossRate: number;
@@ -87,6 +107,16 @@ export function calcStrategyOrderDays(params: {
   calendarCoverageDays: number;
   isSingleOrderCoverage: boolean;
 } {
+  if (params.strategyMode === 'twoDay') {
+    return {
+      effectiveDays: 2,
+      lossRate: getWarehouseBufferRate(params.warehouse),
+      minFloorDays: 2,
+      calendarCoverageDays: 0,
+      isSingleOrderCoverage: true,
+    };
+  }
+
   const master = Number(params.masterOrderDays) || 0;
   if (master <= 0) {
     return {
@@ -111,7 +141,7 @@ export function calcStrategyOrderDays(params: {
   if (params.strategyMode === 'standard') {
     return {
       effectiveDays: baseDays,
-      lossRate: 1.0,
+      lossRate: getWarehouseBufferRate(params.warehouse),
       minFloorDays: baseDays,
       calendarCoverageDays,
       isSingleOrderCoverage,
@@ -120,7 +150,7 @@ export function calcStrategyOrderDays(params: {
   if (params.strategyMode === 'safety') {
     return {
       effectiveDays: Math.round((baseDays + 1.0) * 100) / 100,
-      lossRate: 1.05,
+      lossRate: getWarehouseBufferRate(params.warehouse),
       minFloorDays: baseDays,
       calendarCoverageDays,
       isSingleOrderCoverage,
@@ -794,6 +824,7 @@ export interface ScheduledExclusion {
 /** 삭제 예정 일자별 자동 발주 제외 목록 */
 export const SCHEDULED_ORDER_EXCLUSIONS: ScheduledExclusion[] = [
   { keyword: '늘푸른피클랠리쉬', effectiveDate: '2026-11-11', label: '11/11 삭제예정' },
+  { keyword: '알뜰주부진주줄줄이', effectiveDate: '2026-12-29', label: '12/29(화) 1편 삭제 · 발주 타이트하게' },
 ];
 
 function kstTodayStr(): string {

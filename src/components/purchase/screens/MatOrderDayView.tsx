@@ -230,6 +230,7 @@ const DISCONTINUED_CAUTION_MAP: Record<string, string> = {
   '혜자)등심돈까스용기 (150ea*4pk/box)': '11/10 등심돈까스 단종 전용',
   '더큰)오징어&제육깻잎쌈밥': '11/17 깻잎쌈밥 단종 전용',
   '[상온] 늘푸른피클랠리쉬 (3KG*6캔)': '11/11 삭제예정',
+  '[냉장] 알뜰주부진주줄줄이(1kg*10봉)': '12/29(화) 1편 삭제 · 발주 타이트하게',
 };
 
 interface SheetRow extends SheetRowInput {}
@@ -776,6 +777,10 @@ export const MatOrderDayView: React.FC = () => {
       params.set('dormantDays', String(dormantDays));
       const qs = `?${params.toString()}`;
       const res = await fetch(`/api/gfs/order-sheet${qs}`, { cache: 'no-store' });
+      if (res.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
       if (!res.ok) throw new Error(`발주시트 조회 실패 (HTTP ${res.status})`);
       const json = await res.json();
       if (json.success && Array.isArray(json.data?.rows)) {
@@ -1162,6 +1167,7 @@ export const MatOrderDayView: React.FC = () => {
         supplier: r.supplier,
         orderDay: r.orderDay,
         leadDays: r.leadDays,
+        warehouse: r.warehouse,
       });
       const baseTargetDays =
         itemTargetDaysOverrides[r.id] !== undefined
@@ -1169,7 +1175,7 @@ export const MatOrderDayView: React.FC = () => {
           : strategyCalc.effectiveDays;
       const minFloorDays = itemTargetDaysOverrides[r.id] !== undefined ? 0 : strategyCalc.minFloorDays;
 
-      const lossRate = baseTargetDays > 0 && mode === 'safety' ? 1.05 : 1.0;
+      const lossRate = baseTargetDays > 0 ? strategyCalc.lossRate : 1.0;
       const targetStock = Math.round(dailyUsage * baseTargetDays * lossRate);
       const shortageBags = Math.max(0, targetStock - totalStock);
 
@@ -2087,6 +2093,7 @@ export const MatOrderDayView: React.FC = () => {
     };
 
     return {
+      twoDay: calcMode('twoDay'),
       tight: calcMode('tight'),
       standard: calcMode('standard'),
       safety: calcMode('safety'),
@@ -3342,7 +3349,13 @@ export const MatOrderDayView: React.FC = () => {
         .replace(/"/g, '&quot;');
 
     const strategyLabel =
-      strategyMode === 'tight' ? '타이트(슬림)' : strategyMode === 'safety' ? '안전(여유)' : '표준(마스터)';
+      strategyMode === 'twoDay'
+        ? '2일치(전품목)'
+        : strategyMode === 'tight'
+        ? '타이트(슬림)'
+        : strategyMode === 'safety'
+        ? '안전(여유)'
+        : '표준(마스터)';
 
     const reviewItems = dayRows.map(({ r, m, pattern }, idx) => {
       const pack = Math.max(1, m.pack || 1);
@@ -3612,7 +3625,13 @@ export const MatOrderDayView: React.FC = () => {
 
     const baseYmd = currentDayDate || kstToday();
     const strategyLabel =
-      strategyMode === 'tight' ? '타이트(슬림)' : strategyMode === 'safety' ? '안전(여유)' : '표준(마스터)';
+      strategyMode === 'twoDay'
+        ? '2일치(전품목)'
+        : strategyMode === 'tight'
+        ? '타이트(슬림)'
+        : strategyMode === 'safety'
+        ? '안전(여유)'
+        : '표준(마스터)';
 
     // 화면 필터와 무관하게 활성 전 품목 기준 (휴면 제외) → 누락 없는 검토표
     const sourceRows = rows.filter((r) => !r.isDormant);
@@ -3791,28 +3810,34 @@ export const MatOrderDayView: React.FC = () => {
     );
   };
 
-  // 입고대기 탭에서 입고예정일(납기일) 즉시 변경
-  const handleInboundDeliveryDateChange = async (orderId: number, orderNo: string, newDate: string) => {
+  // 입고대기 탭에서 입고예정일(납기일) 즉시 변경 — 품목 단위 변경 시 자동 분리
+  const handleInboundDeliveryDateChange = async (
+    detailId: number,
+    orderNo: string,
+    newDate: string
+  ) => {
     if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) return;
     const prevSnapshot = inboundItems;
     setInboundItems((prev) =>
       prev.map((it) =>
-        it.orderId === orderId ? { ...it, expectedDeliveryDate: newDate } : it
+        it.detailId === detailId ? { ...it, expectedDeliveryDate: newDate } : it
       )
     );
     try {
       const res = await fetch('/api/purchase/order', {
-        method: 'POST',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'update_order',
-          orderId,
+          detailId,
           deliveryDate: newDate,
         }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || !json?.success) {
         throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      if (json?.data?.wasSplit) {
+        await loadInboundPending();
       }
     } catch (e: any) {
       setInboundItems(prevSnapshot);
@@ -4576,6 +4601,14 @@ export const MatOrderDayView: React.FC = () => {
                   {(
                     [
                       {
+                        mode: 'twoDay' as const,
+                        label: '2일치',
+                        activeClass: 'bg-slate-900 text-white shadow-2xs',
+                        subActiveClass: 'text-slate-300',
+                        title: `전 품목 2일치 목표재고 모드 (${DAY_CHARS[dayIdx]}요일 자동기준: ${strategyPreview.twoDay.boxes.toLocaleString()}b / ₩${strategyPreview.twoDay.amt.toLocaleString()})`,
+                        info: strategyPreview.twoDay,
+                      },
+                      {
                         mode: 'tight' as const,
                         label: '타이트',
                         activeClass: 'bg-slate-900 text-white shadow-2xs',
@@ -4625,6 +4658,27 @@ export const MatOrderDayView: React.FC = () => {
                   })}
                 </div>
 
+                {/* 창고별 실측 차등 버퍼 상태 칩 */}
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap ${
+                    strategyMode === 'tight'
+                      ? 'bg-slate-100 text-slate-500 border-slate-200'
+                      : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  }`}
+                  title={
+                    strategyMode === 'tight'
+                      ? '타이트 모드에서는 실측 감모·로스 버퍼가 적용되지 않습니다 (0%).'
+                      : '실측 2일 누적 소진량 대비 창고별 차등 버퍼 자동 반영 중 · 냉동 +20% / 냉장1 +20% / 냉장2 +15% / 상온 +10% / 부자재 +5%'
+                  }
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      strategyMode === 'tight' ? 'bg-slate-400' : 'bg-emerald-500'
+                    }`}
+                  />
+                  <span>{strategyMode === 'tight' ? '버퍼 OFF' : '버퍼 +5~20%'}</span>
+                </span>
+
                 {dayTotals.manualOverrideCount > 0 ? (
                   <button
                     type="button"
@@ -4635,6 +4689,7 @@ export const MatOrderDayView: React.FC = () => {
                     <span>고정 {dayTotals.manualOverrideCount}건 · 해제</span>
                   </button>
                 ) : confirmedPoList.length > 0 &&
+                  strategyPreview.twoDay.boxes === 0 &&
                   strategyPreview.tight.boxes === 0 &&
                   strategyPreview.standard.boxes === 0 &&
                   strategyPreview.safety.boxes === 0 ? (
@@ -6421,7 +6476,8 @@ export const MatOrderDayView: React.FC = () => {
                                     <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
                                       <button
                                         type="button"
-                                        onClick={() =>
+                                        onClick={(e) => {
+                                          e.stopPropagation();
                                           setManualSplitTarget({
                                             rowId: r.id,
                                             productId: r.productId,
@@ -6438,8 +6494,8 @@ export const MatOrderDayView: React.FC = () => {
                                                     qty: e.qty,
                                                   }))
                                                 : undefined,
-                                          })
-                                        }
+                                          });
+                                        }}
                                         title="서로 다른 입고일로 나눠서 발주 입력 (예: 12/08 2박스 + 12/09 2박스)"
                                         className={`px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-semibold border transition cursor-pointer whitespace-nowrap ${
                                           rowStagedList.length >= 2
@@ -6507,6 +6563,14 @@ export const MatOrderDayView: React.FC = () => {
                                       title={`오늘 GS25 수주 x 레시피 BOM 실시간 소요량: ${r.liveBomUsage?.toLocaleString()}${uLabel}/일 (엑셀 기준치: ${r.surveyDailyUsage?.toLocaleString()}${uLabel}/일)`}
                                     >
                                       BOM
+                                    </span>
+                                  )}
+                                  {m.targetDays > 0 && m.lossRate > 1.001 && (
+                                    <span
+                                      className="text-[9.5px] xl:text-[10px] px-1 py-[1px] rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono font-bold tracking-tight"
+                                      title={`${r.warehouse || '창고'} 실측 감모·로스 차등 버퍼 +${Math.round((m.lossRate - 1) * 100)}% 반영`}
+                                    >
+                                      +{Math.round((m.lossRate - 1) * 100)}%
                                     </span>
                                   )}
                                   <span className="text-[10px] xl:text-[10.5px] text-slate-500 font-sans font-semibold tabular-nums whitespace-nowrap">
@@ -7039,14 +7103,18 @@ export const MatOrderDayView: React.FC = () => {
                                       {m.targetDays !== m.masterOrderDays && (
                                         <span className="text-indigo-600 font-bold">
                                           {' '}(기준 {formatOrderDays(m.masterOrderDays)}
-                                          {strategyMode === 'tight' && m.minFloorDays > 0
+                                          {strategyMode === 'twoDay'
+                                            ? ' · 전품목 2일치 기준'
+                                            : strategyMode === 'tight' && m.minFloorDays > 0
                                             ? ` · 하한 ${formatOrderDays(m.minFloorDays)}`
                                             : ''}
                                           )
                                         </span>
                                       )}
-                                      {m.targetDays > 0 && strategyMode === 'safety' && (
-                                        <span className="text-emerald-700 font-bold"> (+5% 버퍼)</span>
+                                      {m.targetDays > 0 && m.lossRate > 1.001 && (
+                                        <span className="text-emerald-700 font-bold">
+                                          {' '}(+{Math.round((m.lossRate - 1) * 100)}% {r.warehouse || '창고'} 버퍼)
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -7421,7 +7489,7 @@ export const MatOrderDayView: React.FC = () => {
                               <input
                                 type="date"
                                 value={item.expectedDeliveryDate || ''}
-                                onChange={(e) => handleInboundDeliveryDateChange(item.orderId, item.orderNo, e.target.value)}
+                                onChange={(e) => handleInboundDeliveryDateChange(item.detailId, item.orderNo, e.target.value)}
                                 className={`w-full max-w-[112px] px-1 py-0.5 rounded font-mono text-[10.5px] xl:text-[11px] font-black border cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-400 ${
                                   item.expectedDeliveryDate === inboundReceivingDate
                                     ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
@@ -7429,7 +7497,7 @@ export const MatOrderDayView: React.FC = () => {
                                       ? 'bg-amber-50 text-amber-800 border-amber-300'
                                       : 'bg-slate-100 text-slate-700 border-slate-200'
                                 }`}
-                                title={`${item.orderNo} 입고예정일 즉시 변경`}
+                                title={`${item.productName} 입고예정일 변경 (다른 품목과 납기가 다르면 자동 분리)`}
                               />
                               <div className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500">
                                 {item.expectedDeliveryDate && (

@@ -97,7 +97,7 @@ export function ManualSplitOrderModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[260] bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div

@@ -190,20 +190,21 @@ export async function POST(req: NextRequest) {
         (groupNames.has(pid) ? partnerByName.get(groupNames.get(pid)!) : undefined) ??
         resolvedDefaultPartner;
 
-      // 품목 매칭 (productCode 기준, 일괄 조회 결과 사용)
-      const detailData: {
-        productId: number;
-        productCode: string;
-        productName: string;
-        category: string;
-        unit: string;
-        orderQty: number;
-        unitPrice: number;
-        amount: number;
-        remainQty: number;
-      }[] = [];
-
-      const expectedDates: string[] = [];
+      // 품목 매칭 (productCode 기준, 일괄 조회 결과 사용) — 납기일(입고예정일)별로 발주서 자동 분리
+      const detailsByDate = new Map<
+        string,
+        {
+          productId: number;
+          productCode: string;
+          productName: string;
+          category: string;
+          unit: string;
+          orderQty: number;
+          unitPrice: number;
+          amount: number;
+          remainQty: number;
+        }[]
+      >();
 
       for (const it of groupItems) {
         const product = resolveProduct(it);
@@ -222,7 +223,7 @@ export async function POST(req: NextRequest) {
           explicitDeliveryDate: customDeliveryDate || it.deliveryDate,
           partnerLeadTime: partner.leadTime,
         });
-        if (deliv.expectedDate) expectedDates.push(deliv.expectedDate);
+        const delivKey = deliv.expectedDate || '';
         const unit = it.unit || 'box';
         const pack = normalizePackUnit(product.boxQty);
         const invValidPrice = (product.inventories || []).reduce(
@@ -256,7 +257,8 @@ export async function POST(req: NextRequest) {
         }
         const lineAmount = Math.round(qty * price);
 
-        detailData.push({
+        if (!detailsByDate.has(delivKey)) detailsByDate.set(delivKey, []);
+        detailsByDate.get(delivKey)!.push({
           productId: product.id,
           productCode: product.productCode,
           productName: itemName,
@@ -269,16 +271,19 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      if (detailData.length === 0) {
+      if (detailsByDate.size === 0) {
         continue; // 매칭 품목 없음 → 해당 그룹 스킵 (불필요한 채번 방지)
       }
 
-      preparedBatches.push({
-        partner,
-        detailData,
-        totalAmount: Math.round(detailData.reduce((a, d) => a + d.amount, 0)),
-        earliestDeliveryDate: expectedDates.sort()[0] || '',
-      });
+      for (const delivKey of [...detailsByDate.keys()].sort()) {
+        const detailData = detailsByDate.get(delivKey)!;
+        preparedBatches.push({
+          partner,
+          detailData,
+          totalAmount: Math.round(detailData.reduce((a, d) => a + d.amount, 0)),
+          earliestDeliveryDate: delivKey,
+        });
+      }
     }
 
     if (preparedBatches.length > 0) {

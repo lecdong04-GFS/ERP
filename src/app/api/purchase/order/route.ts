@@ -779,7 +779,168 @@ export async function PATCH(req: NextRequest) {
         }
 
         const nextRemainQty = Math.max(0, Math.round((nextOrderQty - nextReceivedQty) * 100) / 100);
-        const nextAmount = Math.round(nextOrderQty * (Number(detail.unitPrice) || 0));
+        const qtyChanged = nextOrderQty !== (Number(detail.orderQty) || 0);
+        const nextAmount = qtyChanged
+          ? Math.round(nextOrderQty * (Number(detail.unitPrice) || 0))
+          : Number(detail.amount) || Math.round(nextOrderQty * (Number(detail.unitPrice) || 0));
+
+        const shouldSplit =
+          rawDeliveryDate !== undefined &&
+          rawDeliveryDate !== '' &&
+          rawDeliveryDate !== (po.deliveryDate || '') &&
+          po.details.length > 1;
+
+        if (shouldSplit) {
+          const movedStatus =
+            nextRemainQty <= 0 ? '입고완료' : nextReceivedQty > 0 ? '부분입고' : '발주';
+
+          // 같은 발주일·거래처·변경 납기일의 미입고 전표가 이미 있으면 자동 병합, 없으면 신규 채번
+          const existingCandidates =
+            nextReceivedQty <= 0 && nextRemainQty > 0
+              ? await tx.purchaseOrder.findMany({
+                  where: {
+                    id: { not: po.id },
+                    partnerId: po.partnerId,
+                    orderDate: po.orderDate,
+                    deliveryDate: rawDeliveryDate,
+                    status: '발주',
+                  },
+                  include: { details: true },
+                  orderBy: { id: 'asc' },
+                })
+              : [];
+          const mergeTarget = existingCandidates.find((c) =>
+            c.details.every((d) => (Number(d.receivedQty) || 0) <= 0)
+          );
+
+          let targetPoId: number;
+          let targetOrderNo: string;
+          let targetStatus: string;
+          let targetTotalAmount: number;
+
+          if (mergeTarget) {
+            targetPoId = mergeTarget.id;
+            targetOrderNo = mergeTarget.orderNo;
+            const destDetails = [
+              ...mergeTarget.details,
+              {
+                orderQty: nextOrderQty,
+                receivedQty: nextReceivedQty,
+                remainQty: nextRemainQty,
+                amount: nextAmount,
+              },
+            ];
+            const destAllDone = destDetails.every((s) => (Number(s.remainQty) || 0) <= 0);
+            const destAnyRec = destDetails.some((s) => (Number(s.receivedQty) || 0) > 0);
+            targetStatus = destAllDone ? '입고완료' : destAnyRec ? '부분입고' : '발주';
+            targetTotalAmount = Math.round(
+              destDetails.reduce((sum, s) => sum + (Number(s.amount) || 0), 0)
+            );
+            await tx.purchaseOrder.update({
+              where: { id: mergeTarget.id },
+              data: {
+                status: targetStatus,
+                totalAmount: targetTotalAmount,
+              },
+            });
+          } else {
+            const datePart = (po.orderDate || kstToday()).replace(/-/g, '').slice(0, 8);
+            const prefix = `PO-${datePart}-`;
+            const existingSeqOrders = await tx.purchaseOrder.findMany({
+              where: { orderNo: { startsWith: prefix } },
+              select: { orderNo: true },
+            });
+            let maxSeq = 0;
+            for (const o of existingSeqOrders) {
+              const m = o.orderNo.match(/PO-\d{8}-(\d+)$/);
+              if (m) {
+                const n = parseInt(m[1], 10);
+                if (n > maxSeq) maxSeq = n;
+              }
+            }
+            const newOrderNo = `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+            const nextPoRemark =
+              rawRemark !== undefined && rawRemark !== (po.remark || '')
+                ? rawRemark
+                : `${po.orderNo} 납기 분리 (${detail.productName})`;
+
+            const createdPo = await tx.purchaseOrder.create({
+              data: {
+                orderNo: newOrderNo,
+                orderDate: po.orderDate,
+                partnerId: po.partnerId,
+                partnerName: po.partnerName,
+                orderType: po.orderType,
+                deliveryDate: rawDeliveryDate,
+                status: movedStatus,
+                totalAmount: nextAmount,
+                remark: nextPoRemark,
+                createdBy: auth.user.name || po.createdBy || '',
+              },
+            });
+            targetPoId = createdPo.id;
+            targetOrderNo = createdPo.orderNo;
+            targetStatus = movedStatus;
+            targetTotalAmount = nextAmount;
+          }
+
+          await tx.purchaseOrderDetail.update({
+            where: { id: detail.id },
+            data: {
+              purchaseOrderId: targetPoId,
+              orderQty: nextOrderQty,
+              receivedQty: nextReceivedQty,
+              remainQty: nextRemainQty,
+              amount: nextAmount,
+            },
+          });
+
+          // 기존 발주서(다른 품목 유지)의 상태 및 총액만 재산출 — 기존 deliveryDate는 그대로 보존
+          const remainingSiblings = po.details.filter((s) => s.id !== detail.id);
+          const srcAllCompleted = remainingSiblings.every((s) => (Number(s.remainQty) || 0) <= 0);
+          const srcAnyReceived = remainingSiblings.some((s) => (Number(s.receivedQty) || 0) > 0);
+          const srcStatus = srcAllCompleted ? '입고완료' : srcAnyReceived ? '부분입고' : '발주';
+          const srcTotalAmount = Math.round(
+            remainingSiblings.reduce((sum, s) => sum + (Number(s.amount) || 0), 0)
+          );
+          await tx.purchaseOrder.update({
+            where: { id: po.id },
+            data: {
+              status: srcStatus,
+              totalAmount: srcTotalAmount,
+            },
+          });
+
+          const splitChanges: string[] = [
+            `납기 ${po.deliveryDate || '-'}→${rawDeliveryDate}`,
+            mergeTarget ? `${targetOrderNo} 기존 전표 병합` : `${targetOrderNo} 신규 분리`,
+          ];
+          if (qtyChanged) splitChanges.push(`발주량 ${detail.orderQty}→${nextOrderQty}`);
+          if (nextReceivedQty !== detail.receivedQty) {
+            splitChanges.push(`기입고 ${detail.receivedQty}→${nextReceivedQty} (잔량 ${nextRemainQty})`);
+          }
+
+          await recordOrderAuditLog(
+            tx,
+            auth.user,
+            '기발주납기분리',
+            `${po.orderNo} → ${targetOrderNo} [${detail.productName}] ${splitChanges.join(' · ')}`
+          );
+
+          return {
+            kind: 'updated' as const,
+            orderNo: targetOrderNo,
+            splitFromOrderNo: po.orderNo,
+            mergedIntoExisting: Boolean(mergeTarget),
+            wasSplit: true,
+            status: targetStatus,
+            deliveryDate: rawDeliveryDate,
+            orderQty: nextOrderQty,
+            receivedQty: nextReceivedQty,
+            remainQty: nextRemainQty,
+            totalAmount: targetTotalAmount,
+          };
+        }
 
         await tx.purchaseOrderDetail.update({
           where: { id: detail.id },
@@ -846,11 +1007,13 @@ export async function PATCH(req: NextRequest) {
         return {
           kind: 'updated' as const,
           orderNo: updatedPo.orderNo,
+          wasSplit: false,
           status: nextPoStatus,
           deliveryDate: updatedPo.deliveryDate,
           orderQty: nextOrderQty,
           receivedQty: nextReceivedQty,
           remainQty: nextRemainQty,
+          totalAmount: nextTotalAmount,
         };
       },
       { maxWait: 15000, timeout: 30000 }

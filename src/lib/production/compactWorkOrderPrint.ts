@@ -6,6 +6,43 @@ export type CompactSheetShift = '2편' | '1편' | '전체';
 
 export interface CompactRoomBadge {
   label: string;
+  dotColor: string;
+}
+
+export interface ShiftAccentPalette {
+  name: string;
+  accent: string;     // 주요 포인트 (진한 네이비 / 딥 포레스트 / 차콜)
+  tint: string;       // 표 헤더·정보 칸 아주 옅은 틴트
+  groupTint: string;  // 소분류 행 틴트
+  qtyTint: string;    // 지시수량 열 옅은 강조 배경
+}
+
+export function getShiftPalette(shift: CompactSheetShift): ShiftAccentPalette {
+  if (shift === '2편') {
+    return {
+      name: '2편 (오전)',
+      accent: '#1e3a5f',
+      tint: '#f2f5f9',
+      groupTint: '#e8eef5',
+      qtyTint: '#f7f9fc',
+    };
+  }
+  if (shift === '1편') {
+    return {
+      name: '1편 (오후)',
+      accent: '#1f4e43',
+      tint: '#f1f6f4',
+      groupTint: '#e5efe9',
+      qtyTint: '#f6faf8',
+    };
+  }
+  return {
+    name: '전체 (2편+1편)',
+    accent: '#27272a',
+    tint: '#f4f4f5',
+    groupTint: '#e4e4e7',
+    qtyTint: '#fafafa',
+  };
 }
 
 const WEEKDAY_KO = ['일', '월', '화', '수', '목', '금', '토'];
@@ -94,26 +131,26 @@ export function shortProdList(usedInProducts: RoomTaskRow['usedInProducts'], fal
 
 export function mapRoomBadge(fromGyeName: string): CompactRoomBadge {
   const raw = (fromGyeName || '').trim();
-  if (/상온/.test(raw)) return { label: '상온고' };
-  if (/냉동/.test(raw) && /보관|창고|고$/.test(raw)) return { label: '냉동고' };
-  if (/육류/.test(raw)) return { label: '육류냉장' };
-  if (/채소/.test(raw) && /냉장|보관|고$/.test(raw)) return { label: '채소냉장' };
-  if (/냉장/.test(raw)) return { label: '냉장고' };
-  if (/커팅/.test(raw)) return { label: '커팅실' };
-  if (/채소작업/.test(raw)) return { label: '채소실' };
-  if (/튀김|오븐/.test(raw)) return { label: '튀김실' };
-  if (/조리/.test(raw)) return { label: '조리실' };
-  if (/취반.*계량/.test(raw)) return { label: '취반계량' };
-  if (/취반|로터리/.test(raw)) return { label: '취반실' };
-  if (/계량.*소스/.test(raw)) return { label: '계량(소스)' };
-  if (/계량.*양념/.test(raw)) return { label: '계량(양념)' };
-  if (/계량.*분말/.test(raw)) return { label: '계량(분말)' };
-  if (/계량.*냉동|해동/.test(raw)) return { label: '계량(냉동)' };
-  if (/계량|선별/.test(raw)) return { label: '계량실' };
-  if (/샐러드/.test(raw)) return { label: '샐러드실' };
-  if (/성형/.test(raw)) return { label: '성형장' };
-  if (/부자재/.test(raw)) return { label: '부자재실' };
-  return { label: raw.replace(/\(.*\)/g, '').slice(0, 5) || '기타' };
+  if (/상온/.test(raw)) return { label: '상온고', dotColor: '#71717a' };
+  if (/냉동/.test(raw) && /보관|창고|고$/.test(raw)) return { label: '냉동고', dotColor: '#0369a1' };
+  if (/육류/.test(raw)) return { label: '육류냉장', dotColor: '#0f766e' };
+  if (/채소/.test(raw) && /냉장|보관|고$/.test(raw)) return { label: '채소냉장', dotColor: '#0f766e' };
+  if (/냉장/.test(raw)) return { label: '냉장고', dotColor: '#0f766e' };
+  if (/커팅/.test(raw)) return { label: '커팅실', dotColor: '#4d7c0f' };
+  if (/채소작업/.test(raw)) return { label: '채소실', dotColor: '#4d7c0f' };
+  if (/튀김|오븐/.test(raw)) return { label: '튀김실', dotColor: '#b45309' };
+  if (/조리/.test(raw)) return { label: '조리실', dotColor: '#b45309' };
+  if (/취반.*계량/.test(raw)) return { label: '취반계량', dotColor: '#a16207' };
+  if (/취반|로터리/.test(raw)) return { label: '취반실', dotColor: '#a16207' };
+  if (/계량.*소스/.test(raw)) return { label: '계량(소스)', dotColor: '#475569' };
+  if (/계량.*양념/.test(raw)) return { label: '계량(양념)', dotColor: '#475569' };
+  if (/계량.*분말/.test(raw)) return { label: '계량(분말)', dotColor: '#475569' };
+  if (/계량.*냉동|해동/.test(raw)) return { label: '계량(냉동)', dotColor: '#0369a1' };
+  if (/계량|선별/.test(raw)) return { label: '계량실', dotColor: '#475569' };
+  if (/샐러드/.test(raw)) return { label: '샐러드실', dotColor: '#0d9488' };
+  if (/성형/.test(raw)) return { label: '성형장', dotColor: '#334155' };
+  if (/부자재/.test(raw)) return { label: '부자재실', dotColor: '#64748b' };
+  return { label: raw.replace(/\(.*\)/g, '').slice(0, 5) || '기타', dotColor: '#71717a' };
 }
 
 export function getUniqueRoomBadges(
@@ -231,6 +268,7 @@ export function buildCompactWorkOrderHtml(params: {
     .map((sheet, pageIdx) => {
       const sheetTasks = filterTasksForCompactShift(tasks, sheet);
       const shiftLabel = shiftDisplayLabel(sheet);
+      const pal = getShiftPalette(sheet);
       const eaCount = sheet === '2편' ? shift2Ea : sheet === '1편' ? shift1Ea : totalOrderEa;
       const isDense = sheetTasks.length > 22;
       const isVeryDense = sheetTasks.length > 30;
@@ -267,7 +305,7 @@ export function buildCompactWorkOrderHtml(params: {
             ${subs.length > 0 ? `<div class="mat-sub">${escapeHtml(subs.join(', '))}</div>` : ''}
           </td>
           <td class="c rooms">
-            ${badges.map((b) => `<div class="rm">${escapeHtml(b.label)}</div>`).join('')}
+            ${badges.map((b) => `<div class="rm"><i class="rm-dot" style="background:${b.dotColor};"></i>${escapeHtml(b.label)}</div>`).join('')}
             ${moreCount > 0 ? `<div class="rm-more">외 ${moreCount}</div>` : ''}
             ${badges.length === 0 ? `<span class="muted-c">-</span>` : ''}
           </td>
@@ -288,11 +326,14 @@ export function buildCompactWorkOrderHtml(params: {
           ? `<tr><td colspan="10" class="empty-cell">해당 편에 작업 지시가 없습니다.</td></tr>`
           : '';
 
-      return `<div class="page ${denseClass} ${pageIdx < sheets.length - 1 ? 'page-break' : ''}">
+      const pageVars = `--accent:${pal.accent};--tint:${pal.tint};--group-tint:${pal.groupTint};--qty-tint:${pal.qtyTint};`;
+
+      return `<div class="page ${denseClass} ${pageIdx < sheets.length - 1 ? 'page-break' : ''}" style="${pageVars}">
+        <div class="accent-bar"></div>
         <div class="hdr">
           <div class="hdr-left">
             <h1 class="hdr-title">작업지시서</h1>
-            <div class="hdr-sub">${escapeHtml(startHint ? `${startHint} · ` : '')}(주)GFS</div>
+            <div class="hdr-sub">${escapeHtml(startHint ? `${startHint} · ` : '')}(주)GFS · ${escapeHtml(shiftLabel)}</div>
           </div>
           <table class="sign">
             <tr><th rowspan="2" class="sign-label">결<br/>재</th><th>담당</th><th>검토</th><th>승인</th></tr>
@@ -315,7 +356,7 @@ export function buildCompactWorkOrderHtml(params: {
             <th>작업실</th>
             <td class="meta-strong">${escapeHtml(roomTitle)}</td>
             <th>편명</th>
-            <td class="meta-strong">${escapeHtml(shiftLabel)}</td>
+            <td class="meta-accent">${escapeHtml(shiftLabel)}</td>
             <th>작업일</th>
             <td class="num">${escapeHtml(dateLabel)}</td>
             <th>건수</th>
@@ -382,10 +423,19 @@ export function buildCompactWorkOrderHtml(params: {
     print-color-adjust: exact;
   }
   .page {
+    --accent: #1e3a5f;
+    --tint: #f2f5f9;
+    --group-tint: #e8eef5;
+    --qty-tint: #f7f9fc;
     width: 100%;
     background: #ffffff;
     display: flex;
     flex-direction: column;
+  }
+  .accent-bar {
+    height: 3.5px;
+    background: var(--accent);
+    margin-bottom: 10px;
   }
   .page-break {
     page-break-after: always;
@@ -407,24 +457,24 @@ export function buildCompactWorkOrderHtml(params: {
     font-size: 22px;
     font-weight: 700;
     letter-spacing: 0.24em;
-    color: #111111;
+    color: var(--accent);
     line-height: 1.1;
   }
   .hdr-sub {
     margin-top: 4px;
     font-size: 10px;
-    font-weight: 400;
+    font-weight: 500;
     color: #52525b;
   }
   .sign { border-collapse: collapse; flex: 0 0 auto; }
   .sign th, .sign td {
-    border: 1px solid #111111;
+    border: 0.9px solid #52525b;
     text-align: center;
     font-size: 9.5px;
-    color: #111111;
+    color: #18181b;
   }
   .sign th {
-    background: #f4f4f5;
+    background: var(--tint);
     padding: 3px 8px;
     font-weight: 600;
   }
@@ -432,6 +482,7 @@ export function buildCompactWorkOrderHtml(params: {
     width: 24px;
     padding: 2px 4px;
     line-height: 1.3;
+    color: var(--accent);
   }
   .sign td {
     height: 28px;
@@ -443,30 +494,38 @@ export function buildCompactWorkOrderHtml(params: {
   table.meta-grid {
     width: 100%;
     border-collapse: collapse;
-    border: 1.5px solid #111111;
+    border: 1.4px solid var(--accent);
     margin-bottom: 8px;
     table-layout: fixed;
   }
   table.meta-grid th, table.meta-grid td {
-    border: 0.75px solid #a1a1aa;
-    padding: 4px 6px;
+    border: 0.75px solid #cbd5e1;
+    padding: 4.5px 6px;
     font-size: 10.5px;
     line-height: 1.3;
   }
   table.meta-grid th {
-    background: #f4f4f5;
-    color: #3f3f46;
+    background: var(--tint);
+    color: var(--accent);
     font-weight: 600;
     text-align: center;
   }
   table.meta-grid td {
-    color: #111111;
+    color: #18181b;
     font-weight: 500;
     text-align: center;
   }
   table.meta-grid td.meta-strong {
     font-weight: 700;
     font-size: 11px;
+    color: #0f172a;
+  }
+  table.meta-grid td.meta-accent {
+    background: var(--accent);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 11px;
+    letter-spacing: 0.02em;
   }
 
   /* 본문 작업표 */
@@ -474,40 +533,43 @@ export function buildCompactWorkOrderHtml(params: {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
-    border: 1.5px solid #111111;
+    border: 1.4px solid var(--accent);
   }
   thead { display: table-header-group; }
   table.wo tr { page-break-inside: avoid; break-inside: avoid; }
   table.wo th, table.wo td {
-    border: 0.75px solid #a1a1aa;
+    border: 0.7px solid #cbd5e1;
     padding: 5px 4px;
     font-size: 10px;
     line-height: 1.32;
   }
   table.wo thead th {
-    background: #f4f4f5;
-    color: #111111;
+    background: var(--tint);
+    color: var(--accent);
     font-weight: 700;
     font-size: 10.2px;
     text-align: center;
-    border-bottom: 1.5px solid #111111;
-    padding: 6px 2px;
+    border-bottom: 1.5px solid var(--accent);
+    padding: 6.5px 2px;
     white-space: nowrap;
   }
   table.wo tbody td {
     vertical-align: middle;
     word-break: keep-all;
-    color: #111111;
+    color: #18181b;
   }
-  table.wo tbody tr:nth-child(even) td { background: #fafafa; }
+  table.wo tbody tr:nth-child(even) td { background: #fbfcfd; }
+  table.wo tbody tr td.qty { background: var(--qty-tint) !important; }
+  table.wo tbody tr:nth-child(even) td.qty { background: var(--tint) !important; }
   .group-row td {
-    background: #e4e4e7 !important;
+    background: var(--group-tint) !important;
+    border-left: 3.5px solid var(--accent) !important;
     font-weight: 700;
     font-size: 10px;
     padding: 4px 8px !important;
-    border-top: 1.2px solid #111111 !important;
-    border-bottom: 1px solid #71717a !important;
-    color: #111111;
+    border-top: 1.2px solid var(--accent) !important;
+    border-bottom: 0.8px solid #94a3b8 !important;
+    color: var(--accent);
   }
   .empty-cell {
     padding: 28px !important;
@@ -517,7 +579,7 @@ export function buildCompactWorkOrderHtml(params: {
   }
   .c { text-align: center; }
   .r { text-align: right; font-variant-numeric: tabular-nums; }
-  .seq { font-weight: 500; font-size: 10px; color: #3f3f46; }
+  .seq { font-weight: 600; font-size: 10px; color: #64748b; }
   .prod {
     font-weight: 600;
     font-size: 11.4px;
@@ -527,16 +589,18 @@ export function buildCompactWorkOrderHtml(params: {
     letter-spacing: -0.02em;
     padding-left: 5px !important;
     padding-right: 4px !important;
+    color: #0f172a;
   }
   .mat-main {
     font-weight: 500;
     font-size: 9.6px;
-    color: #111111;
+    color: #0f172a;
     overflow: hidden;
     overflow-wrap: anywhere;
   }
   .mat-qty {
     font-weight: 600;
+    color: var(--accent);
     font-variant-numeric: tabular-nums;
   }
   .mat-sub {
@@ -552,14 +616,25 @@ export function buildCompactWorkOrderHtml(params: {
   }
   .rooms { padding: 3px 2px !important; }
   .rm {
-    font-size: 8.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 8.4px;
     font-weight: 500;
     color: #27272a;
-    line-height: 1.32;
+    line-height: 1.38;
     white-space: nowrap;
+    margin: 0 1px;
+  }
+  .rm-dot {
+    display: inline-block;
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 1px;
+    flex-shrink: 0;
   }
   .rm-more {
-    font-size: 8px;
+    font-size: 7.8px;
     font-weight: 400;
     color: #71717a;
     line-height: 1.2;
@@ -567,13 +642,13 @@ export function buildCompactWorkOrderHtml(params: {
   .op {
     font-weight: 600;
     font-size: 9.6px;
-    color: #111111;
+    color: var(--accent);
     white-space: nowrap;
   }
   .task {
     font-weight: 600;
     font-size: 9.6px;
-    color: #111111;
+    color: #0f172a;
     overflow: hidden;
     overflow-wrap: break-word;
     word-break: keep-all;
@@ -582,40 +657,40 @@ export function buildCompactWorkOrderHtml(params: {
     margin-left: 3px;
     font-size: 8.5px;
     font-weight: 500;
-    color: #3f3f46;
+    color: #52525b;
   }
   .task-meta {
     margin-top: 2px;
     font-size: 8.4px;
     font-weight: 400;
-    color: #52525b;
+    color: #64748b;
     font-variant-numeric: tabular-nums;
   }
   .qty {
     font-weight: 700;
     font-size: 15px;
-    color: #111111;
+    color: var(--accent);
     white-space: nowrap;
     letter-spacing: -0.01em;
     padding-right: 5px !important;
   }
   .u {
     font-size: 9px;
-    color: #52525b;
+    color: #64748b;
     font-weight: 500;
     margin-left: 2px;
   }
   .time {
     font-family: ui-monospace, Menlo, monospace;
     font-size: 10.5px;
-    color: #a1a1aa;
+    color: #cbd5e1;
     font-weight: 400;
   }
   .chk {
     display: inline-block;
     width: 13px;
     height: 13px;
-    border: 1.2px solid #111111;
+    border: 1.3px solid var(--accent);
     background: #ffffff;
     vertical-align: middle;
   }
@@ -624,7 +699,7 @@ export function buildCompactWorkOrderHtml(params: {
   .ftr {
     margin-top: 8px;
     padding-top: 5px;
-    border-top: 0.75px solid #d4d4d8;
+    border-top: 1px solid var(--accent);
     font-size: 9px;
     color: #52525b;
     display: flex;

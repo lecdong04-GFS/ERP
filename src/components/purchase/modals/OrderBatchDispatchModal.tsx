@@ -69,6 +69,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
   const [channelTab, setChannelTab] = useState<'ALL' | OrderChannelKind>('ALL');
   const [onlyConfirmed, setOnlyConfirmed] = useState(true);
   const [selectedSupplierName, setSelectedSupplierName] = useState<string | null>(null);
+  const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>('ALL');
   const [issuer, setIssuer] = useState<string>('하진연');
   const [showPrice, setShowPrice] = useState<boolean>(false);
   const [sentMap, setSentMap] = useState<Record<string, boolean>>({});
@@ -167,6 +168,33 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
     return visibleSuppliers[0];
   }, [visibleSuppliers, selectedSupplierName]);
 
+  useEffect(() => {
+    setSelectedDeliveryDate('ALL');
+  }, [activeSupplier?.supplier]);
+
+  const deliveryDateGroups = useMemo(() => {
+    if (!activeSupplier) return [] as Array<{ dateKey: string; label: string; count: number; boxes: number }>;
+    const map = new Map<string, { count: number; boxes: number }>();
+    for (const it of activeSupplier.items) {
+      const k = fmtDeliveryMmDd(it.deliveryDate) || '미지정';
+      const prev = map.get(k) || { count: 0, boxes: 0 };
+      prev.count += 1;
+      prev.boxes += Number(it.boxes) || 0;
+      map.set(k, prev);
+    }
+    return [...map.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dateKey, v]) => ({ dateKey, label: dateKey, count: v.count, boxes: v.boxes }));
+  }, [activeSupplier]);
+
+  const activeItems = useMemo(() => {
+    if (!activeSupplier) return [] as OrderGuideItem[];
+    if (selectedDeliveryDate === 'ALL' || deliveryDateGroups.length <= 1) return activeSupplier.items;
+    return activeSupplier.items.filter(
+      (it) => (fmtDeliveryMmDd(it.deliveryDate) || '미지정') === selectedDeliveryDate
+    );
+  }, [activeSupplier, selectedDeliveryDate, deliveryDateGroups.length]);
+
   const poDoc = useMemo<GfsPoDocumentData | null>(() => {
     if (!activeSupplier) return null;
     return {
@@ -174,7 +202,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
       supplier: activeSupplier.supplier,
       issuer: issuer.trim(),
       showPrice,
-      items: activeSupplier.items.map((it) => {
+      items: activeItems.map((it) => {
         const { name, spec } = splitNameAndSpec(it.name, it.spec);
         return {
           name,
@@ -186,7 +214,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
         };
       }),
     };
-  }, [activeSupplier, orderDate, issuer, showPrice]);
+  }, [activeSupplier, activeItems, orderDate, issuer, showPrice]);
 
   if (!isOpen) return null;
 
@@ -205,7 +233,9 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `발주서_${poDoc.supplier}_${poDoc.orderDate}.png`;
+        a.download = `발주서_${poDoc.supplier}_${poDoc.orderDate}${
+          selectedDeliveryDate !== 'ALL' && deliveryDateGroups.length > 1 ? `_납기${selectedDeliveryDate}` : ''
+        }.png`;
         a.click();
         URL.revokeObjectURL(url);
         showToast('브라우저 클립보드 이미지 미지원으로 PNG 파일로 저장했습니다.');
@@ -224,10 +254,13 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `발주서_${poDoc.supplier}_${poDoc.orderDate}.png`;
+      const dateSuffix =
+        selectedDeliveryDate !== 'ALL' && deliveryDateGroups.length > 1 ? `_납기${selectedDeliveryDate}` : '';
+      const fileName = `발주서_${poDoc.supplier}_${poDoc.orderDate}${dateSuffix}.png`;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
-      showToast(`발주서_${poDoc.supplier}_${poDoc.orderDate}.png 저장 완료`);
+      showToast(`${fileName} 저장 완료`);
     } catch (e: any) {
       showToast(e?.message || 'PNG 저장 실패', 'err');
     }
@@ -254,7 +287,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
       supplier: activeSupplier.supplier,
       orderDate,
       info: activeSupplier.info,
-      items: activeSupplier.items,
+      items: activeItems,
     });
     navigator.clipboard?.writeText(guide.copyText).catch(() => {});
     showToast('발주 텍스트가 복사되었습니다.');
@@ -265,7 +298,7 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
         supplier: activeSupplier.supplier,
         orderDate,
         info: activeSupplier.info,
-        items: activeSupplier.items,
+        items: activeItems,
       })
     : null;
 
@@ -500,6 +533,38 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
                   </button>
                 )}
               </div>
+
+              {/* 납기일별 발주서 분리 탭 (2개 이상 납기일이 섞여 있을 때만 표시) */}
+              {activeSupplier && deliveryDateGroups.length >= 2 && (
+                <div className="px-5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-1.5 shrink-0">
+                  <span className="text-[11.5px] font-bold text-slate-600 mr-1">납기일별 발주서:</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDeliveryDate('ALL')}
+                    className={`px-2.5 py-1 rounded-md text-[11.5px] font-bold border transition cursor-pointer ${
+                      selectedDeliveryDate === 'ALL'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    전체 ({activeSupplier.items.length}품목)
+                  </button>
+                  {deliveryDateGroups.map((g) => (
+                    <button
+                      key={g.dateKey}
+                      type="button"
+                      onClick={() => setSelectedDeliveryDate(g.dateKey)}
+                      className={`px-2.5 py-1 rounded-md text-[11.5px] font-bold border transition cursor-pointer tabular-nums ${
+                        selectedDeliveryDate === g.dateKey
+                          ? 'bg-blue-600 text-white border-blue-600'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-blue-50 hover:border-blue-300'
+                      }`}
+                    >
+                      {g.label} 입고 ({g.count}건 · {g.boxes}b)
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {/* 토스트 알림 */}
               {actionToast && (
