@@ -17,7 +17,7 @@ export const MEMO_MENU_PATTERN = /전체물량|전처리실|밥비닐|삭제/;
 function cleanSupplier(header: string): string {
   return header
     .replace(/\(.*?\)/g, '')
-    .replace(/월화수목금토|월수금|화목토|매일|D-\d|D\d|수시|주\d/g, '')
+    .replace(/월화수목금토|월수금|화목토|화목금|매일|D-\d|D\d|수시|주\d/g, '')
     .trim();
 }
 

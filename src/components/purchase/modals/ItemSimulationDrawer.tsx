@@ -74,6 +74,10 @@ interface ItemSimulationDrawerProps {
   formulaInfo?: ItemSimulationFormulaInfo | null;
   /** 발주표 특정 날짜의 수량을 직접 반영하는 콜백 */
   onApplyDayBoxes: (dateStr: string, productId: number, newBoxes: number) => void;
+  /** 이번 주 요일별 미확정 발주 수량을 실제 발주서(PurchaseOrder)로 일괄 생성·병합 */
+  onCommitWeekOrders?: (
+    entries: Array<{ orderDate: string; boxes: number; deliveryDate?: string }>
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 export function ItemSimulationDrawer({
@@ -92,11 +96,18 @@ export function ItemSimulationDrawer({
   weekdayNote,
   formulaInfo,
   onApplyDayBoxes,
+  onCommitWeekOrders,
 }: ItemSimulationDrawerProps) {
   const [arrivalMode, setArrivalMode] = useState<SimulationArrivalMode>('afternoon');
   const [usageMultiplier, setUsageMultiplier] = useState<number>(1.0);
   const [useWeekdayPattern, setUseWeekdayPattern] = useState<boolean>(true);
   const [excludedPoIds, setExcludedPoIds] = useState<number[]>([]);
+  const [isCommittingWeek, setIsCommittingWeek] = useState<boolean>(false);
+  const [commitBanner, setCommitBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  React.useEffect(() => {
+    setCommitBanner(null);
+  }, [row?.id, open]);
 
   const sim = useMemo(() => {
     if (!row) return null;
@@ -715,16 +726,116 @@ export function ItemSimulationDrawer({
             </table>
           </div>
 
-          {/* 이번 주 전체 요일별 수량 조정 */}
+          {/* 이번 주 전체 요일별 수량 조정 + 실제 발주서 일괄 반영 */}
+          {(() => {
+            const committableEntries: Array<{
+              orderDate: string;
+              boxes: number;
+              deliveryDate?: string;
+            }> = [];
+            const committableDateSet = new Set<string>();
+            weekDates.forEach((dStr, i) => {
+              if (!dStr || dStr < startDate || confirmedDayFlags[i] || !allowedOrderDays[i]) {
+                return;
+              }
+              const legs = unconfirmedWeekSplitLegs[i] || [];
+              if (legs.length > 0) {
+                for (const leg of legs) {
+                  if (leg.boxes > 0) {
+                    committableEntries.push({
+                      orderDate: dStr,
+                      boxes: leg.boxes,
+                      deliveryDate: leg.deliveryDate || undefined,
+                    });
+                    committableDateSet.add(dStr);
+                  }
+                }
+              } else {
+                const bx = Number(unconfirmedWeekBoxes[i]) || 0;
+                if (bx > 0) {
+                  committableEntries.push({ orderDate: dStr, boxes: bx });
+                  committableDateSet.add(dStr);
+                }
+              }
+            });
+            const committableTotalBoxes = committableEntries.reduce((s, e) => s + e.boxes, 0);
+            const committableDaysCount = committableDateSet.size;
+
+            const handleCommitClick = async () => {
+              if (!onCommitWeekOrders || committableEntries.length === 0 || isCommittingWeek) return;
+              const summaryLines = committableEntries.map((e) => {
+                const dow = getWeekdayCharYmd(e.orderDate);
+                const delivText = e.deliveryDate
+                  ? ` → 입고 ${e.deliveryDate.slice(5)}(${getWeekdayCharYmd(e.deliveryDate)})`
+                  : '';
+                return `• ${e.orderDate.slice(5)}(${dow}) 발주: ${e.boxes}박스${delivText}`;
+              });
+              const ok = window.confirm(
+                `[${row.name}]\n\n아래 날짜별 발주 수량을 실제 발주서(PO)에 반영할까요?\n(같은 날짜 기존 발주서가 있으면 자동 병합됩니다.)\n\n${summaryLines.join('\n')}`
+              );
+              if (!ok) return;
+              setIsCommittingWeek(true);
+              setCommitBanner(null);
+              try {
+                const res = await onCommitWeekOrders(committableEntries);
+                setCommitBanner({ kind: res.ok ? 'ok' : 'err', text: res.message });
+              } catch (err: any) {
+                setCommitBanner({
+                  kind: 'err',
+                  text: err?.message || '요일별 발주 반영 중 오류가 발생했습니다.',
+                });
+              } finally {
+                setIsCommittingWeek(false);
+              }
+            };
+
+            return (
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-1">
-              <span className="text-[13.5px] font-bold text-slate-900">
-                이번 주 요일별 발주 수량 (박스)
-              </span>
-              <span className="text-[12px] text-slate-500">
-                분할발주는 합계와 납기별 수량이 함께 표시됩니다
-              </span>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="text-[13.5px] font-bold text-slate-900">
+                  이번 주 요일별 발주 수량 (박스)
+                </span>
+                <span className="ml-2 text-[11.5px] text-slate-500">
+                  기입 후 버튼 클릭 시 날짜별 발주서에 반영됩니다
+                </span>
+              </div>
+              {onCommitWeekOrders && (
+                <button
+                  type="button"
+                  disabled={isCommittingWeek || committableEntries.length === 0}
+                  onClick={() => void handleCommitClick()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[12px] font-black text-white shadow-2xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer whitespace-nowrap"
+                  title="기입한 요일별 미확정 발주 수량을 각 발주일의 발주서(PO)로 생성·병합합니다"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {isCommittingWeek
+                    ? '발주 반영 중...'
+                    : committableEntries.length > 0
+                    ? `요일별 발주 반영 (${committableDaysCount}일 · ${committableTotalBoxes}b)`
+                    : '반영할 발주 없음'}
+                </button>
+              )}
             </div>
+            {commitBanner && (
+              <div
+                className={`mb-2.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[12px] font-bold ${
+                  commitBanner.kind === 'ok'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                    : 'border-rose-200 bg-rose-50 text-rose-800'
+                }`}
+              >
+                <span>{commitBanner.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setCommitBanner(null)}
+                  className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+                  aria-label="알림 닫기"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-7 gap-1.5">
               {weekDates.map((dStr, i) => {
                 const isPast = dStr < startDate;
@@ -823,6 +934,8 @@ export function ItemSimulationDrawer({
               })}
             </div>
           </div>
+            );
+          })()}
 
           {/* 미입고 기발주 PO 체크리스트 */}
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">

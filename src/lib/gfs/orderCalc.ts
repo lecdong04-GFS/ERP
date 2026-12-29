@@ -343,9 +343,19 @@ export function getGfsFieldCoverageDays(params: {
     const map: Record<number, number> = { 1: 5.5, 3: 6.5, 4: 7.3 };
     return map[dow] || 0;
   }
+  // 4-b) D-2 입고 화/목/금 (금행 2027~ 토요입고 폐지) → 발주 화(목)/수(금)/금(차주화): 화 4.5일, 수 7.5일, 금 7.3일
+  if (leadDays === 2 && pattern === '화목금') {
+    const map: Record<number, number> = { 1: 4.5, 2: 7.5, 4: 7.3 };
+    return map[dow] || 0;
+  }
   // 5) D-1 월/수/금 발주 → 화/목/토 입고: 월 4.5일, 수 4.8일(4.5~5.0), 금 5.4일(5.3~5.5)
   if (leadDays === 1 && pattern === '화목토') {
     const map: Record<number, number> = { 0: 4.5, 2: 4.8, 4: 5.4 };
+    return map[dow] || 0;
+  }
+  // 5-b) D-1 입고 화/목/금 → 발주 월(화)/수(목)/목(금): 월 4.5일, 수 3.5일, 목 6.5일
+  if (leadDays === 1 && pattern === '화목금') {
+    const map: Record<number, number> = { 0: 4.5, 2: 3.5, 3: 6.5 };
     return map[dow] || 0;
   }
   return 0;
@@ -357,6 +367,13 @@ export function getGfsWeekdayOrderingTip(orderDowMon0: number): {
   text: string;
   tone: 'amber' | 'indigo' | 'emerald';
 } {
+  if (orderDowMon0 === 2) {
+    return {
+      badge: '수요일 기준표 적용',
+      text: '금요일 입고 후 토·일·월 공백 대비 · D-2 화목금(수→금 입고) 7.5일 자동 보장',
+      tone: 'amber',
+    };
+  }
   if (orderDowMon0 === 3) {
     return {
       badge: '목요일 기준표 적용',
@@ -367,13 +384,13 @@ export function getGfsWeekdayOrderingTip(orderDowMon0: number): {
   if (orderDowMon0 === 4) {
     return {
       badge: '금요일 기준표 적용',
-      text: '월요일(105~110%) 물량 기준 · 여유버퍼 0.3~0.4일 조정 · 토요입고분 포함 (D-1 매일 4.5일 · D-2 매일 5.3일 · 월수금 6.3일 · 화목토 7.3일)',
+      text: '월요일(105~110%) 물량 기준 · 여유버퍼 0.3~0.4일 조정 · D-1 매일 4.5일 · D-2 매일 5.3일 · 월수금 6.3일 · 화목토/화목금 7.3일',
       tone: 'indigo',
     };
   }
   return {
     badge: 'GFS 현장 기준표 적용',
-    text: '1편치(0.5일) 여유 버퍼 반영 · D-1 매일 3.5일 · D-2 매일 4.5~5.1일 · 주3회(월수금/화목토) 5.5~6.5일 자동 보장',
+    text: '1편치(0.5일) 여유 버퍼 반영 · D-1 매일 3.5일 · D-2 매일 4.5~5.1일 · 주3회(월수금/화목토/화목금) 4.5~7.5일 자동 보장',
     tone: 'emerald',
   };
 }
@@ -425,6 +442,7 @@ export function parseDeliveryDays(header: string, orderDay?: string): boolean[] 
   if (/월화수목금|주5일|월~금/.test(h)) return [true, true, true, true, true, false, false];
   if (/월수금/.test(h)) return [true, false, true, false, true, false, false];
   if (/화목토/.test(h)) return [false, true, false, true, false, true, false];
+  if (/화목금/.test(h)) return [false, true, false, true, true, false, false];
   if (/[월화수목금토일]/.test(h)) {
     return DAY_CHARS.map((d) => h.includes(d));
   }
@@ -473,6 +491,16 @@ export function advanceOrderToArrivalDow(
     !arrivalDays[0] && arrivalDays[1] && !arrivalDays[2] && arrivalDays[3] && !arrivalDays[4] && arrivalDays[5];
   if (isTueThuSat && Math.round(leadDays || 1) === 2 && orderDowMon0 === 4) {
     return { arrDow: 1, calendarShift: 4 };
+  }
+
+  // GFS 현장 기준 1-b: D-2 화목금(화/목/금 입고, 토요 입고 없음) → 발주: 화(목+2), 수(금+2), 금(차주화+4)
+  const isTueThuFri =
+    !arrivalDays[0] && arrivalDays[1] && !arrivalDays[2] && arrivalDays[3] && arrivalDays[4] && !arrivalDays[5];
+  if (isTueThuFri && Math.round(leadDays || 1) === 2) {
+    if (orderDowMon0 === 1) return { arrDow: 3, calendarShift: 2 };
+    if (orderDowMon0 === 2) return { arrDow: 4, calendarShift: 2 };
+    if (orderDowMon0 === 4) return { arrDow: 1, calendarShift: 4 };
+    return { arrDow: null, calendarShift: 0 };
   }
 
   // GFS 현장 기준 2: D-2 월수금(수/금/월 입고) 패턴은 월→수(+2), 수→금(+2), 금→차주 월(+3) (목요일은 발주일 아님)
@@ -775,7 +803,7 @@ export function splitWeek(
 }
 
 /** 납품 패턴 분류 */
-export function classifyPattern(header: string, orderDay?: string): '매일' | '월수금' | '화목토' | '수금' | '화금' | '주5일' | '기타' {
+export function classifyPattern(header: string, orderDay?: string): '매일' | '월수금' | '화목토' | '화목금' | '수금' | '화금' | '주5일' | '기타' {
   const h = (orderDay || header || '').replace(/\s+/g, '');
   if (!h) return '기타';
   if (/월화수목금토|월~토/.test(h)) return '매일';
@@ -784,8 +812,10 @@ export function classifyPattern(header: string, orderDay?: string): '매일' | '
   if (/월화수목금|주5일|월~금/.test(h)) return '주5일';
   const hasMonWedFri = h.includes('월') && h.includes('수') && h.includes('금');
   const hasTueThuSat = h.includes('화') && h.includes('목') && h.includes('토');
+  const hasTueThuFri = h.includes('화') && h.includes('목') && h.includes('금');
   if (hasMonWedFri && !hasTueThuSat) return '월수금';
   if (hasTueThuSat && !hasMonWedFri) return '화목토';
+  if (hasTueThuFri && !h.includes('월') && !h.includes('수') && !h.includes('토')) return '화목금';
   // 수금, 화금 패턴
   const hasWed = h.includes('수'), hasFri = h.includes('금');
   const hasTue = h.includes('화');

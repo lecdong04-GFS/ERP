@@ -1545,6 +1545,98 @@ export const MatOrderDayView: React.FC = () => {
     []
   );
 
+  // 10일 시뮬레이션 창에서 기입한 요일별 발주 수량을 날짜별 실제 발주서(PO)로 생성·병합
+  const handleCommitSimWeekOrders = useCallback(
+    async (
+      targetRow: SheetRow,
+      entries: Array<{ orderDate: string; boxes: number; deliveryDate?: string }>
+    ): Promise<{ ok: boolean; message: string }> => {
+      const valid = entries.filter((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.orderDate) && e.boxes > 0);
+      if (valid.length === 0) {
+        return { ok: false, message: '반영할 날짜별 발주 수량이 없습니다.' };
+      }
+
+      const byOrderDate = new Map<string, Array<{ boxes: number; deliveryDate?: string }>>();
+      for (const e of valid) {
+        const arr = byOrderDate.get(e.orderDate) || [];
+        arr.push({ boxes: e.boxes, deliveryDate: e.deliveryDate });
+        byOrderDate.set(e.orderDate, arr);
+      }
+
+      const pack = targetRow.packUnit > 0 ? targetRow.packUnit : targetRow.packUnitAudit > 0 ? targetRow.packUnitAudit : 1;
+      const boxPrice = calcBoxPrice(targetRow.bagPrice, pack);
+      const pid = Number(targetRow.productId ?? targetRow.id) || 0;
+      const committedDates = [...byOrderDate.keys()].sort();
+      const summaryParts: string[] = [];
+
+      for (const oDate of committedDates) {
+        const groupItems = byOrderDate.get(oDate)!;
+        const res = await fetch('/api/gfs/order-result', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderDate: oDate,
+            mergeMode: 'merge',
+            memo: '10일 시뮬레이션 요일별 발주 반영',
+            items: groupItems.map((it) => ({
+              productId: pid,
+              productCode: '',
+              productName: targetRow.name,
+              orderQty: it.boxes,
+              unit: 'box',
+              unitPrice: boxPrice,
+              totalAmount: Math.round(it.boxes * boxPrice),
+              partnerName: targetRow.supplier || undefined,
+              ...(it.deliveryDate ? { deliveryDate: it.deliveryDate } : {}),
+            })),
+          }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!res.ok || !json?.success) {
+          return {
+            ok: false,
+            message: `${oDate} 발주 반영 실패: ${json?.error || `HTTP ${res.status}`}`,
+          };
+        }
+        const dayTotal = groupItems.reduce((s, x) => s + x.boxes, 0);
+        const orderNos = Array.isArray(json.orders)
+          ? json.orders.map((o: any) => o.orderNo).filter(Boolean).join(',')
+          : '';
+        summaryParts.push(
+          `${oDate.slice(5)}(${getWeekdayCharYmd(oDate)}) ${dayTotal}b${orderNos ? ` [${orderNos}]` : ''}`
+        );
+      }
+
+      // 반영된 날짜의 임시 수정치·바구니 정리 (이중 계상 방지)
+      setOverrides((prev) => {
+        const next = { ...prev };
+        for (const oDate of committedDates) {
+          if (next[oDate]?.[targetRow.id] !== undefined) {
+            const copy = { ...next[oDate] };
+            delete copy[targetRow.id];
+            next[oDate] = copy;
+          }
+        }
+        return next;
+      });
+      setStagedOrders((prev) => {
+        const next = { ...prev };
+        for (const oDate of committedDates) {
+          deleteStagedEntriesForRow(next, oDate, targetRow.id);
+        }
+        return next;
+      });
+
+      await Promise.all([loadConfirmedPo(), loadOrderSheet(), loadInboundPending()]);
+
+      return {
+        ok: true,
+        message: `발주서 반영 완료: ${summaryParts.join(' · ')}`,
+      };
+    },
+    [loadConfirmedPo, loadOrderSheet, loadInboundPending]
+  );
+
   // 품목별 확보일수 미세조정 핸들러 (±0.5일, 0일 가능)
   const handleStepTargetDays = (id: number, currentDays: number, step: number, masterDays: number) => {
     const nextDays = Math.max(0, Math.round((currentDays + step) * 100) / 100);
@@ -5423,7 +5515,7 @@ export const MatOrderDayView: React.FC = () => {
                             onChange={(e) => setPatternFilter(e.target.value)}
                             className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-[12px] font-bold text-slate-800 cursor-pointer"
                           >
-                            {['전체', '월수금', '화목토', '수금', '화금', '주5일', '매일', '기타'].map((pat) => (
+                            {['전체', '월수금', '화목토', '화목금', '수금', '화금', '주5일', '매일', '기타'].map((pat) => (
                               <option key={pat} value={pat}>
                                 {pat === '전체' ? '발주요일: 전체' : `발주: ${pat}`}
                               </option>
@@ -6733,6 +6825,110 @@ export const MatOrderDayView: React.FC = () => {
                                 <span className="text-[10.5px] font-semibold text-slate-500">적정</span>
                               </div>
                             )}
+                            {/* 기발주 입고일별 미니 칩 (지연 빨강 · 오늘 주황 · 예정 초록) */}
+                            {!m.isPastScheduledDeletion &&
+                              (r.pendingBoxes || 0) > 0 &&
+                              (() => {
+                                const todayYmd = kstToday();
+                                const detailList = (r.pendingDetails || []).filter(
+                                  (pd) => (Number(pd.remainQty) || 0) > 0
+                                );
+                                if (detailList.length === 0) return null;
+                                const packForChip = m.pack > 0 ? m.pack : 1;
+                                const bucketMap = new Map<
+                                  string,
+                                  {
+                                    sortKey: string;
+                                    kind: 'delayed' | 'today' | 'future' | 'unknown';
+                                    label: string;
+                                    boxes: number;
+                                    tooltipLines: string[];
+                                  }
+                                >();
+                                for (const pd of detailList) {
+                                  const u = String(pd.unit || '').trim().toLowerCase();
+                                  const rem = Math.max(0, Number(pd.remainQty) || 0);
+                                  const bx =
+                                    u === 'box' || u === '박스' || u === 'bx' || u === 'ctn' || u === ''
+                                      ? rem
+                                      : Math.round((rem / packForChip) * 10) / 10;
+                                  if (bx <= 0) continue;
+                                  const dd = normalizeDateYmd(pd.deliveryDate || '');
+                                  let bucketKey = dd || 'unknown';
+                                  let kind: 'delayed' | 'today' | 'future' | 'unknown' = 'future';
+                                  let label = '미정';
+                                  let sortKey = dd || '9999-99-99';
+                                  if (!dd) {
+                                    kind = 'unknown';
+                                  } else if (dd < todayYmd) {
+                                    bucketKey = '__DELAYED__';
+                                    kind = 'delayed';
+                                    label = '지연';
+                                    sortKey = '0000-00-00';
+                                  } else if (dd === todayYmd) {
+                                    kind = 'today';
+                                    label = `오늘(${Number(dd.slice(8))})`;
+                                  } else {
+                                    kind = 'future';
+                                    const dow = getWeekdayCharYmd(dd);
+                                    label = `${Number(dd.slice(5, 7))}/${Number(dd.slice(8))}${dow ? `(${dow})` : ''}`;
+                                  }
+                                  const prev = bucketMap.get(bucketKey) || {
+                                    sortKey,
+                                    kind,
+                                    label,
+                                    boxes: 0,
+                                    tooltipLines: [],
+                                  };
+                                  prev.boxes = Math.round((prev.boxes + bx) * 10) / 10;
+                                  prev.tooltipLines.push(
+                                    `${pd.orderNo || '-'} · 발주 ${pd.orderDate ? pd.orderDate.slice(5) : '-'} → 입고 ${dd ? dd.slice(5) : '미정'} · ${bx}b`
+                                  );
+                                  bucketMap.set(bucketKey, prev);
+                                }
+                                const chips = Array.from(bucketMap.values()).sort((a, b) =>
+                                  a.sortKey.localeCompare(b.sortKey)
+                                );
+                                if (chips.length === 0) return null;
+                                const visibleChips = chips.slice(0, 3);
+                                const hiddenCount = chips.length - visibleChips.length;
+                                const fullTooltip = chips
+                                  .flatMap((c) => c.tooltipLines)
+                                  .join('\n');
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setPendingDetailTarget(r);
+                                    }}
+                                    title={`기발주 입고 일정 (클릭하여 날짜·수량 수정)\n${fullTooltip}`}
+                                    className="mt-1 flex flex-wrap items-center justify-center gap-0.5 max-w-full cursor-pointer group"
+                                  >
+                                    {visibleChips.map((c) => (
+                                      <span
+                                        key={`${c.sortKey}-${c.label}`}
+                                        className={`inline-flex items-center px-1 py-[1px] rounded text-[9.5px] font-mono font-bold border leading-tight tabular-nums whitespace-nowrap group-hover:brightness-95 ${
+                                          c.kind === 'delayed'
+                                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                            : c.kind === 'today'
+                                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                                            : c.kind === 'future'
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}
+                                      >
+                                        {c.label} {c.boxes}
+                                      </span>
+                                    ))}
+                                    {hiddenCount > 0 && (
+                                      <span className="px-1 py-[1px] rounded text-[9.5px] font-mono font-bold bg-slate-100 text-slate-600 border border-slate-200 leading-tight">
+                                        +{hiddenCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })()}
                             {!m.isPastScheduledDeletion &&
                               m.dayQty > 0 &&
                               m.dailyUsage > 0 &&
@@ -9034,6 +9230,11 @@ export const MatOrderDayView: React.FC = () => {
                 : null
             }
             onApplyDayBoxes={handleApplySimDayBoxes}
+            onCommitWeekOrders={
+              simRow
+                ? (entries) => handleCommitSimWeekOrders(simRow, entries)
+                : undefined
+            }
           />
         );
       })()}

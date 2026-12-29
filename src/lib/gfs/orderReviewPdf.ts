@@ -97,6 +97,7 @@ function describeOrderDaysForSupplier(pattern: string, leadDays: number): string
   if (pattern === '주5일') return isD1 ? '월~목 (화~금 입고)' : '월~목 (수~토 입고)';
   if (pattern === '월수금') return isD1 ? '화(수)·목(금)·토(월)' : '월(수)·수(금)·금(차주월)';
   if (pattern === '화목토') return isD1 ? '월(화)·수(목)·금(토)' : '화(목)·목(토)·금/토(차주화)';
+  if (pattern === '화목금') return isD1 ? '월(화)·수(목)·목(금)' : '화(목)·수(금)·금(차주화)';
   if (pattern === '수금') return isD1 ? '화(수)·목(금)' : '월(수)·수(금)';
   if (pattern === '화금') return isD1 ? '월(화)·목(금)' : '금/토(화)·수(금)';
   return isD1 ? '입고 전날(D-1)' : '입고 2일전(D-2)';
@@ -304,7 +305,7 @@ export function buildOrderReviewPdfHtml(params: OrderReviewPdfParams): string {
 
   // ── 4. 리드타임 × 납품패턴 매트릭스 ──
   const leadOrder = ['D-1', 'D-2', 'D-7'];
-  const patternOrder = ['매일', '주5일', '월수금', '화목토', '수금', '화금', '기타'];
+  const patternOrder = ['매일', '주5일', '월수금', '화목토', '화목금', '수금', '화금', '기타'];
   const matrixRows: Array<{
     l: string;
     p: string;
