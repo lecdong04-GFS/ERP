@@ -162,6 +162,9 @@ async function getLiveBomUsageMapUncached(
         centerCode: true,
         shift: true,
         orderType: true,
+        remark: true,
+        totalQty: true,
+        totalAmount: true,
         details: {
           select: {
             productId: true,
@@ -230,7 +233,10 @@ async function getLiveBomUsageMapUncached(
   // - 목요일 발주 시: 1주일 평균(100%)인 이번 주 수요일(-1일) 생산량(수주) 기준으로 일사용량 산출
   const refYmd = /^\d{4}-\d{2}-\d{2}$/.test(targetDate || '') ? targetDate! : exclusionDate;
   const refDowMon0 = /^\d{4}-\d{2}-\d{2}$/.test(refYmd)
-    ? (new Date(`${refYmd}T00:00:00+09:00`).getDay() + 6) % 7
+    ? (() => {
+        const [y, m, d] = refYmd.split('-').map(Number);
+        return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+      })()
     : -1;
 
   let date = targetDate || (await resolveLatestOrderDate()) || exclusionDate;
@@ -344,6 +350,9 @@ async function getLiveBomUsageMapUncached(
               centerCode: true,
               shift: true,
               orderType: true,
+              remark: true,
+              totalQty: true,
+              totalAmount: true,
               details: {
                 select: {
                   productId: true,

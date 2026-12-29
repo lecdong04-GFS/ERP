@@ -22,6 +22,7 @@ import {
   SheetRowInput,
 } from '@/lib/gfs/orderCalc';
 import {
+  buildRollingWeekPlan,
   PlannedSplitLeg,
   resolveOrderArrivalDate,
   resolveSimOpeningBags,
@@ -104,10 +105,41 @@ export function ItemSimulationDrawer({
   const [excludedPoIds, setExcludedPoIds] = useState<number[]>([]);
   const [isCommittingWeek, setIsCommittingWeek] = useState<boolean>(false);
   const [commitBanner, setCommitBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [rollingSafetyDays, setRollingSafetyDays] = useState<number>(1.5);
 
   React.useEffect(() => {
     setCommitBanner(null);
   }, [row?.id, open]);
+
+  const confirmedOrderDates = useMemo(
+    () => weekDates.filter((_, idx) => Boolean(confirmedDayFlags[idx])),
+    [weekDates, confirmedDayFlags]
+  );
+
+  const rollingPlan = useMemo(() => {
+    if (!row) return null;
+    return buildRollingWeekPlan({
+      row,
+      startDate,
+      minSafetyDays: rollingSafetyDays,
+      arrivalMode,
+      usageMultiplier,
+      weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
+      confirmedOrderDates,
+      excludedPoIds,
+      useWarehouseBuffer: true,
+    });
+  }, [
+    row,
+    startDate,
+    rollingSafetyDays,
+    arrivalMode,
+    usageMultiplier,
+    useWeekdayPattern,
+    weekdayFactors,
+    confirmedOrderDates,
+    excludedPoIds,
+  ]);
 
   const sim = useMemo(() => {
     if (!row) return null;
@@ -790,6 +822,117 @@ export function ItemSimulationDrawer({
             };
 
             return (
+          <>
+          {/* ④-1 롤링 7일 자동 발주 추천 (최소 1.5일 방어 · D-1/D-2/D-3 + 입고일 반영) */}
+          {rollingPlan && (
+            <div className="mb-3 rounded-xl border border-indigo-200/80 bg-gradient-to-b from-indigo-50/45 to-white p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[13px] font-bold text-slate-900">
+                    롤링 7일 자동 발주 추천
+                  </span>
+                  <span className="rounded-md bg-white border border-indigo-200 px-1.5 py-0.5 text-[10.5px] font-bold text-indigo-700 tabular-nums">
+                    D-{rollingPlan.leadDays} · 방어선 {rollingPlan.safetyFloorBags.toLocaleString()}
+                    {getDisplayUnit(row.unit)}
+                    {rollingPlan.lossRate > 1.001
+                      ? ` (+${Math.round((rollingPlan.lossRate - 1) * 100)}%)`
+                      : ''}
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-600 tabular-nums">
+                    합계 {rollingPlan.totalBoxes}b
+                    {rollingPlan.totalAmount > 0 ? ` · ₩${rollingPlan.totalAmount.toLocaleString()}` : ''}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                    {[1.0, 1.5, 2.0].map((dVal) => (
+                      <button
+                        key={dVal}
+                        type="button"
+                        onClick={() => setRollingSafetyDays(dVal)}
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-bold transition cursor-pointer tabular-nums ${
+                          rollingSafetyDays === dVal
+                            ? 'bg-indigo-600 text-white'
+                            : 'text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {dVal.toFixed(1)}일
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={rollingPlan.totalBoxes <= 0}
+                    onClick={() => {
+                      for (const day of rollingPlan.days) {
+                        if (!day.isAllowedOrderDay || day.isConfirmed) continue;
+                        onApplyDayBoxes(day.orderDate, row.id, day.recommendedBoxes);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11.5px] font-black text-white shadow-2xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 cursor-pointer whitespace-nowrap"
+                    title="롤링 7일 자동 추천 수량을 아래 입력칸 및 10일 시뮬레이션에 즉시 반영합니다"
+                  >
+                    추천안 적용
+                  </button>
+                </div>
+              </div>
+              {rollingPlan.hasUnreachableGap && rollingPlan.firstGapDate && (
+                <div className="mb-2 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11.5px] font-semibold text-amber-900">
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    {rollingPlan.firstGapDate.slice(5)}({getWeekdayCharYmd(rollingPlan.firstGapDate)})까지 리드타임 내 방어선({rollingSafetyDays.toFixed(1)}일) 미달 구간이 있습니다 — 기발주 조기입고 또는 긴급 조달을 확인하세요.
+                  </span>
+                </div>
+              )}
+              <div className="grid grid-cols-7 gap-1.5">
+                {rollingPlan.days.map((d, idx) => {
+                  const hasRec = d.recommendedBoxes > 0;
+                  return (
+                    <div
+                      key={`roll-${d.orderDate}`}
+                      className={`rounded-lg border px-1 py-1.5 text-center transition ${
+                        d.isConfirmed
+                          ? 'border-slate-200 bg-slate-100 text-slate-400'
+                          : hasRec
+                          ? 'border-indigo-300 bg-white shadow-2xs ring-1 ring-inset ring-indigo-100'
+                          : d.isAllowedOrderDay
+                          ? 'border-slate-200 bg-white/80 text-slate-600'
+                          : 'border-slate-100 bg-slate-50/70 text-slate-300'
+                      }`}
+                      title={
+                        d.isConfirmed
+                          ? `${d.orderDate}(${d.weekday}) 기확정`
+                          : d.isAllowedOrderDay
+                          ? `${d.orderDate}(${d.weekday}) 발주 → ${d.arrivalDate}(${d.arrivalWeekday}) 입고 · 추천 ${d.recommendedBoxes}b${d.estAmount > 0 ? ` (₩${d.estAmount.toLocaleString()})` : ''}`
+                          : `${d.orderDate}(${d.weekday}) 발주 불가 요일`
+                      }
+                    >
+                      <div className={`text-[11px] font-bold ${idx === 0 ? 'text-indigo-700' : ''}`}>
+                        {d.weekday}({d.orderDate.slice(8)})
+                      </div>
+                      <div className="mt-0.5 text-[13px] font-black font-mono tabular-nums">
+                        {d.isConfirmed ? (
+                          <span className="text-[10.5px] font-semibold">확정</span>
+                        ) : !d.isAllowedOrderDay ? (
+                          <span className="text-[10.5px] font-medium">-</span>
+                        ) : hasRec ? (
+                          <span className="text-indigo-700">{d.recommendedBoxes}b</span>
+                        ) : (
+                          <span className="text-slate-400 font-semibold">0b</span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[9.5px] font-medium text-slate-500 whitespace-nowrap">
+                        {d.isAllowedOrderDay && d.arrivalDate
+                          ? `→${d.arrivalWeekday}(${d.arrivalDate.slice(8)})`
+                          : '\u00A0'}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="rounded-xl border border-slate-200 bg-white p-3.5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -934,6 +1077,7 @@ export function ItemSimulationDrawer({
               })}
             </div>
           </div>
+          </>
             );
           })()}
 

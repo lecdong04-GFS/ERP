@@ -467,10 +467,11 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
           supplier: r.supplier || '',
           orderDay: r.orderDay,
           leadDays: r.leadDays,
+          warehouse: r.warehouse,
         });
         if (strategy.effectiveDays <= 0) continue;
 
-        const targetStock = Math.round(dailyUsage * strategy.effectiveDays);
+        const targetStock = Math.round(dailyUsage * strategy.effectiveDays * strategy.lossRate);
         const shortageBags = Math.max(0, targetStock - totalStock);
         const pack = Number(r.packUnit) > 0 ? Number(r.packUnit) : 1;
         const suggestedBoxes = shortageBags > 0 ? Math.ceil(shortageBags / pack) : 0;
@@ -483,7 +484,10 @@ export async function computeDashboardStats(): Promise<DashboardStats> {
         const minTodayBoxes =
           strategy.calendarCoverageDays > 0
             ? Math.ceil(
-                Math.max(0, Math.round(dailyUsage * strategy.calendarCoverageDays) - totalStock) / pack
+                Math.max(
+                  0,
+                  Math.round(dailyUsage * strategy.calendarCoverageDays * strategy.lossRate) - totalStock
+                ) / pack
               )
             : 0;
         const week = splitWeek(r, suggestedBoxes, itemDayMask, {

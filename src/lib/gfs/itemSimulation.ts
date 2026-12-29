@@ -1,6 +1,8 @@
 import {
   addDaysYmd,
+  advanceOrderToArrivalDow,
   getOrderAllowedDays,
+  getWarehouseBufferRate,
   getWeekdayCharYmd,
   normalizeDateYmd,
   parseDeliveryDays,
@@ -69,8 +71,15 @@ export function resolveOrderArrivalDate(
   const base = normalizeDateYmd(orderDate);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(base)) return '';
   const safeLead = Math.max(1, Math.round(leadDays || 1));
-  const rawArrival = addDaysYmd(base, safeLead);
   const hasAny = arrivalMask.some(Boolean);
+  if (hasAny) {
+    // orderCalc.ts 정본 매핑(화목토/화목금/월수금 등)과 100% 동일하게 우선 계산
+    const exact = advanceOrderToArrivalDow(getMon0Dow(base), safeLead, arrivalMask);
+    if (exact.arrDow !== null && exact.calendarShift > 0) {
+      return addDaysYmd(base, exact.calendarShift);
+    }
+  }
+  const rawArrival = addDaysYmd(base, safeLead);
   if (!hasAny) return rawArrival;
   for (let off = 0; off < 7; off++) {
     const cand = addDaysYmd(rawArrival, off);
@@ -426,13 +435,8 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
       }
     }
 
-    const solveAddBoxesForArrival = (arrivalDate: string): number => {
-      const maxDeficitBags = Math.max(
-        0,
-        arrivalMode === 'afternoon' ? -base.minBeforeDeliveryBags : -base.minClosingBags
-      );
-      const approxAdd = Math.max(1, Math.ceil(maxDeficitBags / packUnit));
-      for (let add = approxAdd; add <= approxAdd + 200; add++) {
+    const solveAddBoxesForArrival = (arrivalDate: string): number | null => {
+      const checkZeroShortage = (add: number): boolean => {
         const testPlanned = new Map(plannedMap);
         testPlanned.set(arrivalDate, (testPlanned.get(arrivalDate) || 0) + add);
         const testRes = runCoreSimulation({
@@ -450,26 +454,56 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
           simWeekdayUsages,
           simTargetDateActualUsage,
         });
-        if (testRes.shortageCount === 0) {
-          return add;
-        }
+        return testRes.shortageCount === 0;
+      };
+      const maxDeficitBags = Math.max(
+        0,
+        arrivalMode === 'afternoon' ? -base.minBeforeDeliveryBags : -base.minClosingBags
+      );
+      const lowInit = Math.max(1, Math.ceil(maxDeficitBags / packUnit));
+      if (checkZeroShortage(lowInit)) return lowInit;
+      // 상한 이진 탐색으로 대용량 품목도 정확히 탐색, 해소 불가 시 null 반환 (허위 보정안 방지)
+      let hi = Math.max(lowInit * 2, lowInit + 10);
+      const MAX_SEARCH = Math.max(2000, lowInit + 1000);
+      while (hi <= MAX_SEARCH && !checkZeroShortage(hi)) {
+        hi *= 2;
       }
-      return approxAdd;
+      if (hi > MAX_SEARCH || !checkZeroShortage(hi)) return null;
+      let lo = lowInit + 1;
+      while (lo < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (checkZeroShortage(mid)) hi = mid;
+        else lo = mid + 1;
+      }
+      return lo;
     };
 
     if (fixOrderIdx >= 0) {
       const solvedAdd = solveAddBoxesForArrival(fixArrivalDate);
       const od = weekDates[fixOrderIdx];
-      recommendedFix = {
-        canFixWithNewOrder: true,
-        targetOrderDate: od,
-        targetOrderDowIdx: fixOrderIdx,
-        targetArrivalDate: fixArrivalDate,
-        addBoxes: solvedAdd,
-        message: `${od.slice(5)}(${getWeekdayCharYmd(od)}) 발주에 +${solvedAdd}박스 추가 시 (${fixArrivalDate.slice(
-          5
-        )} 입고) 10일 전 구간 쇼트 해소`,
-      };
+      if (solvedAdd !== null) {
+        recommendedFix = {
+          canFixWithNewOrder: true,
+          targetOrderDate: od,
+          targetOrderDowIdx: fixOrderIdx,
+          targetArrivalDate: fixArrivalDate,
+          addBoxes: solvedAdd,
+          message: `${od.slice(5)}(${getWeekdayCharYmd(od)}) 발주에 +${solvedAdd}박스 추가 시 (${fixArrivalDate.slice(
+            5
+          )} 입고) 10일 전 구간 쇼트 해소`,
+        };
+      } else {
+        recommendedFix = {
+          canFixWithNewOrder: false,
+          targetOrderDate: od,
+          targetOrderDowIdx: fixOrderIdx,
+          targetArrivalDate: fixArrivalDate,
+          addBoxes: 0,
+          message: `${base.firstShortageDate.slice(5)}(${getWeekdayCharYmd(
+            base.firstShortageDate
+          )}) 재고 부족은 단일 추가 발주만으로 완전 해소가 어려워 기존 PO 조기입고 또는 분산 긴급 조달이 필요합니다.`,
+        };
+      }
     } else if (earliestOrderIdx >= 0) {
       // 첫 쇼트가 리드타임보다 빨라서 금번 발주로는 못 막는 경우
       recommendedFix = {
@@ -487,16 +521,28 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     } else if (earliestFutureOrderDate && earliestFutureArrivalDate) {
       if (canCoverDate(earliestFutureArrivalDate)) {
         const solvedAdd = solveAddBoxesForArrival(earliestFutureArrivalDate);
-        recommendedFix = {
-          canFixWithNewOrder: false,
-          targetOrderDate: earliestFutureOrderDate,
-          targetOrderDowIdx: -1,
-          targetArrivalDate: earliestFutureArrivalDate,
-          addBoxes: solvedAdd,
-          message: `금주 발주 마감 · 다음 발주일(${earliestFutureOrderDate.slice(5)}(${getWeekdayCharYmd(
-            earliestFutureOrderDate
-          )}))에 +${solvedAdd}박스 발주 시 (${earliestFutureArrivalDate.slice(5)} 입고) 10일 쇼트 해소`,
-        };
+        recommendedFix =
+          solvedAdd !== null
+            ? {
+                canFixWithNewOrder: false,
+                targetOrderDate: earliestFutureOrderDate,
+                targetOrderDowIdx: -1,
+                targetArrivalDate: earliestFutureArrivalDate,
+                addBoxes: solvedAdd,
+                message: `금주 발주 마감 · 다음 발주일(${earliestFutureOrderDate.slice(5)}(${getWeekdayCharYmd(
+                  earliestFutureOrderDate
+                )}))에 +${solvedAdd}박스 발주 시 (${earliestFutureArrivalDate.slice(5)} 입고) 10일 쇼트 해소`,
+              }
+            : {
+                canFixWithNewOrder: false,
+                targetOrderDate: earliestFutureOrderDate,
+                targetOrderDowIdx: -1,
+                targetArrivalDate: earliestFutureArrivalDate,
+                addBoxes: 0,
+                message: `${base.firstShortageDate.slice(5)}(${getWeekdayCharYmd(
+                  base.firstShortageDate
+                )}) 재고 부족은 단일 추가 발주로 완전 해소가 어려워 기존 PO 조기입고 또는 긴급 조달이 필요합니다.`,
+              };
       } else {
         recommendedFix = {
           canFixWithNewOrder: false,
@@ -556,6 +602,10 @@ export interface SimulateVirtualOrderPlanParams {
   weekdayFactors?: number[];
   safetyBufferDays?: number;
   excludedPoIds?: number[];
+  /** 이미 발주 확정된 날짜 목록(YYYY-MM-DD) — 자동 재발주 후보에서 제외 */
+  confirmedOrderDates?: string[];
+  /** 창고별 실측 차등 버퍼(+10~25%)를 방어선에 곱할지 여부 */
+  useWarehouseBuffer?: boolean;
 }
 
 /**
@@ -574,9 +624,14 @@ export function simulateVirtualOrderPlan(
     weekdayFactors,
     safetyBufferDays = 0.5,
     excludedPoIds = [],
+    confirmedOrderDates = [],
+    useWarehouseBuffer = false,
   } = params;
 
   const packUnit = Math.max(1, Number(row.packUnit) || 1);
+  const moq = Math.max(0, Math.round(Number(row.minOrderQty) || 0));
+  const lossRate = useWarehouseBuffer ? getWarehouseBufferRate(row.warehouse) : 1.0;
+  const confirmedSet = new Set(confirmedOrderDates.map((d) => normalizeDateYmd(d)).filter(Boolean));
   const dailyUsage = Math.max(0, Number(row.dailyUsage) || 0);
   const simWeekdayUsages = row.simWeekdayUsages;
   const simTargetDateActualUsage = row.simTargetDateActualUsage;
@@ -615,20 +670,33 @@ export function simulateVirtualOrderPlan(
   const orders: VirtualOrderEvent[] = [];
 
   if (expectedUsageBags > 0) {
-    const safetyFloorBags = Math.round(expectedUsageBags * Math.max(0, safetyBufferDays));
+    const safetyFloorBags = Math.round(expectedUsageBags * Math.max(0, safetyBufferDays) * lossRate);
     const hasAllowedOrderDay = allowedOrderDays.some(Boolean);
-    const orderSlots: Array<{ orderDate: string; arrivalDate: string; dayOffset: number }> = [];
+    const rawSlots: Array<{ orderDate: string; arrivalDate: string; dayOffset: number }> = [];
 
     for (let d = 0; d < horizonDays + 14; d++) {
       const od = addDaysYmd(startDate, d);
+      if (confirmedSet.has(od)) continue;
       const dow = getMon0Dow(od);
       const isAllowed = hasAllowedOrderDay ? Boolean(allowedOrderDays[dow]) : dow < 5;
       if (!isAllowed) continue;
       const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
       if (arr) {
-        orderSlots.push({ orderDate: od, arrivalDate: arr, dayOffset: d });
+        rawSlots.push({ orderDate: od, arrivalDate: arr, dayOffset: d });
       }
     }
+
+    // 동일 입고일을 가리키는 발주 후보가 여러 개면 가장 늦은(불필요한 선발주 없는) 발주일 1개만 유지
+    const slotByArr = new Map<string, { orderDate: string; arrivalDate: string; dayOffset: number }>();
+    for (const s of rawSlots) {
+      const prev = slotByArr.get(s.arrivalDate);
+      if (!prev || s.orderDate > prev.orderDate) {
+        slotByArr.set(s.arrivalDate, s);
+      }
+    }
+    const orderSlots = Array.from(slotByArr.values()).sort((a, b) =>
+      a.arrivalDate.localeCompare(b.arrivalDate)
+    );
 
     for (let idx = 0; idx < orderSlots.length; idx++) {
       const slot = orderSlots[idx];
@@ -686,7 +754,8 @@ export function simulateVirtualOrderPlan(
 
       if (Number.isFinite(minMargin) && minMargin < 0) {
         const deficitBags = -minMargin;
-        const boxes = Math.ceil(deficitBags / packUnit);
+        const rawBoxes = Math.ceil(deficitBags / packUnit);
+        const boxes = rawBoxes > 0 && moq > 0 ? Math.max(rawBoxes, moq) : rawBoxes;
         if (boxes > 0) {
           virtualPlannedMap.set(
             slot.arrivalDate,
@@ -742,5 +811,151 @@ export function simulateVirtualOrderPlan(
     avgRemainingDays,
     maxRemainingDays,
     endRemainingDays,
+  };
+}
+
+export interface RollingWeekPlanDay {
+  orderDate: string;
+  weekday: string;
+  arrivalDate: string;
+  arrivalWeekday: string;
+  isAllowedOrderDay: boolean;
+  isConfirmed: boolean;
+  recommendedBoxes: number;
+  estAmount: number;
+}
+
+export interface RollingWeekOrderPlan {
+  days: RollingWeekPlanDay[]; // startDate부터 연속 7일 (월~일 -> 화~월 -> 수~화 ...)
+  byOrderDate: Record<string, number>;
+  totalBoxes: number;
+  totalAmount: number;
+  minSafetyDays: number;
+  lossRate: number;
+  safetyFloorBags: number;
+  leadDays: number;
+  hasUnreachableGap: boolean;
+  firstGapDate: string | null;
+}
+
+/**
+ * 기준일(startDate)부터 연속 7일간 롤링 발주 자동 추천 엔진
+ * - 품목별 최소 재고 방어선(기본 1.5일 × 창고별 실측 버퍼)
+ * - D-1 / D-2 / D-3 리드타임, 거래처 발주가능요일, 실제 입고가능요일, 기발주 PO, 기확정일 모두 반영
+ */
+export function buildRollingWeekPlan(params: {
+  row: SheetRowInput;
+  startDate: string;
+  minSafetyDays?: number;
+  arrivalMode?: SimulationArrivalMode;
+  usageMultiplier?: number;
+  weekdayFactors?: number[];
+  confirmedOrderDates?: string[];
+  excludedPoIds?: number[];
+  useWarehouseBuffer?: boolean;
+}): RollingWeekOrderPlan {
+  const {
+    row,
+    startDate,
+    minSafetyDays = 1.5,
+    arrivalMode = 'afternoon',
+    usageMultiplier = 1.0,
+    weekdayFactors,
+    confirmedOrderDates = [],
+    excludedPoIds = [],
+    useWarehouseBuffer = true,
+  } = params;
+
+  const baseDate = normalizeDateYmd(startDate);
+  const confirmedSet = new Set(confirmedOrderDates.map((d) => normalizeDateYmd(d)).filter(Boolean));
+  const leadDays =
+    row.leadDays && row.leadDays > 0 ? row.leadDays : parseLeadTimeDays(row.orderCycle);
+  const arrivalMask = parseDeliveryDays(row.supplier || '', row.orderDay);
+  const allowedOrderDays = getOrderAllowedDays(
+    row.supplier || '',
+    row.orderDay,
+    row.orderCycle,
+    leadDays
+  );
+  const lossRate = useWarehouseBuffer ? getWarehouseBufferRate(row.warehouse) : 1.0;
+  const dailyUsage = Math.max(0, Number(row.dailyUsage) || 0);
+  const safetyFloorBags = Math.round(dailyUsage * usageMultiplier * Math.max(0, minSafetyDays) * lossRate);
+  const packUnit = Math.max(1, Number(row.packUnit) || 1);
+  const bagPrice = Math.max(0, Number(row.bagPrice) || 0);
+
+  const isBlocked = Boolean(row.isReplaced || row.isDormant) || dailyUsage <= 0;
+  const virtualPlan = isBlocked
+    ? null
+    : simulateVirtualOrderPlan({
+        row,
+        startDate: baseDate,
+        horizonDays: 7,
+        arrivalMode,
+        usageMultiplier,
+        weekdayFactors,
+        safetyBufferDays: minSafetyDays,
+        excludedPoIds,
+        confirmedOrderDates,
+        useWarehouseBuffer,
+      });
+
+  const byOrderDate: Record<string, number> = {};
+  if (virtualPlan) {
+    for (const ev of virtualPlan.orders) {
+      byOrderDate[ev.orderDate] = (byOrderDate[ev.orderDate] || 0) + ev.boxes;
+    }
+  }
+
+  let totalBoxes = 0;
+  let totalAmount = 0;
+  const days: RollingWeekPlanDay[] = [];
+  for (let i = 0; i < 7; i++) {
+    const od = addDaysYmd(baseDate, i);
+    const weekday = getWeekdayCharYmd(od);
+    const dow = getMon0Dow(od);
+    const isAllowed = Boolean(allowedOrderDays[dow]);
+    const isConfirmed = confirmedSet.has(od);
+    const arr = isAllowed ? resolveOrderArrivalDate(od, leadDays, arrivalMask) : '';
+    const recommendedBoxes = isConfirmed || !isAllowed ? 0 : Math.max(0, byOrderDate[od] || 0);
+    const estAmount = Math.round(recommendedBoxes * packUnit * bagPrice);
+    totalBoxes += recommendedBoxes;
+    totalAmount += estAmount;
+    days.push({
+      orderDate: od,
+      weekday,
+      arrivalDate: arr,
+      arrivalWeekday: arr ? getWeekdayCharYmd(arr) : '',
+      isAllowedOrderDay: isAllowed,
+      isConfirmed,
+      recommendedBoxes,
+      estAmount,
+    });
+  }
+
+  // 리드타임 내 도달 불가로 방어선(1.5일) 미만으로 내려가는 날짜 탐색
+  let hasUnreachableGap = false;
+  let firstGapDate: string | null = null;
+  if (virtualPlan) {
+    for (const d of virtualPlan.days) {
+      const checkVal = arrivalMode === 'afternoon' ? d.beforeDeliveryBags : d.closingBags;
+      if (checkVal < safetyFloorBags) {
+        hasUnreachableGap = true;
+        firstGapDate = d.date;
+        break;
+      }
+    }
+  }
+
+  return {
+    days,
+    byOrderDate,
+    totalBoxes,
+    totalAmount,
+    minSafetyDays,
+    lossRate,
+    safetyFloorBags,
+    leadDays,
+    hasUnreachableGap,
+    firstGapDate,
   };
 }

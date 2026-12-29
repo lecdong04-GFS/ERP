@@ -638,6 +638,7 @@ export async function runAiSystemInspection(options?: {
           supplier: r.supplier,
           orderDay: r.orderDay,
           leadDays: r.leadDays,
+          warehouse: r.warehouse,
         });
         const totalStock = Math.max(
           0,
@@ -646,7 +647,17 @@ export async function runAiSystemInspection(options?: {
         const targetStock = Math.round(r.dailyUsage * strat.effectiveDays * strat.lossRate);
         const suggestedBoxes =
           targetStock > totalStock ? Math.ceil((targetStock - totalStock) / pack) : 0;
-        const week = splitWeek(r, suggestedBoxes, activeMask);
+        const minTodayBoxes =
+          strat.calendarCoverageDays > 0
+            ? Math.ceil(
+                Math.max(0, Math.round(r.dailyUsage * strat.calendarCoverageDays * strat.lossRate) - totalStock) /
+                  pack
+              )
+            : 0;
+        const week = splitWeek(r, suggestedBoxes, activeMask, {
+          singleOrderCoverage: strat.isSingleOrderCoverage,
+          minDayCoverage: minTodayBoxes > 0 ? { dow: todayDow, boxes: minTodayBoxes } : undefined,
+        });
         const sim = simulateItemInventory({
           row: r,
           startDate: today,

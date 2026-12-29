@@ -100,6 +100,7 @@ import {
   type SupplierMoqConfig,
 } from '@/lib/gfs/supplierMoq';
 import {
+  buildRollingWeekPlan,
   simulateItemInventory,
   simulateVirtualOrderPlan,
   type ItemSimulationResult,
@@ -133,6 +134,8 @@ import {
   getOrderAllowedDays,
   getDisplayUnit,
   formatLeadCycleLabel,
+  isSubMaterialRow,
+  isSubMaterialOrderWindowKst,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -359,6 +362,8 @@ export const MatOrderDayView: React.FC = () => {
   // 발주 필요 품목만 보기 (기본 true) vs 전체 품목 보기 / 정렬 모드 / 타요일 긴급미배정 필터
   const [showOnlyOrderable, setShowOnlyOrderable] = useState<boolean>(true);
   const [showOnlySurveyCanonical, setShowOnlySurveyCanonical] = useState<boolean>(true);
+  // 부자재 노출 모드: 'auto' = 일요일 저녁(18시)~수요일만 기본 표시 (긴급/기발주/검색 시 항상 표시)
+  const [subMatVisibility, setSubMatVisibility] = useState<'auto' | 'show' | 'hide'>('auto');
   const [showOnlyUrgentUnallocated, setShowOnlyUrgentUnallocated] = useState<boolean>(false);
   const [showOnlySimShortage, setShowOnlySimShortage] = useState<boolean>(false);
   const [showOnlyChangeover, setShowOnlyChangeover] = useState<boolean>(false);
@@ -1185,7 +1190,8 @@ export const MatOrderDayView: React.FC = () => {
       const isOverstocked = stockDays >= 60;
       const isPendingOverlap = dailyUsage > 0 && (r.incoming || 0) >= dailyUsage * 1.8;
       const isCriticalShortage = stockDays < 1.2 && (r.incoming || 0) <= 0 && dailyUsage > 0;
-      const isSafetyShortage = baseTargetDays > 0 && stockDays < baseTargetDays && dailyUsage > 0 && !isCriticalShortage;
+      const isSafetyShortage =
+        baseTargetDays > 0 && totalStock < targetStock && dailyUsage > 0 && !isCriticalShortage;
       const isReplacedItem = r.name.includes('스팸(340g*20캔)') || (r as any).isReplaced;
       const targetDayDate = weekDates[targetDayIdx] || currentDayDate || kstToday();
       const scheduledExcl = getScheduledExclusion(r.name);
@@ -1720,6 +1726,59 @@ export const MatOrderDayView: React.FC = () => {
     });
   }, [rows]);
 
+  // 부자재 기본 노출 창 판별 (화·일 재고조사 연동: KST 일요일 18:00 ~ 수요일 23:59)
+  const inSubMatWindow = useMemo(() => {
+    void nowKstMinutes;
+    return isSubMaterialOrderWindowKst();
+  }, [nowKstMinutes]);
+
+  const effectiveShowSubMaterials = useMemo(() => {
+    if (subMatVisibility === 'show') return true;
+    if (subMatVisibility === 'hide') return false;
+    return inSubMatWindow;
+  }, [subMatVisibility, inSubMatWindow]);
+
+  const isSubMatForcedVisible = useCallback(
+    (r: SheetRow, auditStatus: string, isConfirmed: boolean, manual: boolean, hasStaged: boolean) => {
+      if (keyword.trim()) return true;
+      if (warehouseFilter === '부자재') return true;
+      if (auditStatus === 'critical') return true; // 결품초임박은 요일 무관 항상 노출
+      if ((Number(r.pendingBoxes) || 0) > 0) return true; // 기발주 있음
+      if (isConfirmed || manual || hasStaged) return true; // 당일 확정·수동입력·담기
+      return false;
+    },
+    [keyword, warehouseFilter]
+  );
+
+  // 현재 숨겨진 비긴급 부자재 품목 수 (목~일 낮에 토글 버튼 배지 표시)
+  const hiddenSubMatCount = useMemo(() => {
+    if (effectiveShowSubMaterials || warehouseFilter === '부자재' || keyword.trim()) return 0;
+    let cnt = 0;
+    rows.forEach((r) => {
+      if (!isSubMaterialRow(r)) return;
+      if (!showDormant && r.isDormant) return;
+      const m = getRowMetrics(r, dayIdx);
+      const hasStaged = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id).length > 0;
+      const isManual = overrides[currentDayDate]?.[r.id] !== undefined;
+      if (!isSubMatForcedVisible(r, m.auditStatus, m.isConfirmedOnTargetDay, isManual, hasStaged)) {
+        cnt += 1;
+      }
+    });
+    return cnt;
+  }, [
+    rows,
+    effectiveShowSubMaterials,
+    warehouseFilter,
+    keyword,
+    showDormant,
+    getRowMetrics,
+    dayIdx,
+    stagedOrders,
+    overrides,
+    currentDayDate,
+    isSubMatForcedVisible,
+  ]);
+
   // 요일 탭별 통계 (해당 요일 자동 분할량 기준)
   const dayStats = useMemo(() => {
     return DAY_CHARS.map((_, d) => {
@@ -1738,6 +1797,14 @@ export const MatOrderDayView: React.FC = () => {
           return;
         }
         const m = getRowMetrics(r, d);
+        const isManual = overrides[weekDates[d] || currentDayDate]?.[r.id] !== undefined;
+        if (
+          !effectiveShowSubMaterials &&
+          isSubMaterialRow(r) &&
+          !isSubMatForcedVisible(r, m.auditStatus, m.isConfirmedOnTargetDay, isManual, false)
+        ) {
+          return;
+        }
         if (m.dayQty > 0) {
           items += 1;
           boxes += m.dayQty;
@@ -1746,7 +1813,20 @@ export const MatOrderDayView: React.FC = () => {
       });
       return { items, boxes, amt };
     });
-  }, [rows, showDormant, supplierFilter, warehouseFilter, patternFilter, keyword, getRowMetrics]);
+  }, [
+    rows,
+    showDormant,
+    supplierFilter,
+    warehouseFilter,
+    patternFilter,
+    keyword,
+    getRowMetrics,
+    overrides,
+    weekDates,
+    currentDayDate,
+    effectiveShowSubMaterials,
+    isSubMatForcedVisible,
+  ]);
 
   // 타 요일 납품 등으로 오늘 배정이 0이지만 재고가 매우 부족(1.5일 미만)한 품목 감지 (비수주 휴면 품목 제외)
   const offScheduleUrgentItems = useMemo(() => {
@@ -1785,6 +1865,14 @@ export const MatOrderDayView: React.FC = () => {
           return null;
         }
         const m = getRowMetrics(r, dayIdx);
+        // 부자재 재고조사(화·일) 연동: 일요일 18:00 ~ 수요일 외에는 비긴급 부자재 기본 숨김
+        if (!effectiveShowSubMaterials && isSubMaterialRow(r)) {
+          const hasStaged = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id).length > 0;
+          const isManual = overrides[currentDayDate]?.[r.id] !== undefined;
+          if (!isSubMatForcedVisible(r, m.auditStatus, m.isConfirmedOnTargetDay, isManual, hasStaged)) {
+            return null;
+          }
+        }
         if (
           showOnlySurveyCanonical &&
           !keyword.trim() &&
@@ -1865,6 +1953,11 @@ export const MatOrderDayView: React.FC = () => {
     getRowMetrics,
     showOnlyOrderable,
     showOnlySurveyCanonical,
+    effectiveShowSubMaterials,
+    isSubMatForcedVisible,
+    stagedOrders,
+    overrides,
+    currentDayDate,
     showOnlyUrgentUnallocated,
     sortMode,
     nowKstMinutes,
@@ -2235,6 +2328,13 @@ export const MatOrderDayView: React.FC = () => {
         if (kw && !r.name.toLowerCase().includes(kw) && !r.supplier.toLowerCase().includes(kw)) return;
 
         const plan = computeRowAutoPlan(r, dayIdx, mode);
+        if (
+          !effectiveShowSubMaterials &&
+          isSubMaterialRow(r) &&
+          !isSubMatForcedVisible(r, plan.auditStatus, plan.isConfirmedOnTargetDay, false, false)
+        ) {
+          return;
+        }
         if (urgencyFilter === 'critical' && plan.auditStatus !== 'critical') return;
         if (urgencyFilter === 'warning' && plan.auditStatus !== 'warning') return;
         if (urgencyFilter === 'pending' && !(Number(r.pendingBoxes || 0) > 0)) return;
@@ -2258,7 +2358,6 @@ export const MatOrderDayView: React.FC = () => {
     };
 
     return {
-      twoDay: calcMode('twoDay'),
       tight: calcMode('tight'),
       standard: calcMode('standard'),
       safety: calcMode('safety'),
@@ -2274,6 +2373,8 @@ export const MatOrderDayView: React.FC = () => {
     showOnlyUrgentUnallocated,
     dayIdx,
     computeRowAutoPlan,
+    effectiveShowSubMaterials,
+    isSubMatForcedVisible,
   ]);
 
   // ── 발주 담기(장바구니) 요약·그룹 계산 ──
@@ -3514,9 +3615,7 @@ export const MatOrderDayView: React.FC = () => {
         .replace(/"/g, '&quot;');
 
     const strategyLabel =
-      strategyMode === 'twoDay'
-        ? '2일치(전품목)'
-        : strategyMode === 'tight'
+      strategyMode === 'tight'
         ? '타이트(슬림)'
         : strategyMode === 'safety'
         ? '안전(여유)'
@@ -3790,9 +3889,7 @@ export const MatOrderDayView: React.FC = () => {
 
     const baseYmd = currentDayDate || kstToday();
     const strategyLabel =
-      strategyMode === 'twoDay'
-        ? '2일치(전품목)'
-        : strategyMode === 'tight'
+      strategyMode === 'tight'
         ? '타이트(슬림)'
         : strategyMode === 'safety'
         ? '안전(여유)'
@@ -4766,14 +4863,6 @@ export const MatOrderDayView: React.FC = () => {
                   {(
                     [
                       {
-                        mode: 'twoDay' as const,
-                        label: '2일치',
-                        activeClass: 'bg-slate-900 text-white shadow-2xs',
-                        subActiveClass: 'text-slate-300',
-                        title: `전 품목 2일치 목표재고 모드 (${DAY_CHARS[dayIdx]}요일 자동기준: ${strategyPreview.twoDay.boxes.toLocaleString()}b / ₩${strategyPreview.twoDay.amt.toLocaleString()})`,
-                        info: strategyPreview.twoDay,
-                      },
-                      {
                         mode: 'tight' as const,
                         label: '타이트',
                         activeClass: 'bg-slate-900 text-white shadow-2xs',
@@ -4833,7 +4922,7 @@ export const MatOrderDayView: React.FC = () => {
                   title={
                     strategyMode === 'tight'
                       ? '타이트 모드에서는 실측 감모·로스 버퍼가 적용되지 않습니다 (0%).'
-                      : '실측 2일 누적 소진량 대비 창고별 차등 버퍼 자동 반영 중 · 냉동 +20% / 냉장1 +20% / 냉장2 +15% / 상온 +10% / 부자재 +5%'
+                      : '실측 7일 누적 소진량 대비 창고별 차등 버퍼 자동 반영 중 · 냉동 +25% / 냉장1 +20% / 냉장2 +15% / 상온 +15% / 부자재 +10%'
                   }
                 >
                   <span
@@ -4841,7 +4930,7 @@ export const MatOrderDayView: React.FC = () => {
                       strategyMode === 'tight' ? 'bg-slate-400' : 'bg-emerald-500'
                     }`}
                   />
-                  <span>{strategyMode === 'tight' ? '버퍼 OFF' : '버퍼 +5~20%'}</span>
+                  <span>{strategyMode === 'tight' ? '버퍼 OFF' : '버퍼 +10~25%'}</span>
                 </span>
 
                 {dayTotals.manualOverrideCount > 0 ? (
@@ -4854,7 +4943,6 @@ export const MatOrderDayView: React.FC = () => {
                     <span>고정 {dayTotals.manualOverrideCount}건 · 해제</span>
                   </button>
                 ) : confirmedPoList.length > 0 &&
-                  strategyPreview.twoDay.boxes === 0 &&
                   strategyPreview.tight.boxes === 0 &&
                   strategyPreview.standard.boxes === 0 &&
                   strategyPreview.safety.boxes === 0 ? (
@@ -5197,6 +5285,39 @@ export const MatOrderDayView: React.FC = () => {
 
                     {/* 우측: 오늘발주만 + 분할입고 드로어 토글 + 상세필터 토글 + 발행전표 */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSubMatVisibility((prev) =>
+                            prev === 'auto'
+                              ? inSubMatWindow
+                                ? 'hide'
+                                : 'show'
+                              : prev === 'show'
+                              ? 'hide'
+                              : 'auto'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[12px] font-bold transition cursor-pointer border whitespace-nowrap ${
+                          effectiveShowSubMaterials
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                        }`}
+                        title={
+                          inSubMatWindow
+                            ? '부자재 정규 발주 기간(일요일 18시~수요일)입니다. 클릭하여 부자재를 숨기거나 자동 모드로 복귀할 수 있습니다.'
+                            : '부자재는 화·일요일 재고조사 기준 일요일 18시~수요일에만 기본 노출됩니다. 클릭하여 전체 부자재를 즉시 표시해 수동 발주할 수 있습니다. (결품초임박·기발주·검색은 항상 표시)'
+                        }
+                      >
+                        <span>
+                          {effectiveShowSubMaterials
+                            ? subMatVisibility === 'show'
+                              ? '부자재 수동표시'
+                              : '부자재 노출중'
+                            : `부자재 숨김${hiddenSubMatCount > 0 ? ` (${hiddenSubMatCount})` : ''}`}
+                        </span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => setShowOnlySurveyCanonical((prev) => !prev)}
@@ -7388,9 +7509,7 @@ export const MatOrderDayView: React.FC = () => {
                                       {m.targetDays !== m.masterOrderDays && (
                                         <span className="text-indigo-600 font-bold">
                                           {' '}(기준 {formatOrderDays(m.masterOrderDays)}
-                                          {strategyMode === 'twoDay'
-                                            ? ' · 전품목 2일치 기준'
-                                            : strategyMode === 'tight' && m.minFloorDays > 0
+                                          {strategyMode === 'tight' && m.minFloorDays > 0
                                             ? ` · 하한 ${formatOrderDays(m.minFloorDays)}`
                                             : ''}
                                           )
@@ -7444,6 +7563,31 @@ export const MatOrderDayView: React.FC = () => {
                             rowSim.days[0]?.openingBags || 0,
                             (Number(r.dailyUsage) || 1) * 3
                           );
+                          const stripWeekInputs = getItemWeekSimInputs(r);
+                          const stripConfirmedDates = weekDates.filter((_, i) =>
+                            Boolean(stripWeekInputs.confirmedDayFlags[i])
+                          );
+                          const stripRollingPlan = buildRollingWeekPlan({
+                            row: r,
+                            startDate: simStartDate,
+                            minSafetyDays: 1.5,
+                            arrivalMode: 'afternoon',
+                            usageMultiplier: 1.0,
+                            weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
+                            confirmedOrderDates: stripConfirmedDates,
+                            useWarehouseBuffer: true,
+                          });
+                          const stripRollingDays = stripRollingPlan.days.filter((d) => {
+                            const isSun = d.weekday === '일';
+                            if (!isSun) return true;
+                            const wkIdx = weekDates.indexOf(d.orderDate);
+                            const hasConf =
+                              wkIdx >= 0 && (Number(stripWeekInputs.confirmedWeekBoxes[wkIdx]) || 0) > 0;
+                            const hasPlan =
+                              wkIdx >= 0 && (Number(stripWeekInputs.unconfirmedWeekBoxes[wkIdx]) || 0) > 0;
+                            return hasConf || hasPlan || d.recommendedBoxes > 0;
+                          });
+                          const stripHasSeven = stripRollingDays.length >= 7;
                           return (
                             <tr
                               className={`!border-t-0 border-l-4 border-b border-slate-200/90 transition-colors ${
@@ -7583,6 +7727,147 @@ export const MatOrderDayView: React.FC = () => {
                                         </div>
                                       );
                                     })}
+                                  </div>
+
+                                  {/* 우측 중앙: 롤링 7일 발주 미니 매트릭스 (오늘부터 6~7일 연속 진행 + 1.5일 방어 자동추천) */}
+                                  <div
+                                    onClick={() => setSimTargetRowId(r.id)}
+                                    className={`shrink-0 flex items-center h-9 xl:h-8 rounded-lg border border-slate-200/90 bg-white overflow-hidden cursor-pointer hover:border-indigo-300 hover:shadow-2xs transition-all ${
+                                      stripHasSeven ? 'w-[224px] xl:w-[252px]' : 'w-[192px] xl:w-[216px]'
+                                    }`}
+                                    title={`롤링 7일 발주 수량 (기준: 최소 1.5일치 · 방어선 ${stripRollingPlan.safetyFloorBags}${uLabel} · 추천합계 ${stripRollingPlan.totalBoxes}b)\n클릭하면 시뮬레이션 창에서 상세 확인·적용할 수 있습니다.`}
+                                  >
+                                    <div
+                                      className={`w-full h-full grid divide-x divide-slate-200/70 ${
+                                        stripHasSeven ? 'grid-cols-7' : 'grid-cols-6'
+                                      }`}
+                                    >
+                                      {stripRollingDays.map((rd, rIdx) => {
+                                        const wkIdx = weekDates.indexOf(rd.orderDate);
+                                        const isConfirmed =
+                                          rd.isConfirmed ||
+                                          (wkIdx >= 0 && Boolean(stripWeekInputs.confirmedDayFlags[wkIdx]));
+                                        const isActiveDay = rd.orderDate === currentDayDate;
+                                        const confQty =
+                                          wkIdx >= 0
+                                            ? Number(stripWeekInputs.confirmedWeekBoxes[wkIdx]) || 0
+                                            : 0;
+                                        const confLegs =
+                                          wkIdx >= 0 ? stripWeekInputs.confirmedWeekLegs[wkIdx] || [] : [];
+                                        const unconfQty =
+                                          wkIdx >= 0
+                                            ? Number(stripWeekInputs.unconfirmedWeekBoxes[wkIdx]) || 0
+                                            : 0;
+                                        const unconfLegs =
+                                          wkIdx >= 0
+                                            ? stripWeekInputs.unconfirmedWeekSplitLegs[wkIdx] || []
+                                            : [];
+                                        const isSplitUnconf = !isConfirmed && unconfLegs.length >= 2;
+                                        const recQty = rd.recommendedBoxes;
+                                        const hasPlanned = !isConfirmed && unconfQty > 0;
+                                        const hasRecOnly = !isConfirmed && !hasPlanned && recQty > 0;
+                                        const isUnderRec =
+                                          !isConfirmed && hasPlanned && recQty > unconfQty;
+
+                                        let cellBg = 'bg-slate-100/65 text-slate-300';
+                                        let topBar = '';
+                                        let valueText = '';
+                                        let valueClass = 'text-[9.5px] font-medium';
+                                        let dayLabelClass = 'text-[8.5px] font-bold opacity-80';
+                                        const arrText =
+                                          rd.isAllowedOrderDay && rd.arrivalDate
+                                            ? ` → ${rd.arrivalDate.slice(5)}(${rd.arrivalWeekday}) 입고`
+                                            : '';
+                                        let tooltip = `${rd.orderDate.slice(5)}(${rd.weekday})${arrText}`;
+
+                                        if (isConfirmed) {
+                                          if (confQty > 0) {
+                                            cellBg = 'bg-slate-800 text-white';
+                                            topBar = 'shadow-[inset_0_2px_0_0_#34d399]';
+                                            valueText = `${confQty}b`;
+                                            valueClass = 'text-[10px] font-black font-mono tabular-nums text-white';
+                                            dayLabelClass = 'text-[8.5px] font-bold text-slate-300';
+                                            const legStr =
+                                              confLegs.length > 0
+                                                ? ` (${confLegs
+                                                    .map((l) => `${l.deliveryDate ? l.deliveryDate.slice(5) : '미정'} ${l.boxes}b`)
+                                                    .join(' · ')})`
+                                                : '';
+                                            tooltip += ` · 확정 ${confQty}b${legStr}`;
+                                          } else {
+                                            cellBg = 'bg-slate-100 text-slate-400';
+                                            valueText = '확';
+                                            valueClass = 'text-[9px] font-semibold text-slate-400';
+                                            dayLabelClass = 'text-[8.5px] font-semibold text-slate-400';
+                                            tooltip += ' · 확정 (0b)';
+                                          }
+                                        } else if (isSplitUnconf) {
+                                          cellBg = 'bg-indigo-600 text-white';
+                                          topBar = 'shadow-[inset_0_2px_0_0_#a5b4fc]';
+                                          valueText = `${unconfQty}b`;
+                                          valueClass = 'text-[10px] font-black font-mono tabular-nums text-white';
+                                          dayLabelClass = 'text-[8.5px] font-bold text-indigo-200';
+                                          tooltip += ` · 분할 예정 ${unconfQty}b (${unconfLegs
+                                            .map((l) => `${l.deliveryDate.slice(5)} ${l.boxes}b`)
+                                            .join(' · ')})${recQty > 0 ? ` / 1.5일 추천 ${recQty}b` : ''}`;
+                                        } else if (hasPlanned) {
+                                          cellBg = isUnderRec
+                                            ? 'bg-amber-50 text-amber-950'
+                                            : 'bg-sky-50 text-sky-900';
+                                          topBar = isUnderRec
+                                            ? 'shadow-[inset_0_2px_0_0_#f59e0b]'
+                                            : isActiveDay
+                                            ? 'shadow-[inset_0_2px_0_0_#0284c7,inset_0_-2px_0_0_#4f46e5]'
+                                            : 'shadow-[inset_0_2px_0_0_#0ea5e9]';
+                                          valueText = `${unconfQty}b`;
+                                          valueClass = isUnderRec
+                                            ? 'text-[10px] font-black font-mono tabular-nums text-amber-900'
+                                            : 'text-[10px] font-extrabold font-mono tabular-nums text-sky-900';
+                                          dayLabelClass = isUnderRec
+                                            ? 'text-[8.5px] font-bold text-amber-700'
+                                            : 'text-[8.5px] font-bold text-sky-600';
+                                          tooltip += ` · 예정 ${unconfQty}b${
+                                            recQty > 0 ? ` (1.5일 방어 추천 ${recQty}b)` : ''
+                                          }`;
+                                        } else if (hasRecOnly) {
+                                          // 계획 0b인데 롤링 1.5일 방어 자동추천 수량이 있는 날!
+                                          cellBg = 'bg-indigo-50/85 text-indigo-900';
+                                          topBar = isActiveDay
+                                            ? 'shadow-[inset_0_2px_0_0_#6366f1,inset_0_-2px_0_0_#4338ca]'
+                                            : 'shadow-[inset_0_2px_0_0_#818cf8]';
+                                          valueText = `${recQty}b`;
+                                          valueClass = 'text-[10px] font-extrabold font-mono tabular-nums text-indigo-700';
+                                          dayLabelClass = 'text-[8.5px] font-bold text-indigo-600';
+                                          tooltip += ` · 1.5일 방어 자동추천 ${recQty}b (현재 입력 0b · 클릭하여 적용)`;
+                                        } else if (rd.isAllowedOrderDay) {
+                                          cellBg = isActiveDay ? 'bg-indigo-50/45 text-indigo-800' : 'bg-white text-slate-500';
+                                          topBar = isActiveDay ? 'shadow-[inset_0_-2px_0_0_#4f46e5]' : '';
+                                          valueText = isActiveDay ? '-' : '·';
+                                          valueClass = isActiveDay
+                                            ? 'text-[10px] font-bold text-indigo-400'
+                                            : 'text-[10px] font-bold text-slate-300';
+                                          dayLabelClass =
+                                            rIdx === 0 || isActiveDay
+                                              ? 'text-[8.5px] font-extrabold text-indigo-700'
+                                              : 'text-[8.5px] font-semibold text-slate-500';
+                                          tooltip += ' · 발주 가능 (0b, 방어선 충족)';
+                                        } else {
+                                          topBar = isActiveDay ? 'shadow-[inset_0_-2px_0_0_#cbd5e1]' : '';
+                                          tooltip += ' · 발주 불가 요일';
+                                        }
+
+                                        return (
+                                          <div
+                                            key={`${r.id}-roll-${rd.orderDate}`}
+                                            className={`h-full flex flex-col items-center justify-center leading-none gap-[2px] select-none px-0.5 ${cellBg} ${topBar}`}
+                                            title={tooltip}
+                                          >
+                                            <span className={dayLabelClass}>{rd.weekday}</span>
+                                            <span className={valueClass}>{valueText || '\u00A0'}</span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
                                   </div>
 
                                   {/* 우측: 최저 재고 또는 즉시 보정 */}

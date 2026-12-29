@@ -1,7 +1,7 @@
 import prisma from '@/lib/prisma';
 import { kstToday } from '@/lib/kst';
 import { normName } from '@/lib/gfs/canonical';
-import { isExcludedFromOrder } from '@/lib/gfs/orderCalc';
+import { isExcludedFromOrder, parseLeadTimeDays } from '@/lib/gfs/orderCalc';
 import { getExcelSheetOrderIndex } from '@/lib/gfs/excelOrderSequence';
 import { CANONICAL_SURVEY_ITEMS, SURVEY_WAREHOUSES } from '@/lib/gfs/surveyShelfOrder';
 import { getLiveBomUsageMap, LiveBomUsageMap } from '@/lib/gfs/liveUsage';
@@ -252,7 +252,8 @@ export async function buildOrderSheet(params?: {
             receivedQty: true,
             unit: true,
             boxQty: true,
-            receiving: { select: { createdAt: true } },
+            remark: true,
+            receiving: { select: { createdAt: true, remark: true } },
           },
         }),
       ]);
@@ -263,6 +264,13 @@ export async function buildOrderSheet(params?: {
 
       for (const rd of postSnapRecDetails) {
         if (!rd.productId || !(Number(rd.receivedQty) > 0)) continue;
+        // [재고가산제외] 전표는 원래 실재고에 가산하지 않은 전표이므로 스냅샷 덮어쓰기 보정에서 제외 (이중계상 방지)
+        if (
+          String(rd.remark || '').includes('[재고가산제외]') ||
+          String(rd.receiving?.remark || '').includes('[재고가산제외]')
+        ) {
+          continue;
+        }
         const createdAtMs = rd.receiving?.createdAt ? new Date(rd.receiving.createdAt).getTime() : 0;
         if (!createdAtMs) continue;
         const arr = postSnapReceivingsByProductId.get(rd.productId) || [];
@@ -548,8 +556,7 @@ export async function buildOrderSheet(params?: {
       orderCycle: p.orderCycle || (p.partner?.leadTime ? `D+${p.partner.leadTime}` : ''),
       leadDays: (() => {
         const cycle = p.orderCycle || (p.partner?.leadTime ? `D+${p.partner.leadTime}` : '');
-        const m = cycle.match(/(\d+)/);
-        if (m) return Number(m[1]) || 1;
+        if (cycle) return parseLeadTimeDays(cycle);
         return p.partner?.leadTime || 1;
       })(),
       consumedSinceSnap:

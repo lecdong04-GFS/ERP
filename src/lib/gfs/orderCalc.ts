@@ -3,7 +3,7 @@ import { isTerminalProductStatus } from '@/lib/gfs/productStatus';
 
 export { normalizeDateYmd, pickLatestValidPrice };
 
-export type StrategyMode = 'tight' | 'standard' | 'safety' | 'twoDay';
+export type StrategyMode = 'tight' | 'standard' | 'safety';
 
 /** 발주주기 문자열(예: 'D+2', 'D+2/1', 'D-2')에서 리드타임 일수 파싱 */
 export function parseLeadTimeDays(orderCycle?: string): number {
@@ -76,28 +76,27 @@ export function calcExpectedDeliveryInfo(params: {
 }
 
 /**
- * 창고별 실측 기반 차등 로스·감모 버퍼율 (2026-12-21~23 2일 누적 실사 대비 편차 기준)
- * - 냉동: +20% (해동·감모, 중앙값 +21.8%)
- * - 냉장1: +20% (신선 원물·두부류, 중앙값 +15.0%)
- * - 냉장2: +15% (소스류, 2일 누적 74% 방어)
- * - 상온: +10% (건식·캔·양념류, 2일 누적 중앙값 +3.4%)
- * - 부자재/기타: +5%
+ * 창고별 실측 기반 차등 로스·감모 버퍼율 (2026-12-08~29 7일 실사 누적 편차 기준 · 균형형)
+ * - 냉동: +25% (해동·감모, 7일 누적 중앙값 118.9% · 최근 123~128%)
+ * - 냉장1: +20% (신선 원물·두부류, 중앙값 103.6%)
+ * - 냉장2: +15% (소스류, 중앙값 101.7%)
+ * - 상온: +15% (건식·캔·양념류, 벌크 선출고 변동 대응)
+ * - 부자재/기타: +10% (화·일 주 2회 조사 공백기 방어)
  */
 export function getWarehouseBufferRate(warehouse?: string | null): number {
   const wh = String(warehouse || '').trim();
-  if (wh.includes('냉동')) return 1.2;
+  if (wh.includes('냉동')) return 1.25;
   if (wh.includes('냉장1')) return 1.2;
   if (wh.includes('냉장2')) return 1.15;
   if (wh.includes('냉장')) return 1.15;
-  if (wh.includes('상온')) return 1.1;
-  return 1.05;
+  if (wh.includes('상온')) return 1.15;
+  return 1.1;
 }
 
 /**
- * 발주 전략 모드(2일치/타이트/표준/안전)별 적용 발주일수 및 창고별 로스 버퍼 산출
+ * 발주 전략 모드(타이트/표준/안전)별 적용 발주일수 및 창고별 로스 버퍼 산출
  * - 365일 가동(토·일 포함 매일 소진) 기준: orderDowMon0 전달 시 오늘 발주분이 다음 발주 입고일 전날까지 버텨야 하는
  *   실제 달력 일수(calendarCoverageDays)를 하한으로 자동 보장 (예: 목요일 발주 → 월요일 입고)
- * - 2일치: 전 활성 품목 2일 목표재고 + 창고별 차등 버퍼
  * - 표준: max(마스터 발주일수, 365일 기준 실제 커버 일수) + 창고별 차등 버퍼 (기본 실사용 보정)
  * - 타이트: 리드타임·납품주기·365일 커버 일수 하한선 유지, 버퍼 미적용(0%)
  * - 안전: 기준 일수 +1.0일 + 창고별 차등 버퍼 (0일 미설정 품목은 0 유지)
@@ -119,16 +118,6 @@ export function calcStrategyOrderDays(params: {
   calendarCoverageDays: number;
   isSingleOrderCoverage: boolean;
 } {
-  if (params.strategyMode === 'twoDay') {
-    return {
-      effectiveDays: 2,
-      lossRate: getWarehouseBufferRate(params.warehouse),
-      minFloorDays: 2,
-      calendarCoverageDays: 0,
-      isSingleOrderCoverage: true,
-    };
-  }
-
   const master = Number(params.masterOrderDays) || 0;
   if (master <= 0) {
     return {
@@ -568,7 +557,8 @@ export function getExpectedArrivalSchedule(params: {
     params.orderCycle,
     leadDays
   );
-  const monIdx = (new Date(`${baseYmd}T00:00:00+09:00`).getDay() + 6) % 7;
+  const [y, m, d] = baseYmd.split('-').map(Number);
+  const monIdx = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
   let shiftDays = 0;
   if (allowedOrderDays.some(Boolean) && !allowedOrderDays[monIdx]) {
     for (let offset = 1; offset <= 7; offset++) {
@@ -792,10 +782,19 @@ export function splitWeek(
   }
 
   // 5. 365일 가동 기준 당일 최소 결품 방어선(다음 발주 입고일 전날까지 부족분) 보장
+  //    ★ 총합 불변(sum(out) === finalBoxes): 당일 수량을 끌어올린 만큼 뒤쪽 요일부터 정확히 차감하여 중복발주 방지
   if (options?.minDayCoverage && options.minDayCoverage.boxes > 0) {
     const { dow, boxes } = options.minDayCoverage;
     if (eligible[dow] && boxes > out[dow]) {
-      out[dow] = Math.min(finalBoxes, boxes);
+      const targetDow = Math.min(finalBoxes, boxes);
+      let needReduce = targetDow - out[dow];
+      out[dow] = targetDow;
+      for (let i = out.length - 1; i >= 0 && needReduce > 0; i--) {
+        if (i === dow || out[i] <= 0) continue;
+        const take = Math.min(out[i], needReduce);
+        out[i] -= take;
+        needReduce -= take;
+      }
     }
   }
 
@@ -942,4 +941,27 @@ export function isExcludedOrderMaterial(
   const discDate = product.discontinuedDate ? normalizeDateYmd(product.discontinuedDate) : '';
   if (discDate && checkDate >= discDate) return true;
   return false;
+}
+
+/**
+ * 부자재 품목 여부 판별 (보관창고 또는 품목구분 기준 '부자재')
+ */
+export function isSubMaterialRow(row: { warehouse?: string | null; category?: string | null }): boolean {
+  const wh = String(row.warehouse || '').trim();
+  const cat = String(row.category || '').trim();
+  return wh.includes('부자재') || cat.includes('부자재');
+}
+
+/**
+ * 부자재 재고조사(화·일요일) 연동 발주 기본 노출 시간대 판별 (KST 기준)
+ * - 일요일 저녁(18:00 이후) ~ 수요일(23:59): 기본 표시
+ * - 목요일 ~ 일요일 낮(17:59): 기본 숨김 (단, 검색·창고선택·긴급결품·기발주·당일확정·수동토글 시 즉시 표시)
+ */
+export function isSubMaterialOrderWindowKst(nowDate?: Date): boolean {
+  const base = nowDate ?? new Date();
+  const kst = new Date(base.getTime() + 9 * 3600 * 1000);
+  const dow = kst.getUTCDay(); // 0=일, 1=월, 2=화, 3=수, 4=목, 5=금, 6=토
+  const hour = kst.getUTCHours();
+  if (dow === 0) return hour >= 18;
+  return dow >= 1 && dow <= 3;
 }
