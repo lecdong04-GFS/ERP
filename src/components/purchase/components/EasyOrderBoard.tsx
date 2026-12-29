@@ -20,6 +20,7 @@ import type { BriefingRowSource } from '@/components/purchase/modals/ExpectedOrd
 import {
   addDaysYmd,
   calcExpectedDeliveryInfo,
+  formatLeadCycleLabel,
   getScheduledExclusion,
   getWeekdayCharYmd,
   type SheetRowInput,
@@ -815,6 +816,22 @@ export const EasyOrderBoard: React.FC<EasyOrderBoardProps> = ({
                                 >
                                   {r.name}
                                 </button>
+                                {(() => {
+                                  const cycleLabel = formatLeadCycleLabel(r.orderCycle, r.leadDays);
+                                  const isMultiDay = Number(r.leadDays) >= 2 || /D-[2-9]|D-1\d/i.test(cycleLabel);
+                                  return (
+                                    <span
+                                      className={`text-[10.5px] font-black px-1.5 py-0.2 rounded border tabular-nums ${
+                                        isMultiDay
+                                          ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                      }`}
+                                      title={`발주 리드타임: ${cycleLabel}`}
+                                    >
+                                      {cycleLabel}
+                                    </span>
+                                  );
+                                })()}
                                 {co && (
                                   <button
                                     type="button"

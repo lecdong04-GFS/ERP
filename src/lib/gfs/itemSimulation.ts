@@ -90,6 +90,12 @@ function toPoBoxes(po: PendingPoDetail, packUnit: number): number {
   return remain / pack;
 }
 
+export interface PlannedSplitLeg {
+  orderDate: string;
+  deliveryDate: string;
+  boxes: number;
+}
+
 export interface SimulateItemParams {
   row: SheetRowInput;
   startDate: string;
@@ -98,6 +104,8 @@ export interface SimulateItemParams {
   unconfirmedWeekBoxes: number[];
   /** 월(0)~일(6) 기확정 여부 */
   confirmedDayFlags?: boolean[];
+  /** 미확정 분할발주 레그(일자·납기별 수량) — 있으면 기본 리드타임 대신 각 납기일로 입고 배치 */
+  plannedSplitLegs?: PlannedSplitLeg[];
   arrivalMode?: SimulationArrivalMode;
   usageMultiplier?: number;
   weekdayFactors?: number[];
@@ -280,6 +288,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     weekDates,
     unconfirmedWeekBoxes,
     confirmedDayFlags = [],
+    plannedSplitLegs = [],
     arrivalMode = 'afternoon',
     usageMultiplier = 1.0,
     weekdayFactors,
@@ -316,6 +325,16 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     poMap.set(effDate, (poMap.get(effDate) || 0) + boxes);
   }
 
+  const splitLegsByOrderDate = new Map<string, PlannedSplitLeg[]>();
+  for (const leg of plannedSplitLegs) {
+    const od = normalizeDateYmd(leg.orderDate);
+    const dd = normalizeDateYmd(leg.deliveryDate);
+    const bx = Math.max(0, Number(leg.boxes) || 0);
+    if (!od || !dd || bx <= 0) continue;
+    if (!splitLegsByOrderDate.has(od)) splitLegsByOrderDate.set(od, []);
+    splitLegsByOrderDate.get(od)!.push({ orderDate: od, deliveryDate: dd, boxes: bx });
+  }
+
   const plannedMap = new Map<string, number>();
   let earliestPossibleArrivalDate: string | null = null;
   let earliestOrderIdx = -1;
@@ -329,6 +348,13 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     if (isAllowed && !isConfirmed && earliestOrderIdx < 0) {
       earliestOrderIdx = i;
       earliestPossibleArrivalDate = resolveOrderArrivalDate(orderDate, leadDays, arrivalMask);
+    }
+    const dayLegs = !isConfirmed ? splitLegsByOrderDate.get(orderDate) : undefined;
+    if (dayLegs && dayLegs.length > 0) {
+      for (const leg of dayLegs) {
+        plannedMap.set(leg.deliveryDate, (plannedMap.get(leg.deliveryDate) || 0) + leg.boxes);
+      }
+      continue;
     }
     const boxes = Math.max(0, Number(unconfirmedWeekBoxes[i]) || 0);
     if (boxes > 0) {

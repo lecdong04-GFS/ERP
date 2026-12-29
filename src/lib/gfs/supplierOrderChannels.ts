@@ -60,7 +60,7 @@ const SUPPLIER_CHANNEL_RULES: ChannelRule[] = [
   { keywords: ['부림'], info: { channel: '카톡', deadline: '13:00', deadlineHour: 13 } },
   { keywords: ['평화영농', '평화'], info: { channel: '카톡', deadline: '13:00', deadlineHour: 13 } },
   { keywords: ['사조오양'], info: { channel: '통합구매', deadline: '13:00', deadlineHour: 13 } },
-  { keywords: ['다미푸드텍'], info: { channel: '이메일', deadline: '13:00', deadlineHour: 13 } },
+  { keywords: ['다미푸드텍', '다미푸드택'], info: { channel: '카톡', deadline: '13:00', deadlineHour: 13 } },
   { keywords: ['청학'], info: { channel: '통합구매', deadline: '13:00', deadlineHour: 13 } },
   { keywords: ['푸른원'], info: { channel: '통합구매', deadline: '13:00', deadlineHour: 13 } },
   { keywords: ['농심태경'], info: { channel: '통합구매', deadline: '13:00', deadlineHour: 13 } },

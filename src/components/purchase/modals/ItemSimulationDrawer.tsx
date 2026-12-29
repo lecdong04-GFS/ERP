@@ -22,6 +22,7 @@ import {
   SheetRowInput,
 } from '@/lib/gfs/orderCalc';
 import {
+  PlannedSplitLeg,
   resolveOrderArrivalDate,
   resolveSimOpeningBags,
   SimulationArrivalMode,
@@ -59,6 +60,14 @@ interface ItemSimulationDrawerProps {
   unconfirmedWeekBoxes: number[];
   /** 월(0)~일(6) 기확정 여부 */
   confirmedDayFlags: boolean[];
+  /** 미확정 분할발주 레그 (납기일별 개별 반영) */
+  plannedSplitLegs?: PlannedSplitLeg[];
+  /** 월(0)~일(6) 미확정 분할 내역 (카드 하단 표시용) */
+  unconfirmedWeekSplitLegs?: Array<Array<{ deliveryDate: string; boxes: number }>>;
+  /** 월(0)~일(6) 기확정 PO 발주 수량 합계 */
+  confirmedWeekBoxes?: number[];
+  /** 월(0)~일(6) 기확정 PO 납기별 내역 */
+  confirmedWeekLegs?: Array<Array<{ deliveryDate: string; boxes: number }>>;
   weekdayFactors?: number[];
   weekdayNote?: string;
   /** 메인 발주표에서 계산된 추천 수량 근거 정보 */
@@ -75,6 +84,10 @@ export function ItemSimulationDrawer({
   weekDates,
   unconfirmedWeekBoxes,
   confirmedDayFlags,
+  plannedSplitLegs = [],
+  unconfirmedWeekSplitLegs = [],
+  confirmedWeekBoxes = [],
+  confirmedWeekLegs = [],
   weekdayFactors,
   weekdayNote,
   formulaInfo,
@@ -93,6 +106,7 @@ export function ItemSimulationDrawer({
       weekDates,
       unconfirmedWeekBoxes,
       confirmedDayFlags,
+      plannedSplitLegs,
       arrivalMode,
       usageMultiplier,
       weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
@@ -105,6 +119,7 @@ export function ItemSimulationDrawer({
     weekDates,
     unconfirmedWeekBoxes,
     confirmedDayFlags,
+    plannedSplitLegs,
     arrivalMode,
     usageMultiplier,
     useWeekdayPattern,
@@ -209,7 +224,10 @@ export function ItemSimulationDrawer({
   const activeDayConfirmed = Boolean(confirmedDayFlags[activeDayIdx]);
   const activeDayAllowed = Boolean(allowedOrderDays[activeDayIdx]);
   const activeDayBoxes = Number(unconfirmedWeekBoxes[activeDayIdx]) || 0;
-  const canEditActiveDay = !activeDayConfirmed && activeDayAllowed && activeDayDate >= startDate;
+  const activeDaySplitLegs = unconfirmedWeekSplitLegs[activeDayIdx] || [];
+  const activeDayIsSplit = !activeDayConfirmed && activeDaySplitLegs.length >= 2;
+  const canEditActiveDay =
+    !activeDayConfirmed && !activeDayIsSplit && activeDayAllowed && activeDayDate >= startDate;
 
   const dailyUsage = Math.round((Number(row.dailyUsage) || 0) * 10) / 10;
   const effectiveTargetDays =
@@ -380,6 +398,8 @@ export function ItemSimulationDrawer({
                 <div className="text-[12.5px] text-slate-500">
                   {activeDayConfirmed
                     ? '이미 확정된 요일입니다'
+                    : activeDayIsSplit
+                    ? '분할발주 적용 중 — 수정은 메인 표의 [분할] 버튼에서 진행하세요'
                     : !activeDayAllowed
                     ? '오늘 발주 가능 요일이 아닙니다'
                     : '조절하면 아래 10일 표가 바로 바뀝니다'}
@@ -429,6 +449,20 @@ export function ItemSimulationDrawer({
                       </button>
                     )}
                   </>
+                ) : activeDayIsSplit ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-[13px] font-bold text-white tabular-nums">
+                      분할 합계 {activeDayBoxes}b
+                    </span>
+                    {activeDaySplitLegs.map((leg, idx) => (
+                      <span
+                        key={`${leg.deliveryDate}-${idx}`}
+                        className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[12px] font-bold text-indigo-800 tabular-nums"
+                      >
+                        {leg.deliveryDate.slice(5)} · {leg.boxes}b
+                      </span>
+                    ))}
+                  </div>
                 ) : (
                   <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-[13px] font-semibold text-slate-600">
                     {activeDayConfirmed ? '기확정 완료' : '비발주 요일'}
@@ -687,7 +721,9 @@ export function ItemSimulationDrawer({
               <span className="text-[13.5px] font-bold text-slate-900">
                 이번 주 요일별 발주 수량 (박스)
               </span>
-              <span className="text-[12px] text-slate-500">기확정 요일은 기발주 PO에 포함됨</span>
+              <span className="text-[12px] text-slate-500">
+                분할발주는 합계와 납기별 수량이 함께 표시됩니다
+              </span>
             </div>
             <div className="grid grid-cols-7 gap-1.5">
               {weekDates.map((dStr, i) => {
@@ -695,6 +731,11 @@ export function ItemSimulationDrawer({
                 const isConfirmed = Boolean(confirmedDayFlags[i]);
                 const isAllowed = Boolean(allowedOrderDays[i]);
                 const val = Number(unconfirmedWeekBoxes[i]) || 0;
+                const splitLegs = unconfirmedWeekSplitLegs[i] || [];
+                const isSplitUnconfirmed = !isConfirmed && splitLegs.length >= 2;
+                const hasCustomSingleLeg = !isConfirmed && splitLegs.length === 1;
+                const confirmedTotal = Number(confirmedWeekBoxes[i]) || 0;
+                const confirmedLegs = confirmedWeekLegs[i] || [];
                 const disabled = isPast || isConfirmed || !isAllowed;
 
                 return (
@@ -703,6 +744,8 @@ export function ItemSimulationDrawer({
                     className={`rounded-lg border p-1.5 text-center ${
                       isConfirmed
                         ? 'border-slate-200 bg-slate-100'
+                        : isSplitUnconfirmed
+                        ? 'border-indigo-300 bg-indigo-50/40'
                         : i === activeDayIdx
                         ? 'border-slate-900 bg-white'
                         : disabled
@@ -714,19 +757,66 @@ export function ItemSimulationDrawer({
                       {DAY_LABELS[i]}({dStr.slice(8)})
                     </div>
                     {isConfirmed ? (
-                      <div className="mt-1 py-1 text-[12px] font-semibold text-slate-500">확정</div>
+                      <div className="mt-1">
+                        <div className="py-0.5 text-[12px] font-bold text-slate-700 tabular-nums">
+                          확정{confirmedTotal > 0 ? ` ${confirmedTotal}b` : ''}
+                        </div>
+                        {confirmedLegs.length > 0 && (
+                          <div className="mt-0.5 space-y-0.5">
+                            {confirmedLegs.map((leg, idx) => (
+                              <div
+                                key={`${leg.deliveryDate || 'na'}-${idx}`}
+                                className="rounded bg-white/90 border border-slate-200 px-1 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums leading-tight"
+                                title={`입고예정일 ${leg.deliveryDate || '미정'}`}
+                              >
+                                {leg.deliveryDate ? leg.deliveryDate.slice(5) : '미정'} · {leg.boxes}b
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : isSplitUnconfirmed ? (
+                      <div
+                        className="mt-1"
+                        title="분할발주 합계입니다. 날짜별 수량은 메인 표의 [분할] 버튼에서 수정하세요."
+                      >
+                        <div className="inline-flex items-center gap-0.5 rounded-md bg-indigo-600 px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
+                          분할 {val}b
+                        </div>
+                        <div className="mt-1 space-y-0.5">
+                          {splitLegs.map((leg, idx) => (
+                            <div
+                              key={`${leg.deliveryDate}-${idx}`}
+                              className="rounded bg-white border border-indigo-200 px-1 py-0.5 text-[10px] font-bold text-indigo-800 tabular-nums leading-tight"
+                              title={`입고예정일 ${leg.deliveryDate}`}
+                            >
+                              {leg.deliveryDate.slice(5)} · {leg.boxes}b
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     ) : (
-                      <input
-                        type="number"
-                        min={0}
-                        disabled={disabled}
-                        value={val}
-                        onChange={(e) => {
-                          const n = Math.max(0, Math.round(Number(e.target.value) || 0));
-                          onApplyDayBoxes(dStr, row.id, n);
-                        }}
-                        className="mt-1 w-full rounded-md border border-slate-300 px-1 py-1 text-center text-[14px] font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
-                      />
+                      <>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={disabled}
+                          value={val}
+                          onChange={(e) => {
+                            const n = Math.max(0, Math.round(Number(e.target.value) || 0));
+                            onApplyDayBoxes(dStr, row.id, n);
+                          }}
+                          className="mt-1 w-full rounded-md border border-slate-300 px-1 py-1 text-center text-[14px] font-bold text-slate-900 tabular-nums focus:border-slate-900 focus:outline-none disabled:bg-slate-100"
+                        />
+                        {hasCustomSingleLeg && splitLegs[0].deliveryDate && (
+                          <div
+                            className="mt-1 rounded bg-slate-50 border border-slate-200 px-1 py-0.5 text-[10px] font-semibold text-slate-600 tabular-nums leading-tight"
+                            title={`지정 입고일 ${splitLegs[0].deliveryDate}`}
+                          >
+                            입고 {splitLegs[0].deliveryDate.slice(5)}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 );

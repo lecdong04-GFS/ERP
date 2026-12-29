@@ -120,6 +120,7 @@ import {
   DAY_CHARS,
   WEEKDAY_DEMAND_FACTORS,
   addDaysYmd,
+  normalizeDateYmd,
   getWeekdayCharYmd,
   calcRow,
   splitWeek,
@@ -131,6 +132,7 @@ import {
   parseLeadTimeDays,
   getOrderAllowedDays,
   getDisplayUnit,
+  formatLeadCycleLabel,
   type SheetRowInput,
   type StrategyMode,
 } from '@/lib/gfs/orderCalc';
@@ -1395,12 +1397,13 @@ export const MatOrderDayView: React.FC = () => {
   const getRowMetrics = useCallback(
     (r: SheetRow, targetDayIdx: number) => {
       const plan = computeRowAutoPlan(r, targetDayIdx, strategyMode);
-      const stagedEntry = stagedOrders[makeStagedKey(plan.targetDayDate, r.id)];
+      const stagedList = getStagedEntriesForRow(stagedOrders, plan.targetDayDate, r.id);
+      const stagedTotalQty = stagedList.reduce((sum, e) => sum + (Number(e.qty) || 0), 0);
       const override = plan.isPastScheduledDeletion ? 0 : overrides[plan.targetDayDate]?.[r.id];
       const dayQty = plan.isPastScheduledDeletion
         ? 0
-        : stagedEntry !== undefined
-        ? stagedEntry.qty
+        : stagedList.length > 0
+        ? stagedTotalQty
         : override !== undefined
         ? override
         : plan.autoDayQty;
@@ -1424,15 +1427,84 @@ export const MatOrderDayView: React.FC = () => {
     (r: SheetRow) => {
       const plan = computeRowAutoPlan(r, dayIdx, strategyMode);
       const confirmedDayFlags = weekDates.map((dStr) => Boolean(getRowDayConfirmStatus(dStr, r)));
+      const plannedSplitLegs: Array<{ orderDate: string; deliveryDate: string; boxes: number }> = [];
+      const unconfirmedWeekSplitLegs: Array<Array<{ deliveryDate: string; boxes: number }>> = [];
+      const confirmedWeekBoxes: number[] = [];
+      const confirmedWeekLegs: Array<Array<{ deliveryDate: string; boxes: number }>> = [];
+      const pack = Math.max(1, Number(r.packUnit) || 1);
+
       const unconfirmedWeekBoxes = weekDates.map((dStr, i) => {
-        if (dStr < simStartDate || confirmedDayFlags[i]) return 0;
-        const stagedEntry = stagedOrders[makeStagedKey(dStr, r.id)];
-        if (stagedEntry !== undefined) return Math.max(0, Number(stagedEntry.qty) || 0);
+        // 기확정 요일별 PO 수량 및 납기 분리 내역 집계 (시뮬레이션 하단 카드 표시용)
+        const poLegMap = new Map<string, number>();
+        let poDayTotal = 0;
+        for (const po of r.pendingDetails || []) {
+          if (po.orderDate !== dStr) continue;
+          const u = String(po.unit || '').trim().toLowerCase();
+          const rawQty = Math.max(0, Number(po.orderQty) || Number(po.remainQty) || 0);
+          const bx =
+            u === 'box' || u === '박스' || u === 'bx' || u === 'ctn' || u === ''
+              ? rawQty
+              : Math.round((rawQty / pack) * 10) / 10;
+          if (bx <= 0) continue;
+          poDayTotal += bx;
+          const deliv = normalizeDateYmd(po.deliveryDate) || '';
+          poLegMap.set(deliv, Math.round(((poLegMap.get(deliv) || 0) + bx) * 10) / 10);
+        }
+        confirmedWeekBoxes.push(Math.round(poDayTotal * 10) / 10);
+        confirmedWeekLegs.push(
+          Array.from(poLegMap.entries())
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([deliveryDate, boxes]) => ({ deliveryDate, boxes }))
+        );
+
+        if (dStr < simStartDate || confirmedDayFlags[i]) {
+          unconfirmedWeekSplitLegs.push([]);
+          return 0;
+        }
+        const stagedList = getStagedEntriesForRow(stagedOrders, dStr, r.id);
+        if (stagedList.length > 0) {
+          const total = stagedList.reduce((sum, e) => sum + Math.max(0, Number(e.qty) || 0), 0);
+          const hasSplitOrCustom =
+            stagedList.length >= 2 || stagedList.some((e) => Boolean(e.deliveryDate));
+          if (hasSplitOrCustom) {
+            const legMap = new Map<string, number>();
+            for (const e of stagedList) {
+              const bx = Math.max(0, Number(e.qty) || 0);
+              if (bx <= 0) continue;
+              const deliv = normalizeDateYmd(e.deliveryDate || '') || '';
+              if (!deliv) continue;
+              legMap.set(deliv, (legMap.get(deliv) || 0) + bx);
+            }
+            const sortedLegs = Array.from(legMap.entries())
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([deliveryDate, boxes]) => ({ deliveryDate, boxes }));
+            unconfirmedWeekSplitLegs.push(sortedLegs);
+            for (const l of sortedLegs) {
+              plannedSplitLegs.push({
+                orderDate: dStr,
+                deliveryDate: l.deliveryDate,
+                boxes: l.boxes,
+              });
+            }
+          } else {
+            unconfirmedWeekSplitLegs.push([]);
+          }
+          return total;
+        }
+        unconfirmedWeekSplitLegs.push([]);
         const ov = overrides[dStr]?.[r.id];
         if (ov !== undefined) return Math.max(0, Number(ov) || 0);
         return plan.isPastScheduledDeletion ? 0 : Math.max(0, Number(plan.week[i]) || 0);
       });
-      return { unconfirmedWeekBoxes, confirmedDayFlags };
+
+      return {
+        unconfirmedWeekBoxes,
+        confirmedDayFlags,
+        plannedSplitLegs,
+        unconfirmedWeekSplitLegs,
+        confirmedWeekBoxes,
+        confirmedWeekLegs,
+      };
     },
     [
       computeRowAutoPlan,
@@ -1725,13 +1797,14 @@ export const MatOrderDayView: React.FC = () => {
     const entries: ShortageScanEntry[] = [];
     for (const { r } of baseDayRows) {
       if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0)) continue;
-      const { unconfirmedWeekBoxes, confirmedDayFlags } = getItemWeekSimInputs(r);
+      const { unconfirmedWeekBoxes, confirmedDayFlags, plannedSplitLegs } = getItemWeekSimInputs(r);
       const sim = simulateItemInventory({
         row: r,
         startDate: simStartDate,
         weekDates,
         unconfirmedWeekBoxes,
         confirmedDayFlags,
+        plannedSplitLegs,
         arrivalMode: 'afternoon',
         usageMultiplier: 1.0,
         weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
@@ -6347,13 +6420,29 @@ export const MatOrderDayView: React.FC = () => {
                             </div>
                           </td>
 
-                          {/* 발주요일 · 보관창고 · 입고예정 */}
+                          {/* 발주요일 · 리드타임(D-N) · 보관창고 · 입고예정 */}
                           <td className="py-1.5 px-1 text-center align-middle">
-                            {/* 1행: 발주패턴 + 보관창고 */}
+                            {/* 1행: 발주패턴 + D-1/D-2 + 보관창고 */}
                             <div className="inline-flex flex-wrap items-center justify-center gap-0.5">
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-bold border leading-tight bg-slate-100 text-slate-800 border-slate-200">
                                 {pattern}
                               </span>
+                              {(() => {
+                                const cycleLabel = formatLeadCycleLabel(r.orderCycle, r.leadDays);
+                                const isMultiDay = Number(r.leadDays) >= 2 || /D-[2-9]|D-1\d/i.test(cycleLabel);
+                                return (
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-black border leading-tight tabular-nums ${
+                                      isMultiDay
+                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    }`}
+                                    title={`발주 리드타임: ${cycleLabel} (${r.orderCycle || '거래처 기본값'})`}
+                                  >
+                                    {cycleLabel}
+                                  </span>
+                                );
+                              })()}
                               <span
                                 className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10.5px] xl:text-[11px] font-bold border leading-tight ${
                                   (r.warehouse || '').includes('냉동')
@@ -6416,8 +6505,8 @@ export const MatOrderDayView: React.FC = () => {
                                       isCustomDeliv
                                         ? `사용자 지정 입고희망일: ${activeDelivYmd}(${dow}) (기본: ${expectedInYmd}) — 클릭하여 변경`
                                         : isNextOrderDay
-                                          ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고 (${r.orderCycle || `D+${leadDays}`}) — 클릭하여 희망일 변경`
-                                          : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고 (${r.orderCycle || `D+${leadDays}`}) — 클릭하여 희망일 변경`
+                                          ? `${baseYmd}은 발주 불가 요일(${pattern}) · 다음 발주일 ${effectiveOrderYmd}(${nextOrderDow}) 발주 시 ${expectedInYmd}(${dow}) 입고 (${formatLeadCycleLabel(r.orderCycle, leadDays)}) — 클릭하여 희망일 변경`
+                                          : `${baseYmd} 발주 시 ${expectedInYmd}(${dow}) 입고 (${formatLeadCycleLabel(r.orderCycle, leadDays)}) — 클릭하여 희망일 변경`
                                     }
                                   >
                                     <span>
@@ -6425,7 +6514,7 @@ export const MatOrderDayView: React.FC = () => {
                                         ? `희망 ${shortIn}`
                                         : isNextOrderDay
                                           ? `${nextOrderDow}발주·${shortIn}`
-                                          : `${r.orderCycle || `D+${leadDays}`}·${shortIn}`}
+                                          : `${shortIn} 입고`}
                                     </span>
                                     <input
                                       type="date"
@@ -7504,7 +7593,7 @@ export const MatOrderDayView: React.FC = () => {
                                   <span>({getWeekdayCharYmd(item.expectedDeliveryDate) || '-'})</span>
                                 )}
                                 {(item.orderCycle || item.leadDays != null) && (
-                                  <span>{item.orderCycle || `D+${item.leadDays}`}</span>
+                                  <span>{formatLeadCycleLabel(item.orderCycle, item.leadDays)}</span>
                                 )}
                               </div>
                             </div>
@@ -8811,10 +8900,17 @@ export const MatOrderDayView: React.FC = () => {
         suppliers={(() => {
           if (!showBatchDispatchModal) return [];
           const bySupplier = new Map<string, BatchDispatchSupplier>();
-          baseDayRows.forEach(({ r, m }) => {
+          const visibleRowIds = new Set(baseDayRows.map(({ r }) => r.id));
+          rows.forEach((r) => {
+            const m = getRowMetrics(r, dayIdx);
             const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
             const defaultDeliveryDate = addDaysYmd(currentDayDate || orderDate, leadDays);
             const stagedEntries = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+            const isConfirmedOrStaged =
+              stagedEntries.length > 0 ||
+              (m.isConfirmedOnTargetDay && m.confirmedTodayLegs.length > 0);
+            // 화면 필터가 걸려 있어도 기확정·담김 품목은 발주서 모달에서 누락되지 않도록 항상 포함
+            if (!isConfirmedOrStaged && !visibleRowIds.has(r.id)) return;
 
             const itemPayloads: BatchDispatchSupplier['items'] = [];
             let isConfirmed = false;
@@ -8897,7 +8993,14 @@ export const MatOrderDayView: React.FC = () => {
         const simRow = simTargetRowId !== null ? rows.find((x) => x.id === simTargetRowId) || null : null;
         const simInputs = simRow
           ? getItemWeekSimInputs(simRow)
-          : { unconfirmedWeekBoxes: [0, 0, 0, 0, 0, 0, 0], confirmedDayFlags: [false, false, false, false, false, false, false] };
+          : {
+              unconfirmedWeekBoxes: [0, 0, 0, 0, 0, 0, 0],
+              confirmedDayFlags: [false, false, false, false, false, false, false],
+              plannedSplitLegs: [],
+              unconfirmedWeekSplitLegs: [[], [], [], [], [], [], []],
+              confirmedWeekBoxes: [0, 0, 0, 0, 0, 0, 0],
+              confirmedWeekLegs: [[], [], [], [], [], [], []],
+            };
         const simMetrics = simRow ? getRowMetrics(simRow, dayIdx) : null;
         return (
           <ItemSimulationDrawer
@@ -8908,6 +9011,10 @@ export const MatOrderDayView: React.FC = () => {
             weekDates={weekDates}
             unconfirmedWeekBoxes={simInputs.unconfirmedWeekBoxes}
             confirmedDayFlags={simInputs.confirmedDayFlags}
+            plannedSplitLegs={simInputs.plannedSplitLegs}
+            unconfirmedWeekSplitLegs={simInputs.unconfirmedWeekSplitLegs}
+            confirmedWeekBoxes={simInputs.confirmedWeekBoxes}
+            confirmedWeekLegs={simInputs.confirmedWeekLegs}
             weekdayFactors={liveBomMeta.weekdayFactors}
             weekdayNote={liveBomMeta.weekdayNote}
             formulaInfo={

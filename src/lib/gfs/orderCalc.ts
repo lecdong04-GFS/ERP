@@ -15,6 +15,18 @@ export function parseLeadTimeDays(orderCycle?: string): number {
   return Math.min(14, Math.max(...nums));
 }
 
+/** 리드타임/발주주기 표기를 일관된 D-N 형식으로 통일 (예: 'D+2' -> 'D-2', '' -> 'D-1') */
+export function formatLeadCycleLabel(orderCycle?: string | null, leadDays?: number | null): string {
+  const raw = String(orderCycle || '').trim().toUpperCase().replace(/\s+/g, '');
+  const m = raw.match(/^D[+-](\d+(?:\/\d+)?)$/);
+  if (m) return `D-${m[1]}`;
+  const days =
+    leadDays && Number.isFinite(leadDays) && leadDays > 0
+      ? Math.round(leadDays)
+      : parseLeadTimeDays(raw);
+  return `D-${Math.max(1, Math.min(14, days))}`;
+}
+
 /** YYYY-MM-DD 문자열 기준 날짜 덧셈/뺄셈 (타임존 안전 UTC 연산) */
 export function addDaysYmd(ymd: string, days: number): string {
   const norm = normalizeDateYmd(ymd);

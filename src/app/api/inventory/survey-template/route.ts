@@ -689,7 +689,7 @@ export async function GET(req: NextRequest) {
             expiryDate: todaySnap?.expiryDate || liveInv?.expiryDate || '',
             remark: todaySnap?.remark || '',
             replacementNote:
-              matchedProd?.remark && matchedProd.remark.includes('대체')
+              matchedProd?.remark && /대체|부활/.test(matchedProd.remark)
                 ? matchedProd.remark
                 : it.name.includes('구운롤김') && it.name.includes('600매')
                   ? '만전 점보롤김(450매*8롤) 대체 완료 (구운롤김 발주 중단)'
