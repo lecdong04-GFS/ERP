@@ -76,20 +76,20 @@ export function calcExpectedDeliveryInfo(params: {
 }
 
 /**
- * 창고별 실측 기반 차등 로스·감모 버퍼율 (2026-12-08~29 7일 실사 누적 편차 기준 · 균형형)
- * - 냉동: +25% (해동·감모, 7일 누적 중앙값 118.9% · 최근 123~128%)
- * - 냉장1: +20% (신선 원물·두부류, 중앙값 103.6%)
- * - 냉장2: +15% (소스류, 중앙값 101.7%)
- * - 상온: +15% (건식·캔·양념류, 벌크 선출고 변동 대응)
+ * 창고별 실측 기반 차등 로스·감모 버퍼율 (2026-12-30 현실화 조정 · 실측 7일 누적 편차 기반)
+ * - 냉동: +20% (해동·감모, 7일 누적 중앙값 118.9% 반영)
+ * - 냉장1: +10% (신선 원물·두부류, 중앙값 103.6% · 기존 +20%에서 하향)
+ * - 냉장2/일반 냉장: +7% (소스류, 중앙값 101.7% · 기존 +15%에서 하향)
+ * - 상온: +10% (건식·캔·양념류 · 기존 +15%에서 하향)
  * - 부자재/기타: +10% (화·일 주 2회 조사 공백기 방어)
  */
 export function getWarehouseBufferRate(warehouse?: string | null): number {
   const wh = String(warehouse || '').trim();
-  if (wh.includes('냉동')) return 1.25;
-  if (wh.includes('냉장1')) return 1.2;
-  if (wh.includes('냉장2')) return 1.15;
-  if (wh.includes('냉장')) return 1.15;
-  if (wh.includes('상온')) return 1.15;
+  if (wh.includes('냉동')) return 1.2;
+  if (wh.includes('냉장1')) return 1.1;
+  if (wh.includes('냉장2')) return 1.07;
+  if (wh.includes('냉장')) return 1.07;
+  if (wh.includes('상온')) return 1.1;
   return 1.1;
 }
 

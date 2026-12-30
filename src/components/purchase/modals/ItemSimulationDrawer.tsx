@@ -112,7 +112,7 @@ export function ItemSimulationDrawer({
   autoPlayReplay = false,
   strategyMode = 'standard',
 }: ItemSimulationDrawerProps) {
-  const defaultSafetyDays = strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5;
+  const defaultSafetyDays = strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.25;
   const useWhBuffer = strategyMode !== 'tight';
   const [arrivalMode, setArrivalMode] = useState<SimulationArrivalMode>('afternoon');
   const [usageMultiplier, setUsageMultiplier] = useState<number>(1.0);
@@ -126,7 +126,7 @@ export function ItemSimulationDrawer({
   React.useEffect(() => {
     setCommitBanner(null);
     if (open) {
-      setRollingSafetyDays(strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5);
+      setRollingSafetyDays(strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.25);
     }
     if (open && autoPlayReplay) {
       setShowReplay(true);
@@ -1000,7 +1000,7 @@ export function ItemSimulationDrawer({
 
             return (
           <>
-          {/* ④-1 롤링 7일 자동 발주 추천 (최소 1.5일 방어 · D-1/D-2/D-3 + 입고일 반영) */}
+          {/* ④-1 롤링 7일 자동 발주 추천 (최소 1.25일 방어 · D-1/D-2/D-3 + 입고일 반영) */}
           {rollingPlan && (
             <div className="mb-3 rounded-xl border border-indigo-200/80 bg-gradient-to-b from-indigo-50/45 to-white p-3.5">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -1022,7 +1022,7 @@ export function ItemSimulationDrawer({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
-                    {[1.0, 1.5, 2.0].map((dVal) => (
+                    {[1.0, 1.25, 1.5, 2.0].map((dVal) => (
                       <button
                         key={dVal}
                         type="button"
@@ -1033,7 +1033,7 @@ export function ItemSimulationDrawer({
                             : 'text-slate-600 hover:bg-slate-100'
                         }`}
                       >
-                        {dVal.toFixed(1)}일
+                        {Number.isInteger(dVal) ? dVal.toFixed(1) : String(dVal)}일
                       </button>
                     ))}
                   </div>

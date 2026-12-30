@@ -328,16 +328,13 @@ function formatOx(val?: string): string {
  */
 export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptions): string {
   const rowsPerPage = options.rowsPerPage ?? 13;
-  // 합차(공동배송) 물류 그룹 → 보관온도(냉동→냉장→상온) → 거래처명 → 품목명 순으로 자동 정렬
+  // 합차(공동배송) 물류 그룹 → 거래처명 → 품목명 순으로 자동 정렬 (차량·회사별 묶음 유지, 온도대 정렬 제외)
   const items = [...(options.items || [])].sort((a, b) => {
     const ga = resolveLogisticsGroup(a.remark, a.logisticsGroup);
     const gb = resolveLogisticsGroup(b.remark, b.logisticsGroup);
-    const ta = resolveStorageTemp(a.warehouse, a.productName);
-    const tb = resolveStorageTemp(b.warehouse, b.productName);
     return (
       ga.rank - gb.rank ||
       ga.key.localeCompare(gb.key, 'ko') ||
-      ta.rank - tb.rank ||
       String(a.remark || '').localeCompare(String(b.remark || ''), 'ko') ||
       String(a.productName || '').localeCompare(String(b.productName || ''), 'ko')
     );
@@ -368,7 +365,7 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
       }
 
       let prevGroupKey = '';
-      let prevTempKey = '';
+      let prevCompanyKey = '';
       const bodyRowsHtml = paddedRows
         .map((r) => {
           if (!r) {
@@ -412,23 +409,21 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
 
           const grp = resolveLogisticsGroup(r.remark, r.logisticsGroup);
           const temp = resolveStorageTemp(r.warehouse, r.productName);
+          const companyKey = String(r.remark || '').trim();
           const isGroupStart = prevGroupKey !== '' && prevGroupKey !== grp.key;
           const isFirstRowOfGroup = prevGroupKey !== grp.key;
-          const isTempChangeInGroup = !isFirstRowOfGroup && prevTempKey !== '' && prevTempKey !== temp.key;
-          const isFirstRowOfTemp = isFirstRowOfGroup || prevTempKey !== temp.key;
+          const isCompanyChangeInGroup = !isFirstRowOfGroup && prevCompanyKey !== '' && prevCompanyKey !== companyKey;
           prevGroupKey = grp.key;
-          prevTempKey = temp.key;
+          prevCompanyKey = companyKey;
           const lgTagHtml =
             isFirstRowOfGroup && grp.shortTag
               ? `<span class="lg-tag lg-${escapeHtml(grp.key)}">${escapeHtml(grp.shortTag)}</span>`
               : '';
-          const tempTagHtml = isFirstRowOfTemp
-            ? `<span class="tp-tag tp-${escapeHtml(temp.key)}">${escapeHtml(temp.label)}</span>`
-            : '';
+          const tempTagHtml = `<span class="tp-tag tp-${escapeHtml(temp.key)}">${escapeHtml(temp.label)}</span>`;
 
           const split = splitLedgerNameAndSpec(r.productName, r.spec);
           return `
-            <tr class="data-row ${rowStatusClass} ${isGroupStart ? 'group-divider' : isTempChangeInGroup ? 'temp-divider' : ''}">
+            <tr class="data-row ${rowStatusClass} ${isGroupStart ? 'group-divider' : isCompanyChangeInGroup ? 'company-divider' : ''}">
               <td class="c">${escapeHtml(formatMonthDay(r.orderDate))}</td>
               <td class="name-cell" title="${escapeHtml(r.productName)}">${statusBadgeHtml}${tempTagHtml}${escapeHtml(split.name)}</td>
               <td class="c spec-cell" title="${escapeHtml(split.spec)}">${escapeHtml(split.spec)}</td>
@@ -899,8 +894,8 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
     .main-table tbody tr.group-divider td {
       border-top: 2px solid #0f172a !important;
     }
-    .main-table tbody tr.temp-divider td {
-      border-top: 1.5px dashed #64748b !important;
+    .main-table tbody tr.company-divider td {
+      border-top: 1px dashed #64748b !important;
     }
     .tp-tag {
       display: inline-block;

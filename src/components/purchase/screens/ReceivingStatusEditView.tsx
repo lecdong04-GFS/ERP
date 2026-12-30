@@ -70,6 +70,7 @@ interface ReceivingRow {
   receivingDate: string;     // 입고일자
   partnerId: string;         // 거래처 ID
   partnerName: string;       // 매입처명
+  partnerRemark?: string;    // 거래처 비고 (합차/물류 그룹)
   status: string;            // '입고완료' | '부분입고' | '취소' | '입고'
   productId: number;
   productCode: string;
@@ -125,6 +126,7 @@ interface PendingInboundRow {
   orderCycle: string;
   leadDays: number;
   partnerName: string;
+  partnerRemark?: string;
   productId: number;
   productCode: string;
   productName: string;
@@ -221,6 +223,7 @@ export const ReceivingStatusEditView: React.FC = () => {
             orderCycle: dt.orderCycle || dt.product?.orderCycle || '',
             leadDays: Number(dt.leadDays || 0),
             partnerName: dt.purchaseOrder?.partnerName || dt.purchaseOrder?.partner?.name || '공급사',
+            partnerRemark: dt.purchaseOrder?.partner?.remark || '',
             productId: dt.productId || 0,
             productCode: dt.productCode || dt.product?.productCode || '',
             productName: dt.productName || dt.product?.name || '',
@@ -304,6 +307,7 @@ export const ReceivingStatusEditView: React.FC = () => {
               receivingDate: rcv.receivingDate,
               partnerId: rcv.partnerId || '',
               partnerName: rcv.partner?.name || rcv.partnerName || '공급사',
+              partnerRemark: rcv.partner?.remark || '',
               status: rowStatus,
               productId: dt.productId,
               productCode: dt.productCode || dt.product?.productCode || `P-${dt.id}`,
@@ -1050,6 +1054,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         carClean: r.carClean,
         totalJudge: r.totalJudge,
         remark: r.partnerName || r.remark,
+        logisticsGroup: r.partnerRemark || '',
         warehouse: r.warehouse,
         receiveStatus: (r.status === '부분입고' ? 'partial' : 'done') as 'done' | 'partial' | 'pending',
       }));
@@ -1084,6 +1089,7 @@ export const ReceivingStatusEditView: React.FC = () => {
         carClean: '',
         totalJudge: '',
         remark: r.partnerName,
+        logisticsGroup: r.partnerRemark || '',
         warehouse: r.warehouse,
         receiveStatus: 'pending' as 'done' | 'partial' | 'pending',
       }));

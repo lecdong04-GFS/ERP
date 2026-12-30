@@ -344,7 +344,7 @@ export function SimReplayPlayer({
       return {
         tone: 'amber' as const,
         badge: '방어선 하회',
-        headline: `${modePrefix}${firstBelowFloor.date.slice(5)}(${firstBelowFloor.weekday})에 최소 방어선(${minSafetyDays.toFixed(1)}일) 아래로 내려갑니다`,
+        headline: `${modePrefix}${firstBelowFloor.date.slice(5)}(${firstBelowFloor.weekday})에 최소 방어선(${Number.isInteger(minSafetyDays) ? minSafetyDays.toFixed(1) : String(minSafetyDays)}일) 아래로 내려갑니다`,
         detail: `쇼트는 없으나 최저 ${minBefore.toLocaleString()}${unitLabel} (${minRemDays}일치) · 여유 원하시면 +${needAddBoxes}b${compareText}`,
       };
     }

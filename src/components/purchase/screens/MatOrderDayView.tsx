@@ -1163,7 +1163,7 @@ export const MatOrderDayView: React.FC = () => {
       const key = `${mode}::${r.id}::${startDate}`;
       const hit = cache.get(key);
       if (hit) return hit;
-      const minSafetyDays = mode === 'tight' ? 1.0 : mode === 'safety' ? 2.0 : 1.5;
+      const minSafetyDays = mode === 'tight' ? 1.0 : mode === 'safety' ? 2.0 : 1.25;
       const useWarehouseBuffer = mode !== 'tight';
       const confirmedOrderDates = weekDates.filter((dStr) => Boolean(getRowDayConfirmStatus(dStr, r)));
       const plan = buildRollingWeekPlan({
@@ -2076,11 +2076,19 @@ export const MatOrderDayView: React.FC = () => {
     });
   }, [rows, dayIdx, getRowMetrics, computeRowAutoPlan, strategyMode, shortageScanData.byRowId]);
 
+  const prevBatchOpenRef = useRef(false);
   useEffect(() => {
+    const justOpened = showBatchDispatchModal && !prevBatchOpenRef.current;
+    prevBatchOpenRef.current = showBatchDispatchModal;
     if (showBatchDispatchModal) {
       setDispatchTargetDate(currentDayDate || orderDate);
     }
-  }, [showBatchDispatchModal, currentDayDate, orderDate]);
+    if (justOpened) {
+      // 다른 탭(발주관리)이나 DB에서 수정된 확정 발주 수량이 발주서 전송 창에 즉시 반영되도록 재조회
+      void loadConfirmedPo();
+      void loadOrderSheet();
+    }
+  }, [showBatchDispatchModal, currentDayDate, orderDate, loadConfirmedPo, loadOrderSheet]);
 
   const batchDispatchData = useMemo(() => {
     const baseDate = currentDayDate || orderDate;
@@ -2272,7 +2280,7 @@ export const MatOrderDayView: React.FC = () => {
       const rolling = buildRollingWeekPlan({
         row: r,
         startDate: baseDate,
-        minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5,
+        minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.25,
         arrivalMode: 'afternoon',
         usageMultiplier: 1.0,
         weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
@@ -2341,6 +2349,7 @@ export const MatOrderDayView: React.FC = () => {
     liveBomMeta.weekdayFactors,
     getRowMetrics,
     strategyMode,
+    weekConfirmedPoList,
   ]);
 
   const virtual10DayPlans = useMemo(() => {
@@ -5239,7 +5248,7 @@ export const MatOrderDayView: React.FC = () => {
                   title={
                     strategyMode === 'tight'
                       ? '타이트 모드에서는 실측 감모·로스 버퍼가 적용되지 않습니다 (0%).'
-                      : '실측 7일 누적 소진량 대비 창고별 차등 버퍼 자동 반영 중 · 냉동 +25% / 냉장1 +20% / 냉장2 +15% / 상온 +15% / 부자재 +10%'
+                      : '실측 7일 누적 소진량 대비 창고별 차등 버퍼 자동 반영 중 · 냉동 +20% / 냉장1 +10% / 냉장2 +7% / 상온 +10% / 부자재 +10%'
                   }
                 >
                   <span
@@ -5247,7 +5256,7 @@ export const MatOrderDayView: React.FC = () => {
                       strategyMode === 'tight' ? 'bg-slate-400' : 'bg-emerald-500'
                     }`}
                   />
-                  <span>{strategyMode === 'tight' ? '버퍼 OFF' : '버퍼 +10~25%'}</span>
+                  <span>{strategyMode === 'tight' ? '버퍼 OFF' : '버퍼 +7~20%'}</span>
                 </span>
 
                 {dayTotals.manualOverrideCount > 0 ? (
@@ -7887,7 +7896,7 @@ export const MatOrderDayView: React.FC = () => {
                           const stripRollingPlan = buildRollingWeekPlan({
                             row: r,
                             startDate: simStartDate,
-                            minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5,
+                            minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.25,
                             arrivalMode: 'afternoon',
                             usageMultiplier: 1.0,
                             weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
@@ -8065,13 +8074,13 @@ export const MatOrderDayView: React.FC = () => {
                                     })}
                                   </div>
 
-                                  {/* 우측 중앙: 롤링 7일 발주 미니 매트릭스 (오늘부터 6~7일 연속 진행 + 1.5일 방어 자동추천) */}
+                                  {/* 우측 중앙: 롤링 7일 발주 미니 매트릭스 (오늘부터 6~7일 연속 진행 + 1.25일 방어 자동추천) */}
                                   <div
                                     onClick={() => setSimTargetRowId(r.id)}
                                     className={`shrink-0 flex items-center h-9 xl:h-8 rounded-lg border border-slate-200/90 bg-white overflow-hidden cursor-pointer hover:border-indigo-300 hover:shadow-2xs transition-all ${
                                       stripHasSeven ? 'w-[224px] xl:w-[252px]' : 'w-[192px] xl:w-[216px]'
                                     }`}
-                                    title={`롤링 7일 발주 수량 (기준: 최소 1.5일치 · 방어선 ${stripRollingPlan.safetyFloorBags}${uLabel} · 추천합계 ${stripRollingPlan.totalBoxes}b)\n클릭하면 시뮬레이션 창에서 상세 확인·적용할 수 있습니다.`}
+                                    title={`롤링 7일 발주 수량 (기준: 최소 1.25일치 · 방어선 ${stripRollingPlan.safetyFloorBags}${uLabel} · 추천합계 ${stripRollingPlan.totalBoxes}b)\n클릭하면 시뮬레이션 창에서 상세 확인·적용할 수 있습니다.`}
                                   >
                                     <div
                                       className={`w-full h-full grid divide-x divide-slate-200/70 ${
@@ -8145,7 +8154,7 @@ export const MatOrderDayView: React.FC = () => {
                                           dayLabelClass = 'text-[8.5px] font-bold text-indigo-200';
                                           tooltip += ` · 분할 예정 ${unconfQty}b (${unconfLegs
                                             .map((l) => `${l.deliveryDate.slice(5)} ${l.boxes}b`)
-                                            .join(' · ')})${recQty > 0 ? ` / 1.5일 추천 ${recQty}b` : ''}`;
+                                            .join(' · ')})${recQty > 0 ? ` / 1.25일 추천 ${recQty}b` : ''}`;
                                         } else if (hasPlanned) {
                                           cellBg = isUnderRec
                                             ? 'bg-amber-50 text-amber-950'
@@ -8163,10 +8172,10 @@ export const MatOrderDayView: React.FC = () => {
                                             ? 'text-[8.5px] font-bold text-amber-700'
                                             : 'text-[8.5px] font-bold text-sky-600';
                                           tooltip += ` · 예정 ${unconfQty}b${
-                                            recQty > 0 ? ` (1.5일 방어 추천 ${recQty}b)` : ''
+                                            recQty > 0 ? ` (1.25일 방어 추천 ${recQty}b)` : ''
                                           }`;
                                         } else if (hasRecOnly) {
-                                          // 계획 0b인데 롤링 1.5일 방어 자동추천 수량이 있는 날!
+                                          // 계획 0b인데 롤링 1.25일 방어 자동추천 수량이 있는 날!
                                           cellBg = 'bg-indigo-50/85 text-indigo-900';
                                           topBar = isActiveDay
                                             ? 'shadow-[inset_0_2px_0_0_#6366f1,inset_0_-2px_0_0_#4338ca]'
@@ -8174,7 +8183,7 @@ export const MatOrderDayView: React.FC = () => {
                                           valueText = `${recQty}b`;
                                           valueClass = 'text-[10px] font-extrabold font-mono tabular-nums text-indigo-700';
                                           dayLabelClass = 'text-[8.5px] font-bold text-indigo-600';
-                                          tooltip += ` · 1.5일 방어 자동추천 ${recQty}b (현재 입력 0b · 클릭하여 적용)`;
+                                          tooltip += ` · 1.25일 방어 자동추천 ${recQty}b (현재 입력 0b · 클릭하여 적용)`;
                                         } else if (rd.isAllowedOrderDay) {
                                           cellBg = isActiveDay ? 'bg-indigo-50/45 text-indigo-800' : 'bg-white text-slate-500';
                                           topBar = isActiveDay ? 'shadow-[inset_0_-2px_0_0_#4f46e5]' : '';
@@ -9565,7 +9574,23 @@ export const MatOrderDayView: React.FC = () => {
         todayYmd={kstToday()}
         onClose={() => setPendingDetailTarget(null)}
         onRefresh={async () => {
-          await Promise.all([loadOrderSheet(), loadConfirmedPo()]);
+          const editedRowId = pendingDetailTarget?.id;
+          if (editedRowId && currentDayDate) {
+            setStagedOrders((prev) => {
+              const next = { ...prev };
+              deleteStagedEntriesForRow(next, currentDayDate, editedRowId);
+              return next;
+            });
+            setOverrides((prev) => {
+              if (!prev[currentDayDate] || prev[currentDayDate][editedRowId] === undefined) {
+                return prev;
+              }
+              const copy = { ...prev[currentDayDate] };
+              delete copy[editedRowId];
+              return { ...prev, [currentDayDate]: copy };
+            });
+          }
+          await Promise.all([loadOrderSheet(), loadConfirmedPo(), loadInboundPending()]);
         }}
       />
 
@@ -9728,7 +9753,7 @@ export const MatOrderDayView: React.FC = () => {
             ? '타이트 1.0일 · 버퍼 없음'
             : strategyMode === 'safety'
             ? '안전 2.0일 × 창고버퍼'
-            : '표준 1.5일 × 창고버퍼'
+            : '표준 1.25일 × 창고버퍼'
         }
         onClose={() => setShowBatchDispatchModal(false)}
         onConfirmSupplier={async (sup) => {

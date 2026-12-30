@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
               status: true,
               totalAmount: true,
               remark: true,
-              partner: { select: { id: true, name: true, leadTime: true, orderDay: true, orderMethod: true } },
+              partner: { select: { id: true, name: true, leadTime: true, orderDay: true, orderMethod: true, remark: true } },
             },
           },
           product: {

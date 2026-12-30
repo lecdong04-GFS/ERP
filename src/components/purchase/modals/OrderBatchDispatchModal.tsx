@@ -108,11 +108,18 @@ export function OrderBatchDispatchModal({
   const [issuer, setIssuer] = useState<string>('하진연');
   const [showPrice, setShowPrice] = useState<boolean>(false);
   const [sentMap, setSentMap] = useState<Record<string, boolean>>({});
+  const [hiddenMap, setHiddenMap] = useState<Record<string, boolean>>({});
+  const [hiddenItemMap, setHiddenItemMap] = useState<Record<string, boolean>>({});
 
   const [actionToast, setActionToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [copyingImage, setCopyingImage] = useState(false);
 
   const storageKey = `gfs-dispatch-sent::${orderDate}`;
+  const hiddenStorageKey = `gfs-dispatch-hidden::${orderDate}`;
+  const hiddenItemsStorageKey = `gfs-dispatch-hidden-items::${orderDate}`;
+
+  const getItemHideKey = (supplier: string, it: OrderGuideItem) =>
+    `${supplier}::${it.productId ?? it.name}::${it.deliveryDate || ''}`;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -125,12 +132,60 @@ export function OrderBatchDispatchModal({
     try {
       const savedSent = window.localStorage.getItem(storageKey);
       setSentMap(savedSent ? JSON.parse(savedSent) : {});
+      const savedHidden = window.localStorage.getItem(hiddenStorageKey);
+      setHiddenMap(savedHidden ? JSON.parse(savedHidden) : {});
+      const savedHiddenItems = window.localStorage.getItem(hiddenItemsStorageKey);
+      setHiddenItemMap(savedHiddenItems ? JSON.parse(savedHiddenItems) : {});
       const savedIssuer = window.localStorage.getItem(ISSUER_STORAGE_KEY);
       if (savedIssuer !== null) setIssuer(savedIssuer);
     } catch {
       setSentMap({});
+      setHiddenMap({});
+      setHiddenItemMap({});
     }
-  }, [isOpen, storageKey]);
+  }, [isOpen, storageKey, hiddenStorageKey, hiddenItemsStorageKey]);
+
+  const hideSupplierForDate = (supplier: string) => {
+    setHiddenMap((prev) => {
+      const next = { ...prev, [supplier]: true };
+      try {
+        window.localStorage.setItem(hiddenStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    if (selectedSupplierName === supplier) {
+      setSelectedSupplierName(null);
+    }
+    showToast(`${supplier}을(를) ${orderDate} 발주서에서 제외했습니다.`);
+  };
+
+  const hideItemForDate = (supplier: string, it: OrderGuideItem) => {
+    const key = getItemHideKey(supplier, it);
+    setHiddenItemMap((prev) => {
+      const next = { ...prev, [key]: true };
+      try {
+        window.localStorage.setItem(hiddenItemsStorageKey, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    showToast(`[${supplier}] ${it.name} (${it.boxes}박스)을(를) ${orderDate} 발주서에서 제외했습니다.`);
+  };
+
+  const restoreAllHiddenSuppliers = () => {
+    setHiddenMap({});
+    setHiddenItemMap({});
+    try {
+      window.localStorage.removeItem(hiddenStorageKey);
+      window.localStorage.removeItem(hiddenItemsStorageKey);
+    } catch {
+      // ignore
+    }
+    showToast('제외한 거래처·품목을 모두 복원했습니다.');
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -174,12 +229,13 @@ export function OrderBatchDispatchModal({
 
   const scopedSuppliers = useMemo(() => {
     const withOrders = suppliers
-      .filter((s) => !onlyConfirmed || s.isConfirmed)
+      .filter((s) => (!onlyConfirmed || s.isConfirmed) && (!hiddenMap[s.supplier] || s.isConfirmed))
       .map((s) => ({
         ...s,
         items: s.items.filter((it) => {
           if (onlyConfirmed && it.isConfirmed === false) return false;
           if (excludeSubMaterials && it.isSubMaterial) return false;
+          if (it.isConfirmed === false && hiddenItemMap[getItemHideKey(s.supplier, it)]) return false;
           return true;
         }),
       }))
@@ -191,11 +247,26 @@ export function OrderBatchDispatchModal({
 
     const existingNames = new Set(withOrders.map((s) => s.supplier));
     const extras = emptySuppliers
-      .filter((s) => s.supplier && !existingNames.has(s.supplier))
+      .filter((s) => s.supplier && !existingNames.has(s.supplier) && !hiddenMap[s.supplier])
       .map((s) => ({ ...s, items: [] as OrderGuideItem[], isConfirmed: false }));
 
     return [...withOrders, ...extras];
-  }, [suppliers, emptySuppliers, onlyConfirmed, excludeSubMaterials, showZeroOrder]);
+  }, [suppliers, emptySuppliers, onlyConfirmed, excludeSubMaterials, showZeroOrder, hiddenMap, hiddenItemMap]);
+
+  const hiddenCount = useMemo(() => {
+    const supCnt = suppliers.filter(
+      (s) => !s.isConfirmed && s.items.length > 0 && Boolean(hiddenMap[s.supplier])
+    ).length;
+    const itemCnt = suppliers.reduce(
+      (sum, s) =>
+        sum +
+        s.items.filter(
+          (it) => it.isConfirmed === false && Boolean(hiddenItemMap[getItemHideKey(s.supplier, it)])
+        ).length,
+      0
+    );
+    return supCnt + itemCnt;
+  }, [suppliers, hiddenMap, hiddenItemMap]);
 
   const visibleSuppliers = useMemo(() => {
     const filtered =
@@ -279,16 +350,25 @@ export function OrderBatchDispatchModal({
   const unconfirmedSuppliers = scopedSuppliers.filter((s) =>
     s.items.some((it) => it.isConfirmed === false)
   );
+  const isSingleDeliveryFilter =
+    selectedDeliveryDate !== 'ALL' && deliveryDateGroups.length >= 2;
   const activeUnconfirmedItems = activeSupplier
-    ? activeSupplier.items.filter((it) => it.isConfirmed === false)
+    ? activeItems.filter((it) => it.isConfirmed === false)
     : [];
 
   const handleConfirmOne = async () => {
     if (!activeSupplier || !onConfirmSupplier || activeUnconfirmedItems.length === 0) return;
     const totalBx = activeUnconfirmedItems.reduce((sum, it) => sum + (Number(it.boxes) || 0), 0);
+    const scopeLine = isSingleDeliveryFilter
+      ? `입고일(납기일): ${selectedDeliveryDate}`
+      : deliveryDateGroups.length >= 2
+      ? `입고일: 전체 (${deliveryDateGroups.map((g) => g.label).join(', ')})`
+      : '';
     if (
       !window.confirm(
-        `[${activeSupplier.supplier}] 예상발주 ${activeUnconfirmedItems.length}품목 · 총 ${totalBx}박스를\n${orderDate} 발주서(PO)로 확정할까요?`
+        `[${activeSupplier.supplier}] 예상발주 ${activeUnconfirmedItems.length}품목 · 총 ${totalBx}박스를\n${
+          scopeLine ? `${scopeLine}\n` : ''
+        }${orderDate} 발주서(PO)로 확정할까요?`
       )
     ) {
       return;
@@ -507,6 +587,17 @@ export function OrderBatchDispatchModal({
               0박스 포함
             </label>
 
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                onClick={restoreAllHiddenSuppliers}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 border border-slate-300 text-[11.5px] font-bold text-slate-700 cursor-pointer transition whitespace-nowrap"
+                title="이 날짜 발주서에서 제외한 미확정 거래처를 다시 표시합니다"
+              >
+                제외 {hiddenCount}곳 복원
+              </button>
+            )}
+
             {onConfirmAllUnconfirmed && unconfirmedSuppliers.length > 0 && (
               <button
                 type="button"
@@ -576,7 +667,7 @@ export function OrderBatchDispatchModal({
             })}
             {!dateTabs.find((d) => d.date === orderDate)?.isToday && (
               <span className="ml-auto text-[11px] font-semibold text-indigo-800 whitespace-nowrap pl-2">
-                사전 예상 발주서 ({strategyLabel || '표준 1.5일 × 창고버퍼 기준'})
+                사전 예상 발주서 ({strategyLabel || '표준 1.25일 × 창고버퍼 기준'})
               </span>
             )}
           </div>
@@ -660,9 +751,32 @@ export function OrderBatchDispatchModal({
                         >
                           {sup.supplier}
                         </span>
-                        <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
-                          {sup.info.channel}
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                            {sup.info.channel}
+                          </span>
+                          {!sup.isConfirmed && sup.items.length > 0 && (
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                hideSupplierForDate(sup.supplier);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  hideSupplierForDate(sup.supplier);
+                                }
+                              }}
+                              title={`${sup.supplier}을(를) ${orderDate} 발주서에서 제외`}
+                              className="p-0.5 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11.5px] text-slate-500 tabular-nums">
                         <span className="inline-flex items-center gap-1.5">
@@ -673,9 +787,14 @@ export function OrderBatchDispatchModal({
                             <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
                               발주없음
                             </span>
+                          ) : sup.items.some((it) => it.isConfirmed === false) &&
+                            sup.items.some((it) => it.isConfirmed !== false) ? (
+                            <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                              확정+예상
+                            </span>
                           ) : sup.items.some((it) => it.isConfirmed === false) ? (
                             <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                              예상
+                              예상(미저장)
                             </span>
                           ) : (
                             <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
@@ -757,12 +876,18 @@ export function OrderBatchDispatchModal({
                         disabled={confirmingKey !== null}
                         onClick={() => void handleConfirmOne()}
                         className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-black shadow-2xs transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                        title="이 거래처의 미확정 예상발주 수량을 실제 발주서(PO)로 확정합니다"
+                        title={
+                          isSingleDeliveryFilter
+                            ? `${selectedDeliveryDate} 입고분 미확정 품목만 발주서(PO)로 확정합니다`
+                            : '이 거래처의 미확정 예상발주 수량을 실제 발주서(PO)로 확정합니다'
+                        }
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         <span>
                           {confirmingKey === activeSupplier.supplier
                             ? '확정 중...'
+                            : isSingleDeliveryFilter
+                            ? `${selectedDeliveryDate} 입고분 확정 (${activeUnconfirmedItems.length})`
                             : `이 거래처 확정 (${activeUnconfirmedItems.length})`}
                         </span>
                       </button>
@@ -822,6 +947,15 @@ export function OrderBatchDispatchModal({
                   }`}
                 >
                   {actionToast.text}
+                </div>
+              )}
+
+              {/* 미확정 예상발주 혼동 방지 안내 배너 (화면 전용 — 복사/인쇄 이미지 미포함) */}
+              {activeSupplier && activeUnconfirmedItems.length > 0 && (
+                <div className="px-5 py-2 bg-amber-50 border-b border-amber-200 text-[12px] text-amber-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <span>
+                    <strong>미확정 예상발주 {activeUnconfirmedItems.length}품목 (DB 미저장)</strong>이 포함되어 있습니다. 넣지 않을 품목은 행의 <strong>× 제외</strong>를 누르거나, 확정분만 보려면 상단 <strong>확정·바구니만</strong>을 체크하세요.
+                  </span>
                 </div>
               )}
 
@@ -942,13 +1076,37 @@ export function OrderBatchDispatchModal({
                       </thead>
                       <tbody>
                         {poDoc.items.map((it, idx) => {
+                          const rawIt = activeItems[idx];
+                          const canExclude = Boolean(activeSupplier && rawIt && rawIt.isConfirmed === false);
                           const lineAmt = Math.round(it.qty * (it.unitPrice || 0));
                           return (
-                            <tr key={`${it.name}-${idx}`}>
+                            <tr key={`${it.name}-${idx}`} className="group">
                               <td className="border border-slate-800 py-1.5 text-center tabular-nums">
                                 {idx + 1}
                               </td>
-                              <td className="border border-slate-800 py-1.5 px-2">{it.name}</td>
+                              <td className="border border-slate-800 py-1.5 px-2">
+                                <div className="flex items-center justify-between gap-1.5">
+                                  <span className="inline-flex items-center gap-1.5 flex-wrap">
+                                    <span>{it.name}</span>
+                                    {canExclude && (
+                                      <span className="px-1.5 py-[1px] rounded text-[9.5px] font-black bg-amber-100 text-amber-900 border border-amber-300 leading-tight">
+                                        예상·미저장
+                                      </span>
+                                    )}
+                                  </span>
+                                  {canExclude && activeSupplier && rawIt && (
+                                    <button
+                                      type="button"
+                                      onClick={() => hideItemForDate(activeSupplier.supplier, rawIt)}
+                                      title={`${it.name} (${it.qty}박스)을(를) 이 날짜 발주서에서 제외`}
+                                      className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-bold text-rose-700 cursor-pointer shrink-0 transition"
+                                    >
+                                      <X className="w-3 h-3" />
+                                      <span>제외</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
                               <td className="border border-slate-800 py-1.5 px-2 text-slate-700">
                                 {it.spec}
                               </td>

@@ -169,7 +169,7 @@ export function getUpcomingDeliveryDates(params: {
 /**
  * 5대 객관적 근거 기반 분할·평준화 입고 계획 수립
  * 1) 결품방지 하한선(Floor) 우선 확보 ("당일 입고 = 익일 사용 원칙"):
- *    차가 오후 늦게(15~17시) 도착해도 당일 생산이 멈추지 않도록, 다음 입고일 당일 생산 전량(+1.0일) + 안전마진(+0.5일) = +1.5일 여유를 전 차수 누적 하한선으로 고정
+ *    차가 오후 늦게(15~17시) 도착해도 당일 생산이 멈추지 않도록, 다음 입고일 당일 생산 전량(+1.0일) + 안전마진(+0.25일) = +1.25일 여유를 전 차수 누적 하한선으로 고정
  * 2) 거래처 납품 빈도(orderDay): 매일(주5~6회) 최우선, 격일(주3회) 수동상한 지정 시 분할, 주2회 이하 미분할
  * 3) 품목별 1회 입고 상한: 수동 설정 > 과거 30일 입고 P80 > 매일입고 대용량 자동 평준화(1.6일치)
  * 4) 보관 온도대별(냉장/냉동/상온) 일일 총 수용 한도 초과 시 여유 버퍼 품목부터 차기 입고일로 자동 평준화
@@ -263,9 +263,9 @@ export function planSplitDeliveries(
 
     // 전 차수 결품방지 누적 하한선(Floor) 계산 — "당일 입고 = 익일 사용 원칙"
     // 차가 오후 늦게(15~17시) 도착해도 당일 생산에 차질이 없도록
-    // 다음 입고일 당일 생산 전량(+1.0일) + 현장 안전마진(+0.5일) = +1.5일을 확보
+    // 다음 입고일 당일 생산 전량(+1.0일) + 현장 안전마진(+0.25일) = +1.25일을 확보
     // totalStock에 이미 consumedSinceSnap(예: 금일 생산분)이 선차감되어 있으므로 이중 차감 방지
-    const AFTERNOON_DELIVERY_BUFFER_DAYS = 1.5;
+    const AFTERNOON_DELIVERY_BUFFER_DAYS = 1.25;
     let minFirstBoxes = qty;
     const minCumulativeBoxes: number[] = [];
     if (effectiveDates.length >= 2 && it.dailyUsage > 0 && it.packUnit > 0) {

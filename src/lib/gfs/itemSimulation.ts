@@ -613,7 +613,7 @@ export interface SimulateVirtualOrderPlanParams {
   excludedPoIds?: number[];
   /** 이미 발주 확정된 날짜 목록(YYYY-MM-DD) — 자동 재발주 후보에서 제외 */
   confirmedOrderDates?: string[];
-  /** 창고별 실측 차등 버퍼(+10~25%)를 방어선에 곱할지 여부 */
+  /** 창고별 실측 차등 버퍼(+7~20%)를 방어선에 곱할지 여부 */
   useWarehouseBuffer?: boolean;
 }
 
@@ -853,7 +853,7 @@ export interface RollingWeekOrderPlan {
 
 /**
  * 기준일(startDate)부터 연속 7일간 롤링 발주 자동 추천 엔진
- * - 품목별 최소 재고 방어선(기본 1.5일 × 창고별 실측 버퍼)
+ * - 품목별 최소 재고 방어선(기본 1.25일 × 창고별 실측 버퍼)
  * - D-1 / D-2 / D-3 리드타임, 거래처 발주가능요일, 실제 입고가능요일, 기발주 PO, 기확정일 모두 반영
  */
 export function buildRollingWeekPlan(params: {
@@ -870,7 +870,7 @@ export function buildRollingWeekPlan(params: {
   const {
     row,
     startDate,
-    minSafetyDays = 1.5,
+    minSafetyDays = 1.25,
     arrivalMode = 'afternoon',
     usageMultiplier = 1.0,
     weekdayFactors,
@@ -947,7 +947,7 @@ export function buildRollingWeekPlan(params: {
     });
   }
 
-  // 리드타임 내 도달 불가로 방어선(1.5일) 미만으로 내려가는 날짜 탐색
+  // 리드타임 내 도달 불가로 방어선(1.25일) 미만으로 내려가는 날짜 탐색
   let hasUnreachableGap = false;
   let firstGapDate: string | null = null;
   if (virtualPlan) {
