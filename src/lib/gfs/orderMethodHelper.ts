@@ -262,6 +262,8 @@ export function getCutoffGroupLabel(cutoffMinutes: number | null, isCompleted: b
 }
 
 export interface OrderGuideItem {
+  productId?: number;
+  isSubMaterial?: boolean;
   name: string;
   boxes: number;
   packUnit?: number;

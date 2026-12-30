@@ -37,11 +37,30 @@ export interface BatchDispatchSupplier {
   isConfirmed: boolean;
 }
 
+export interface BatchDispatchDateTab {
+  date: string;
+  weekday: string;
+  supplierCount: number;
+  isToday?: boolean;
+  holidayName?: string | null;
+}
+
 interface Props {
   isOpen: boolean;
   orderDate: string;
+  /** 날짜별 예상/확정 발주서 전환 탭 (오늘 ~ 향후 6일) */
+  dateTabs?: BatchDispatchDateTab[];
+  onSelectOrderDate?: (date: string) => void;
+  /** 발주일 탭 안내에 표시할 현재 전략 설명 */
+  strategyLabel?: string;
   suppliers: BatchDispatchSupplier[];
   onClose: () => void;
+  /** 미확정 거래처 1곳의 예상발주 품목을 실제 발주서(PO)로 확정 */
+  onConfirmSupplier?: (supplier: BatchDispatchSupplier) => Promise<{ ok: boolean; message: string }>;
+  /** 미확정 거래처 전체의 예상발주 품목을 일괄 발주 확정 */
+  onConfirmAllUnconfirmed?: (
+    targets: BatchDispatchSupplier[]
+  ) => Promise<{ ok: boolean; message: string }>;
 }
 
 const CHANNEL_TABS: Array<{ key: 'ALL' | OrderChannelKind; label: string }> = [
@@ -65,9 +84,21 @@ function fmtDeliveryMmDd(raw?: string): string {
   return raw;
 }
 
-export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose }: Props) {
+export function OrderBatchDispatchModal({
+  isOpen,
+  orderDate,
+  dateTabs,
+  onSelectOrderDate,
+  strategyLabel,
+  suppliers,
+  onClose,
+  onConfirmSupplier,
+  onConfirmAllUnconfirmed,
+}: Props) {
   const [channelTab, setChannelTab] = useState<'ALL' | OrderChannelKind>('ALL');
-  const [onlyConfirmed, setOnlyConfirmed] = useState(true);
+  const [onlyConfirmed, setOnlyConfirmed] = useState(false);
+  const [excludeSubMaterials, setExcludeSubMaterials] = useState(false);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [selectedSupplierName, setSelectedSupplierName] = useState<string | null>(null);
   const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>('ALL');
   const [issuer, setIssuer] = useState<string>('하진연');
@@ -81,7 +112,12 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
 
   useEffect(() => {
     if (!isOpen) return;
-    setOnlyConfirmed(true);
+    setOnlyConfirmed(false);
+    setConfirmingKey(null);
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     try {
       const savedSent = window.localStorage.getItem(storageKey);
       setSentMap(savedSent ? JSON.parse(savedSent) : {});
@@ -133,15 +169,18 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
   };
 
   const scopedSuppliers = useMemo(() => {
-    if (!onlyConfirmed) return suppliers;
     return suppliers
-      .filter((s) => s.isConfirmed)
+      .filter((s) => !onlyConfirmed || s.isConfirmed)
       .map((s) => ({
         ...s,
-        items: s.items.filter((it) => it.isConfirmed !== false),
+        items: s.items.filter((it) => {
+          if (onlyConfirmed && it.isConfirmed === false) return false;
+          if (excludeSubMaterials && it.isSubMaterial) return false;
+          return true;
+        }),
       }))
       .filter((s) => s.items.length > 0);
-  }, [suppliers, onlyConfirmed]);
+  }, [suppliers, onlyConfirmed, excludeSubMaterials]);
 
   const visibleSuppliers = useMemo(() => {
     const filtered =
@@ -219,6 +258,72 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
   if (!isOpen) return null;
 
   const sentCount = scopedSuppliers.filter((s) => sentMap[s.supplier]).length;
+  const unconfirmedSuppliers = scopedSuppliers.filter((s) =>
+    s.items.some((it) => it.isConfirmed === false)
+  );
+  const activeUnconfirmedItems = activeSupplier
+    ? activeSupplier.items.filter((it) => it.isConfirmed === false)
+    : [];
+
+  const handleConfirmOne = async () => {
+    if (!activeSupplier || !onConfirmSupplier || activeUnconfirmedItems.length === 0) return;
+    const totalBx = activeUnconfirmedItems.reduce((sum, it) => sum + (Number(it.boxes) || 0), 0);
+    if (
+      !window.confirm(
+        `[${activeSupplier.supplier}] 예상발주 ${activeUnconfirmedItems.length}품목 · 총 ${totalBx}박스를\n${orderDate} 발주서(PO)로 확정할까요?`
+      )
+    ) {
+      return;
+    }
+    setConfirmingKey(activeSupplier.supplier);
+    try {
+      const res = await onConfirmSupplier({
+        ...activeSupplier,
+        items: activeUnconfirmedItems,
+      });
+      showToast(res.message, res.ok ? 'ok' : 'err');
+    } catch (e: any) {
+      showToast(e?.message || '발주 확정 중 오류가 발생했습니다.', 'err');
+    } finally {
+      setConfirmingKey(null);
+    }
+  };
+
+  const handleConfirmAll = async () => {
+    if (!onConfirmAllUnconfirmed || unconfirmedSuppliers.length === 0) return;
+    const totalItems = unconfirmedSuppliers.reduce(
+      (sum, s) => sum + s.items.filter((it) => it.isConfirmed === false).length,
+      0
+    );
+    const totalBx = unconfirmedSuppliers.reduce(
+      (sum, s) =>
+        sum +
+        s.items
+          .filter((it) => it.isConfirmed === false)
+          .reduce((a, it) => a + (Number(it.boxes) || 0), 0),
+      0
+    );
+    if (
+      !window.confirm(
+        `미확정 거래처 ${unconfirmedSuppliers.length}곳 (${totalItems}품목 · 총 ${totalBx}박스)을\n${orderDate} 발주서(PO)로 일괄 확정할까요?`
+      )
+    ) {
+      return;
+    }
+    setConfirmingKey('__ALL__');
+    try {
+      const targets = unconfirmedSuppliers.map((s) => ({
+        ...s,
+        items: s.items.filter((it) => it.isConfirmed === false),
+      }));
+      const res = await onConfirmAllUnconfirmed(targets);
+      showToast(res.message, res.ok ? 'ok' : 'err');
+    } catch (e: any) {
+      showToast(e?.message || '일괄 발주 확정 중 오류가 발생했습니다.', 'err');
+    } finally {
+      setConfirmingKey(null);
+    }
+  };
 
   const handleCopyPoImage = async () => {
     if (!poDoc) return;
@@ -358,8 +463,35 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
                 onChange={(e) => setOnlyConfirmed(e.target.checked)}
                 className="w-3.5 h-3.5 rounded border-slate-300 cursor-pointer"
               />
-              오늘 확정·바구니만
+              확정·바구니만
             </label>
+
+            <label className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-amber-800 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={excludeSubMaterials}
+                onChange={(e) => setExcludeSubMaterials(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-amber-400 accent-amber-600 cursor-pointer"
+              />
+              부자재 제외
+            </label>
+
+            {onConfirmAllUnconfirmed && unconfirmedSuppliers.length > 0 && (
+              <button
+                type="button"
+                disabled={confirmingKey !== null}
+                onClick={() => void handleConfirmAll()}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-black shadow-2xs transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                title="현재 화면의 미확정 예상발주 거래처를 모두 오늘 발주서(PO)로 확정합니다"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>
+                  {confirmingKey === '__ALL__'
+                    ? '일괄 확정 중...'
+                    : `미확정 전체 확정 (${unconfirmedSuppliers.length}곳)`}
+                </span>
+              </button>
+            )}
           </div>
 
           <button
@@ -371,6 +503,53 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {/* ── 발주일 탭 (오늘 + 향후 예상 발주 날짜별 미리보기) ── */}
+        {dateTabs && dateTabs.length > 1 && onSelectOrderDate && (
+          <div className="px-5 py-2 bg-indigo-50/65 border-b border-indigo-100 flex items-center gap-1.5 overflow-x-auto shrink-0">
+            <span className="text-[11.5px] font-black text-indigo-900 mr-1 whitespace-nowrap">
+              발주일 선택:
+            </span>
+            {dateTabs.map((dt) => {
+              const active = dt.date === orderDate;
+              return (
+                <button
+                  key={dt.date}
+                  type="button"
+                  onClick={() => onSelectOrderDate(dt.date)}
+                  className={`px-2.5 py-1 rounded-lg text-[12px] font-bold transition cursor-pointer whitespace-nowrap border inline-flex items-center gap-1 ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                      : dt.supplierCount > 0
+                      ? 'bg-white text-slate-800 border-slate-200 hover:border-indigo-300 hover:text-indigo-700'
+                      : 'bg-slate-100/70 text-slate-400 border-slate-200/70 hover:bg-white'
+                  }`}
+                >
+                  <span>
+                    {dt.date.slice(5)}({dt.weekday})
+                    {dt.isToday ? ' 오늘' : dt.holidayName ? ` ${dt.holidayName}` : ''}
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] px-1 rounded ${
+                      active
+                        ? 'bg-indigo-500/80 text-white'
+                        : dt.supplierCount > 0
+                        ? 'bg-slate-100 text-slate-600'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    {dt.supplierCount}곳
+                  </span>
+                </button>
+              );
+            })}
+            {!dateTabs.find((d) => d.date === orderDate)?.isToday && (
+              <span className="ml-auto text-[11px] font-semibold text-indigo-800 whitespace-nowrap pl-2">
+                사전 예상 발주서 ({strategyLabel || '표준 1.5일 × 창고버퍼 기준'})
+              </span>
+            )}
+          </div>
+        )}
 
         {/* ── 채널 필터 탭 ── */}
         <div className="px-5 py-2 bg-white border-b border-slate-200 flex items-center gap-1.5 overflow-x-auto shrink-0">
@@ -455,8 +634,19 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
                         </span>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11.5px] text-slate-500 tabular-nums">
-                        <span>
-                          {sup.items.length}품목 · <strong className="text-slate-800">{totalBoxes}박스</strong>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>
+                            {sup.items.length}품목 · <strong className="text-slate-800">{totalBoxes}박스</strong>
+                          </span>
+                          {sup.items.some((it) => it.isConfirmed === false) ? (
+                            <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              예상
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              확정
+                            </span>
+                          )}
                         </span>
                         {sup.info.cutoffTime && <span>{sup.info.cutoffTime} 마감</span>}
                       </div>
@@ -522,15 +712,33 @@ export function OrderBatchDispatchModal({ isOpen, orderDate, suppliers, onClose 
                 </div>
 
                 {activeSupplier && (
-                  <button
-                    type="button"
-                    onClick={() => toggleSent(activeSupplier.supplier, true)}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold transition cursor-pointer"
-                  >
-                    <Check className="w-4 h-4 text-emerald-400" />
-                    <span>전송 완료 & 다음</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-2">
+                    {onConfirmSupplier && activeUnconfirmedItems.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={confirmingKey !== null}
+                        onClick={() => void handleConfirmOne()}
+                        className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[12.5px] font-black shadow-2xs transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
+                        title="이 거래처의 미확정 예상발주 수량을 실제 발주서(PO)로 확정합니다"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>
+                          {confirmingKey === activeSupplier.supplier
+                            ? '확정 중...'
+                            : `이 거래처 확정 (${activeUnconfirmedItems.length})`}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => toggleSent(activeSupplier.supplier, true)}
+                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12.5px] font-bold transition cursor-pointer"
+                    >
+                      <Check className="w-4 h-4 text-emerald-400" />
+                      <span>전송 완료 & 다음</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
 

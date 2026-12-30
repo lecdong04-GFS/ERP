@@ -107,6 +107,9 @@ export async function buildOrderSheet(params?: {
           purchaseOrder: {
             select: { orderNo: true, orderDate: true, deliveryDate: true, status: true, remark: true },
           },
+          product: {
+            select: { unit: true },
+          },
         },
       }),
       prisma.receivingDetail.findMany({
@@ -195,7 +198,10 @@ export async function buildOrderSheet(params?: {
       latestOrderDate: '',
       details: [],
     };
-    if (isBagUnitLabel(unit)) {
+    const uNorm = String(unit || '').trim().toLowerCase();
+    const baseUnitNorm = String((detailItem as any).baseUnit || '').trim().toLowerCase();
+    const isPoPackForWeightItem = uNorm === '포' && (baseUnitNorm === 'kg' || baseUnitNorm === 'g');
+    if (isBagUnitLabel(unit) && !isPoPackForWeightItem) {
       cur.remainDirectBags += qty;
     } else {
       cur.remainBoxes += qty;
@@ -316,7 +322,8 @@ export async function buildOrderSheet(params?: {
         unit,
         status: d.purchaseOrder?.status || '발주',
         remark: d.purchaseOrder?.remark || '',
-      };
+        baseUnit: d.product?.unit || '',
+      } as any;
       if (d.productId) addPending(pendingById, d.productId, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
       else if (d.productCode) addPending(pendingByCode, d.productCode, qty, d.orderQty, unit, orderNo, orderDate, detailItem);
       else {

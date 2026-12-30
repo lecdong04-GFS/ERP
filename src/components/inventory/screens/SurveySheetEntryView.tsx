@@ -98,6 +98,7 @@ export const SurveySheetEntryView: React.FC<SurveySheetEntryViewProps> = ({
   const [keyword, setKeyword] = useState<string>('');
   const [filterMode, setFilterMode] = useState<'all' | 'pending' | 'changed' | 'demand'>('all');
   const [syncLiveInventory, setSyncLiveInventory] = useState<boolean>(true);
+  const [blankAsZero, setBlankAsZero] = useState<boolean>(true);
 
   const [itemsByWh, setItemsByWh] = useState<Record<SurveyWarehouse, SurveyRowData[]>>({
     부자재: [],
@@ -310,10 +311,44 @@ export const SurveySheetEntryView: React.FC<SurveySheetEntryViewProps> = ({
   const handleSave = async (scope: 'warehouse' | 'all') => {
     const targetWhs = scope === 'warehouse' ? [activeWh] : WH_DISPLAY_ORDER;
     const payload: any[] = [];
+    let zeroFilledCount = 0;
+    let enteredCount = 0;
     for (const wh of targetWhs) {
-      for (const r of itemsByWh[wh] || []) {
+      const list = itemsByWh[wh] || [];
+      const hasAnyInputInWh = list.some((r) => getRowCalc(r).hasInput && r.isMatched && r.productId);
+      // 전체 저장 시 한 건도 입력하지 않은 창고(예: 비조사일 부자재)는 실수로 0 덮어쓰지 않도록 보호
+      const treatBlankAsZeroHere =
+        blankAsZero && (scope === 'warehouse' || hasAnyInputInWh);
+
+      for (const r of list) {
         const c = getRowCalc(r);
-        if (!c.hasInput || !r.isMatched || !r.productId) continue;
+        if (!r.isMatched || !r.productId) continue;
+        if (!c.hasInput) {
+          if (!treatBlankAsZeroHere) continue;
+          // 전일/현재고가 이미 0인 항목까지 불필요하게 수백 건 저장하지 않도록,
+          // 이전 재고가 있었거나(유령재고 방지) 수요가 있는 항목은 반드시 0 스냅샷 기록
+          const hadStock = (Number(r.prevBags) || 0) > 0 || (Number(r.liveBags) || 0) > 0;
+          if (!hadStock && (Number(r.totalOrderBags) || 0) <= 0) continue;
+          zeroFilledCount++;
+          payload.push({
+            productId: r.productId,
+            productCode: r.productCode,
+            warehouse: wh,
+            supplier: r.supplier,
+            name: r.name,
+            unit: r.unit,
+            boxQty: r.boxQty,
+            price: r.price,
+            boxes: 0,
+            pieces: 0,
+            totalBags: 0,
+            orderBags: r.totalOrderBags || 0,
+            expiryDate: '',
+            remark: `${surveyDate} 화면 재고조사표 빈칸 0 처리`,
+          });
+          continue;
+        }
+        enteredCount++;
         payload.push({
           productId: r.productId,
           productCode: r.productCode,
@@ -338,7 +373,11 @@ export const SurveySheetEntryView: React.FC<SurveySheetEntryViewProps> = ({
 
     const scopeLabel = scope === 'warehouse' ? activeWh : '전체 창고';
     const syncText = syncLiveInventory ? '실재고(Inventory)에도 즉시 반영됩니다.' : '조사표 스냅샷만 저장됩니다.';
-    if (!window.confirm(`${surveyDate} [${scopeLabel}] 입력된 ${payload.length}건을 저장할까요?\n(${syncText})`)) {
+    const countDetail =
+      zeroFilledCount > 0
+        ? `입력 ${enteredCount}건 + 빈칸 0처리 ${zeroFilledCount}건 = 총 ${payload.length}건`
+        : `입력된 ${payload.length}건`;
+    if (!window.confirm(`${surveyDate} [${scopeLabel}] ${countDetail}을 저장할까요?\n(${syncText})`)) {
       return;
     }
 
@@ -568,6 +607,18 @@ export const SurveySheetEntryView: React.FC<SurveySheetEntryViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <label
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-300 text-[12px] font-bold text-amber-900 cursor-pointer select-none"
+            title="체크 시 조사한 창고의 빈 칸(전일 재고 있던 품목·수요 품목)을 자동으로 0으로 저장해 유령 재고가 남지 않게 합니다. 전체 저장 시 1건도 입력하지 않은 창고(예: 비조사일 부자재)는 보호됩니다."
+          >
+            <input
+              type="checkbox"
+              checked={blankAsZero}
+              onChange={(e) => setBlankAsZero(e.target.checked)}
+              className="w-3.5 h-3.5 accent-amber-600"
+            />
+            <span>빈 칸 0으로 저장</span>
+          </label>
           <label
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-300 text-[12px] font-bold text-slate-700 cursor-pointer select-none"
             title="체크 시 현재고(Inventory)에도 즉시 반영됩니다."

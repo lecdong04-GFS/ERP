@@ -4,7 +4,10 @@ import React, { useMemo, useState } from 'react';
 import {
   CalendarClock,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
+  Film,
   Minus,
   Plus,
   RefreshCw,
@@ -12,6 +15,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import { SimReplayPlayer } from './SimReplayPlayer';
 import {
   addDaysYmd,
   getDisplayUnit,
@@ -28,7 +32,10 @@ import {
   resolveSimOpeningBags,
   SimulationArrivalMode,
   simulateItemInventory,
+  simulateVirtualOrderPlan,
+  VirtualOrderEvent,
 } from '@/lib/gfs/itemSimulation';
+import { getKrHolidayName, isKrHoliday } from '@/lib/gfs/krHolidays';
 
 const DAY_LABELS = ['월', '화', '수', '목', '금', '토', '일'] as const;
 
@@ -79,6 +86,10 @@ interface ItemSimulationDrawerProps {
   onCommitWeekOrders?: (
     entries: Array<{ orderDate: string; boxes: number; deliveryDate?: string }>
   ) => Promise<{ ok: boolean; message: string }>;
+  /** 드로어 오픈 시 애니메이션 시뮬레이션 자동 재생 여부 */
+  autoPlayReplay?: boolean;
+  /** 메인 화면 발주 전략 모드('tight' | 'standard' | 'safety') 연동 */
+  strategyMode?: 'tight' | 'standard' | 'safety';
 }
 
 export function ItemSimulationDrawer({
@@ -98,18 +109,29 @@ export function ItemSimulationDrawer({
   formulaInfo,
   onApplyDayBoxes,
   onCommitWeekOrders,
+  autoPlayReplay = false,
+  strategyMode = 'standard',
 }: ItemSimulationDrawerProps) {
+  const defaultSafetyDays = strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5;
+  const useWhBuffer = strategyMode !== 'tight';
   const [arrivalMode, setArrivalMode] = useState<SimulationArrivalMode>('afternoon');
   const [usageMultiplier, setUsageMultiplier] = useState<number>(1.0);
   const [useWeekdayPattern, setUseWeekdayPattern] = useState<boolean>(true);
   const [excludedPoIds, setExcludedPoIds] = useState<number[]>([]);
   const [isCommittingWeek, setIsCommittingWeek] = useState<boolean>(false);
   const [commitBanner, setCommitBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
-  const [rollingSafetyDays, setRollingSafetyDays] = useState<number>(1.5);
+  const [rollingSafetyDays, setRollingSafetyDays] = useState<number>(defaultSafetyDays);
+  const [showReplay, setShowReplay] = useState<boolean>(true);
 
   React.useEffect(() => {
     setCommitBanner(null);
-  }, [row?.id, open]);
+    if (open) {
+      setRollingSafetyDays(strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5);
+    }
+    if (open && autoPlayReplay) {
+      setShowReplay(true);
+    }
+  }, [row?.id, open, autoPlayReplay, strategyMode]);
 
   const confirmedOrderDates = useMemo(
     () => weekDates.filter((_, idx) => Boolean(confirmedDayFlags[idx])),
@@ -127,7 +149,7 @@ export function ItemSimulationDrawer({
       weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
       confirmedOrderDates,
       excludedPoIds,
-      useWarehouseBuffer: true,
+      useWarehouseBuffer: useWhBuffer,
     });
   }, [
     row,
@@ -139,6 +161,7 @@ export function ItemSimulationDrawer({
     weekdayFactors,
     confirmedOrderDates,
     excludedPoIds,
+    useWhBuffer,
   ]);
 
   const sim = useMemo(() => {
@@ -168,6 +191,62 @@ export function ItemSimulationDrawer({
     useWeekdayPattern,
     weekdayFactors,
     excludedPoIds,
+  ]);
+
+  const baselineSim = useMemo(() => {
+    if (!row) return null;
+    return simulateItemInventory({
+      row,
+      startDate,
+      weekDates,
+      unconfirmedWeekBoxes: weekDates.map(() => 0),
+      confirmedDayFlags,
+      plannedSplitLegs: [],
+      arrivalMode,
+      usageMultiplier,
+      weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
+      excludedPoIds,
+      horizonDays: 10,
+    });
+  }, [
+    row,
+    startDate,
+    weekDates,
+    confirmedDayFlags,
+    arrivalMode,
+    usageMultiplier,
+    useWeekdayPattern,
+    weekdayFactors,
+    excludedPoIds,
+  ]);
+
+  const autoZeroShortPlan = useMemo(() => {
+    if (!row) return null;
+    const daily = Math.max(0, Number(row.dailyUsage) || 0);
+    if (daily <= 0 || row.isReplaced || row.isDormant) return null;
+    return simulateVirtualOrderPlan({
+      row,
+      startDate,
+      horizonDays: 10,
+      arrivalMode,
+      usageMultiplier,
+      weekdayFactors: useWeekdayPattern ? weekdayFactors : undefined,
+      safetyBufferDays: rollingSafetyDays,
+      excludedPoIds,
+      confirmedOrderDates,
+      useWarehouseBuffer: useWhBuffer,
+    });
+  }, [
+    row,
+    startDate,
+    arrivalMode,
+    usageMultiplier,
+    useWeekdayPattern,
+    weekdayFactors,
+    rollingSafetyDays,
+    excludedPoIds,
+    confirmedOrderDates,
+    useWhBuffer,
   ]);
 
   const unitLabel = getDisplayUnit(row?.unit);
@@ -209,7 +288,7 @@ export function ItemSimulationDrawer({
     for (let d = 0; d <= 12; d++) {
       const od = addDaysYmd(startDate, d);
       if (od > firstShort) break;
-      if (!allowedOrder[getMon0Dow(od)]) continue;
+      if (!allowedOrder[getMon0Dow(od)] || isKrHoliday(od)) continue;
       const arr = resolveOrderArrivalDate(od, lead, arrivalMask);
       if (!arr) continue;
       if (canCover(arr)) {
@@ -307,6 +386,31 @@ export function ItemSimulationDrawer({
     onApplyDayBoxes(activeDayDate, row.id, Math.max(0, Math.round(next)));
   };
 
+  const handleApplyAutoPlan = (orders: VirtualOrderEvent[]) => {
+    const byDate = new Map<string, number>();
+    for (const ev of orders) {
+      byDate.set(ev.orderDate, (byDate.get(ev.orderDate) || 0) + ev.boxes);
+    }
+    let appliedDays = 0;
+    let appliedBoxes = 0;
+    weekDates.forEach((dStr, idx) => {
+      if (!dStr || dStr < startDate || confirmedDayFlags[idx] || !allowedOrderDays[idx] || isKrHoliday(dStr)) return;
+      const qty = byDate.get(dStr) || 0;
+      onApplyDayBoxes(dStr, row.id, qty);
+      if (qty > 0) {
+        appliedDays++;
+        appliedBoxes += qty;
+      }
+    });
+    setCommitBanner({
+      kind: 'ok',
+      text:
+        appliedDays > 0
+          ? `무쇼트 자동안 반영 완료 (${appliedDays}일 · ${appliedBoxes}b). 실제 발주서에 저장하려면 아래 [요일별 발주 반영]을 눌러주세요.`
+          : '이번 주에 새로 추가할 발주 수량이 없습니다 (차주 예정분 포함).',
+    });
+  };
+
   const maxGaugeBags = Math.max(
     1,
     dailyUsage * 4,
@@ -369,6 +473,65 @@ export function ItemSimulationDrawer({
 
         {/* Body — 차분한 여백 + 좌우 스크롤 ZERO */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden bg-slate-50/60 p-5 space-y-4">
+          {/* ⓪ 애니메이션 시뮬레이션 리플레이 (추천 vs 미발주 한눈에 재생) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => setShowReplay((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[13px] font-bold text-slate-800 hover:text-indigo-700 cursor-pointer"
+              >
+                <Film className="h-4 w-4 text-indigo-600" />
+                <span>시뮬레이션 영상 리플레이</span>
+                <span className="text-[11px] font-medium text-slate-400">
+                  (추천안 vs 미발주 비교)
+                </span>
+                {showReplay ? (
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                )}
+              </button>
+              <span className="text-[11px] font-medium text-slate-400">
+                실시간 로컬 엔진 · API 지연 없음
+              </span>
+            </div>
+            {showReplay && (
+              <SimReplayPlayer
+                itemName={row.name}
+                unitLabel={unitLabel}
+                packUnit={pack}
+                dailyUsage={dailyUsage}
+                safetyFloorBags={rollingPlan?.safetyFloorBags || 0}
+                minSafetyDays={rollingSafetyDays}
+                plannedDays={sim.days}
+                autoPlan={autoZeroShortPlan}
+                baselineDays={baselineSim?.days}
+                autoPlay={autoPlayReplay}
+                onApplyAutoPlan={handleApplyAutoPlan}
+                aiContext={{
+                  leadDays,
+                  orderDay: row.orderDay || undefined,
+                  warehouse: row.warehouse || undefined,
+                  supplier: row.supplier || undefined,
+                  currentStockBags: currentStockBags,
+                  incomingBags: incomingBags,
+                  consumedSinceSnap: Math.max(0, Number(row.consumedSinceSnap) || 0),
+                  targetOrderDays: Number(effectiveTargetDays.toFixed(1)),
+                  lossRate: rollingPlan?.lossRate ?? lossRate,
+                  pendingPoCount: pendingList.length,
+                  rollingTotalBoxes: rollingPlan?.totalBoxes,
+                  rollingDays: rollingPlan?.days.map((d) => ({
+                    orderDate: d.orderDate,
+                    weekday: d.weekday,
+                    recommendedBoxes: d.recommendedBoxes,
+                    arrivalDate: d.arrivalDate || undefined,
+                  })),
+                }}
+              />
+            )}
+          </div>
+
           {/* ① 추천 수량 계산 근거 + 즉석 박스 조절 */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -685,9 +848,23 @@ export function ItemSimulationDrawer({
                         <div>
                           {d.date.slice(5)} ({d.weekday})
                         </div>
-                        {d.isSunday && (
-                          <span className="text-[11.5px] font-medium text-slate-400">휴무</span>
-                        )}
+                        {(() => {
+                          const hName = getKrHolidayName(d.date);
+                          if (hName) {
+                            return (
+                              <span
+                                className="inline-block rounded bg-rose-50 border border-rose-200 px-1 py-[1px] text-[10px] font-bold text-rose-700"
+                                title={`${hName} — 발주 휴무 (입고는 정상 수령)`}
+                              >
+                                {hName}
+                              </span>
+                            );
+                          }
+                          if (d.isSunday) {
+                            return <span className="text-[11.5px] font-medium text-slate-400">휴무</span>;
+                          }
+                          return null;
+                        })()}
                       </td>
                       <td className="px-2 py-2.5 text-right tabular-nums text-slate-700">
                         {d.openingBags.toLocaleString()}
@@ -893,6 +1070,8 @@ export function ItemSimulationDrawer({
                       className={`rounded-lg border px-1 py-1.5 text-center transition ${
                         d.isConfirmed
                           ? 'border-slate-200 bg-slate-100 text-slate-400'
+                          : d.holidayName
+                          ? 'border-rose-200 bg-rose-50/70 text-rose-600'
                           : hasRec
                           ? 'border-indigo-300 bg-white shadow-2xs ring-1 ring-inset ring-indigo-100'
                           : d.isAllowedOrderDay
@@ -902,17 +1081,21 @@ export function ItemSimulationDrawer({
                       title={
                         d.isConfirmed
                           ? `${d.orderDate}(${d.weekday}) 기확정`
+                          : d.holidayName
+                          ? `${d.orderDate}(${d.weekday}) ${d.holidayName} — 발주 휴무 (입고는 정상 수령)`
                           : d.isAllowedOrderDay
                           ? `${d.orderDate}(${d.weekday}) 발주 → ${d.arrivalDate}(${d.arrivalWeekday}) 입고 · 추천 ${d.recommendedBoxes}b${d.estAmount > 0 ? ` (₩${d.estAmount.toLocaleString()})` : ''}`
                           : `${d.orderDate}(${d.weekday}) 발주 불가 요일`
                       }
                     >
-                      <div className={`text-[11px] font-bold ${idx === 0 ? 'text-indigo-700' : ''}`}>
+                      <div className={`text-[11px] font-bold ${d.holidayName ? 'text-rose-600' : idx === 0 ? 'text-indigo-700' : ''}`}>
                         {d.weekday}({d.orderDate.slice(8)})
                       </div>
                       <div className="mt-0.5 text-[13px] font-black font-mono tabular-nums">
                         {d.isConfirmed ? (
                           <span className="text-[10.5px] font-semibold">확정</span>
+                        ) : d.holidayName ? (
+                          <span className="text-[10px] font-bold text-rose-600">휴일</span>
                         ) : !d.isAllowedOrderDay ? (
                           <span className="text-[10.5px] font-medium">-</span>
                         ) : hasRec ? (
@@ -922,7 +1105,9 @@ export function ItemSimulationDrawer({
                         )}
                       </div>
                       <div className="mt-0.5 text-[9.5px] font-medium text-slate-500 whitespace-nowrap">
-                        {d.isAllowedOrderDay && d.arrivalDate
+                        {d.holidayName
+                          ? d.holidayName.slice(0, 4)
+                          : d.isAllowedOrderDay && d.arrivalDate
                           ? `→${d.arrivalWeekday}(${d.arrivalDate.slice(8)})`
                           : '\u00A0'}
                       </div>
@@ -983,7 +1168,8 @@ export function ItemSimulationDrawer({
               {weekDates.map((dStr, i) => {
                 const isPast = dStr < startDate;
                 const isConfirmed = Boolean(confirmedDayFlags[i]);
-                const isAllowed = Boolean(allowedOrderDays[i]);
+                const holidayName = getKrHolidayName(dStr);
+                const isAllowed = Boolean(allowedOrderDays[i]) && !holidayName;
                 const val = Number(unconfirmedWeekBoxes[i]) || 0;
                 const splitLegs = unconfirmedWeekSplitLegs[i] || [];
                 const isSplitUnconfirmed = !isConfirmed && splitLegs.length >= 2;
@@ -998,6 +1184,8 @@ export function ItemSimulationDrawer({
                     className={`rounded-lg border p-1.5 text-center ${
                       isConfirmed
                         ? 'border-slate-200 bg-slate-100'
+                        : holidayName
+                        ? 'border-rose-200 bg-rose-50/60'
                         : isSplitUnconfirmed
                         ? 'border-indigo-300 bg-indigo-50/40'
                         : i === activeDayIdx
@@ -1007,9 +1195,15 @@ export function ItemSimulationDrawer({
                         : 'border-slate-200 bg-white'
                     }`}
                   >
-                    <div className="text-[12px] font-semibold text-slate-700">
+                    <div className={`text-[12px] font-semibold ${holidayName ? 'text-rose-700' : 'text-slate-700'}`}>
                       {DAY_LABELS[i]}({dStr.slice(8)})
                     </div>
+                    {holidayName && !isConfirmed && (
+                      <div className="mt-1 text-[10px] font-bold text-rose-600 leading-tight">
+                        {holidayName}
+                        <div className="font-medium text-rose-400">발주휴무</div>
+                      </div>
+                    )}
                     {isConfirmed ? (
                       <div className="mt-1">
                         <div className="py-0.5 text-[12px] font-bold text-slate-700 tabular-nums">
@@ -1049,7 +1243,7 @@ export function ItemSimulationDrawer({
                           ))}
                         </div>
                       </div>
-                    ) : (
+                    ) : holidayName ? null : (
                       <>
                         <input
                           type="number"

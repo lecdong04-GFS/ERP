@@ -46,6 +46,7 @@ import {
   Send,
   Maximize2,
   Minimize2,
+  Play,
 } from 'lucide-react';
 import { useTabs } from '@/context/TabContext';
 import { getMenuItemById } from '@/config/menuConfig';
@@ -68,6 +69,7 @@ import {
 } from '@/lib/gfs/orderMethodHelper';
 import {
   OrderBatchDispatchModal,
+  type BatchDispatchDateTab,
   type BatchDispatchSupplier,
 } from '@/components/purchase/modals/OrderBatchDispatchModal';
 import {
@@ -117,6 +119,7 @@ import {
   type OrderReviewPdfItem,
   type OrderReviewPdfMode,
 } from '@/lib/gfs/orderReviewPdf';
+import { getKrHolidayName } from '@/lib/gfs/krHolidays';
 import {
   DAY_CHARS,
   WEEKDAY_DEMAND_FACTORS,
@@ -380,6 +383,7 @@ export const MatOrderDayView: React.FC = () => {
   } | null>(null);
   const [guideCopied, setGuideCopied] = useState(false);
   const [showBatchDispatchModal, setShowBatchDispatchModal] = useState(false);
+  const [dispatchTargetDate, setDispatchTargetDate] = useState<string>('');
   const [showLargeTableModal, setShowLargeTableModal] = useState(false);
 
   useEffect(() => {
@@ -434,6 +438,7 @@ export const MatOrderDayView: React.FC = () => {
   const [showSplitDrawer, setShowSplitDrawer] = useState<boolean>(false);
   const [manualSplitTarget, setManualSplitTarget] = useState<ManualSplitTarget | null>(null);
   const [simTargetRowId, setSimTargetRowId] = useState<number | null>(null);
+  const [simAutoPlay, setSimAutoPlay] = useState<boolean>(false);
   const [showShortageScanModal, setShowShortageScanModal] = useState<boolean>(false);
   const moreActionsRef = useRef<HTMLDivElement>(null);
   const printMenuRef = useRef<HTMLDivElement>(null);
@@ -1150,6 +1155,32 @@ export const MatOrderDayView: React.FC = () => {
     setDayIdx((t.getDay() + 6) % 7);
   };
 
+  // ── 시뮬레이션(롤링 7일 무쇼트) 결과 캐시 클로저 — 메인 표·발주서·시뮬레이션 100% 단일 정본 ──
+  const getCachedSimPlan = useMemo(() => {
+    const cache = new Map<string, ReturnType<typeof buildRollingWeekPlan>>();
+    const wf = simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined;
+    return (r: SheetRow, startDate: string, mode: StrategyMode) => {
+      const key = `${mode}::${r.id}::${startDate}`;
+      const hit = cache.get(key);
+      if (hit) return hit;
+      const minSafetyDays = mode === 'tight' ? 1.0 : mode === 'safety' ? 2.0 : 1.5;
+      const useWarehouseBuffer = mode !== 'tight';
+      const confirmedOrderDates = weekDates.filter((dStr) => Boolean(getRowDayConfirmStatus(dStr, r)));
+      const plan = buildRollingWeekPlan({
+        row: r,
+        startDate,
+        minSafetyDays,
+        arrivalMode: 'afternoon',
+        usageMultiplier: 1.0,
+        weekdayFactors: wf,
+        confirmedOrderDates,
+        useWarehouseBuffer,
+      });
+      cache.set(key, plan);
+      return plan;
+    };
+  }, [weekDates, simUseWeekdayPattern, liveBomMeta.weekdayFactors, getRowDayConfirmStatus]);
+
   // ── 품목별 자동 계산 플랜 (getRowMetrics 및 3대 전략 미리보기 공용) ──
   const computeRowAutoPlan = useCallback(
     (r: SheetRow, targetDayIdx: number, mode: StrategyMode) => {
@@ -1231,7 +1262,7 @@ export const MatOrderDayView: React.FC = () => {
         auditLabel = '기발주 입고충분';
       }
 
-      const suggestedBoxes =
+      let suggestedBoxes =
         isOverstocked || isReplacedItem || isPastScheduledDeletion || dailyUsage <= 0
           ? 0
           : pack > 0 && shortageBags > 0
@@ -1242,23 +1273,41 @@ export const MatOrderDayView: React.FC = () => {
       const itemDayMask = weekDates.map(
         (dStr, i) => Boolean(baseMask[i]) && !getRowDayConfirmStatus(dStr, r)
       );
-      const minTodayBoxes =
-        itemTargetDaysOverrides[r.id] === undefined && strategyCalc.calendarCoverageDays > 0 && pack > 0
-          ? Math.ceil(
-              Math.max(
-                0,
-                Math.round(dailyUsage * strategyCalc.calendarCoverageDays * strategyCalc.lossRate) -
-                  totalStock
-              ) / pack
-            )
-          : 0;
-      const week = splitWeek(r, suggestedBoxes, itemDayMask, {
-        weekendRelief: false,
-        singleOrderCoverage:
-          itemTargetDaysOverrides[r.id] === undefined && strategyCalc.isSingleOrderCoverage,
-        minDayCoverage:
-          minTodayBoxes > 0 ? { dow: targetDayIdx, boxes: minTodayBoxes } : undefined,
-      });
+      const canUseSimUnified =
+        itemTargetDaysOverrides[r.id] === undefined &&
+        !isOverstocked &&
+        !isReplacedItem &&
+        !isPastScheduledDeletion &&
+        dailyUsage > 0 &&
+        Boolean(targetDayDate) &&
+        targetDayDate >= kstToday();
+
+      let week: number[];
+      if (canUseSimUnified) {
+        const simPlan = getCachedSimPlan(r, targetDayDate, mode);
+        week = weekDates.map((dStr, i) =>
+          itemDayMask[i] ? Math.max(0, Number(simPlan.byOrderDate[dStr]) || 0) : 0
+        );
+        suggestedBoxes = week.reduce((s, v) => s + v, 0);
+      } else {
+        const minTodayBoxes =
+          itemTargetDaysOverrides[r.id] === undefined && strategyCalc.calendarCoverageDays > 0 && pack > 0
+            ? Math.ceil(
+                Math.max(
+                  0,
+                  Math.round(dailyUsage * strategyCalc.calendarCoverageDays * strategyCalc.lossRate) -
+                    totalStock
+                ) / pack
+              )
+            : 0;
+        week = splitWeek(r, suggestedBoxes, itemDayMask, {
+          weekendRelief: false,
+          singleOrderCoverage:
+            itemTargetDaysOverrides[r.id] === undefined && strategyCalc.isSingleOrderCoverage,
+          minDayCoverage:
+            minTodayBoxes > 0 ? { dow: targetDayIdx, boxes: minTodayBoxes } : undefined,
+        });
+      }
       const targetDayConfirm = getRowDayConfirmStatus(targetDayDate, r);
       const confirmedTodayLegs = targetDayConfirm?.legs || [];
       const confirmedPrimaryDeliveryDate = targetDayConfirm?.primaryDeliveryDate || '';
@@ -1396,6 +1445,7 @@ export const MatOrderDayView: React.FC = () => {
       currentDayDate,
       activeDayMask,
       getRowDayConfirmStatus,
+      getCachedSimPlan,
     ]
   );
 
@@ -2025,6 +2075,249 @@ export const MatOrderDayView: React.FC = () => {
       };
     });
   }, [rows, dayIdx, getRowMetrics, computeRowAutoPlan, strategyMode, shortageScanData.byRowId]);
+
+  useEffect(() => {
+    if (showBatchDispatchModal) {
+      setDispatchTargetDate(currentDayDate || orderDate);
+    }
+  }, [showBatchDispatchModal, currentDayDate, orderDate]);
+
+  const batchDispatchData = useMemo(() => {
+    const baseDate = currentDayDate || orderDate;
+    if (!showBatchDispatchModal || !baseDate) {
+      return {
+        dateTabs: [] as BatchDispatchDateTab[],
+        suppliersByDate: {} as Record<string, BatchDispatchSupplier[]>,
+      };
+    }
+
+    const horizonDates = Array.from({ length: 7 }, (_, i) => addDaysYmd(baseDate, i));
+    const mapByDate = new Map<string, Map<string, BatchDispatchSupplier>>();
+    for (const dStr of horizonDates) {
+      mapByDate.set(dStr, new Map());
+    }
+
+    const pushItem = (
+      dStr: string,
+      r: SheetRow,
+      items: BatchDispatchSupplier['items'],
+      isConfirmed: boolean
+    ) => {
+      if (items.length === 0) return;
+      const bySup = mapByDate.get(dStr);
+      if (!bySup) return;
+      const existing = bySup.get(r.supplier);
+      if (existing) {
+        existing.items.push(...items);
+        if (isConfirmed) existing.isConfirmed = true;
+      } else {
+        bySup.set(r.supplier, {
+          supplier: r.supplier,
+          info: resolveOrderMethodInfo({
+            orderMethod: r.orderMethod,
+            supplier: r.supplier,
+            warehouse: r.warehouse,
+            productName: r.name,
+            partnerRemark: r.partnerRemark,
+            partnerTel: r.partnerTel,
+            partnerEmail: r.partnerEmail,
+            partnerContact: r.partnerContact,
+          }),
+          partnerEmail: r.partnerEmail,
+          items: [...items],
+          isConfirmed,
+        });
+      }
+    };
+
+    rows.forEach((r) => {
+      const m = getRowMetrics(r, dayIdx);
+      const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
+      const pid = Number(r.productId ?? r.id) || undefined;
+      const isSub = isSubMaterialRow(r);
+      const pack = Math.max(1, Number(r.packUnit) || 1);
+      const isSubHidden =
+        !effectiveShowSubMaterials &&
+        isSub &&
+        !isSubMatForcedVisible(r, m.auditStatus, false, false, false);
+
+      // 1) 오늘(baseDate): 기존 로직 100% 유지 (담김 + 확정PO + 미확정 m.dayQty)
+      const sched = getExpectedArrivalSchedule({
+        baseOrderYmd: baseDate,
+        supplier: r.supplier,
+        orderDay: r.orderDay,
+        orderCycle: r.orderCycle,
+        leadDays,
+      });
+      const defaultDeliveryDate = sched.expectedInYmd || addDaysYmd(baseDate, leadDays);
+      const stagedEntries = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
+      const isConfirmedOrStagedToday =
+        stagedEntries.length > 0 ||
+        (m.isConfirmedOnTargetDay && m.confirmedTodayLegs.length > 0);
+
+      if (isConfirmedOrStagedToday) {
+        const items: BatchDispatchSupplier['items'] = [];
+        if (stagedEntries.length > 0) {
+          for (const st of stagedEntries) {
+            items.push({
+              productId: pid,
+              isSubMaterial: isSub,
+              name: r.name,
+              boxes: st.qty,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate: st.deliveryDate || defaultDeliveryDate,
+              isConfirmed: true,
+            });
+          }
+        } else {
+          for (const leg of m.confirmedTodayLegs) {
+            if (leg.boxes <= 0) continue;
+            items.push({
+              productId: pid,
+              isSubMaterial: isSub,
+              name: r.name,
+              boxes: leg.boxes,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate: leg.deliveryDate || defaultDeliveryDate,
+              isConfirmed: true,
+            });
+          }
+        }
+        pushItem(baseDate, r, items, true);
+      } else if (!r.isDormant && m.dayQty > 0 && !isSubHidden) {
+        pushItem(
+          baseDate,
+          r,
+          [
+            {
+              productId: pid,
+              isSubMaterial: isSub,
+              name: r.name,
+              boxes: m.dayQty,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate: defaultDeliveryDate,
+              isConfirmed: false,
+            },
+          ],
+          false
+        );
+      }
+
+      // 2) 향후 1~6일: 기확정 미래 PO + 롤링 7일 자동 예상 발주 (현재 전략 모드와 동일 정본)
+      const confirmedFutureDates = new Set<string>();
+      for (const po of r.pendingDetails || []) {
+        const od = String(po.orderDate || '').slice(0, 10);
+        if (!od || od <= baseDate || !mapByDate.has(od)) continue;
+        const remain = Number(po.remainQty) || 0;
+        if (remain <= 0) continue;
+        const u = String(po.unit || '').trim().toLowerCase();
+        const rUnit = String(r.unit || '').trim().toLowerCase();
+        const isBox =
+          u === 'box' ||
+          u === '박스' ||
+          u === 'bx' ||
+          u === 'ctn' ||
+          u === '' ||
+          (u === '포' && (rUnit === 'kg' || rUnit === 'g') && pack > 1);
+        const boxes = isBox ? remain : Math.ceil(remain / pack);
+        if (boxes <= 0) continue;
+        confirmedFutureDates.add(od);
+        pushItem(
+          od,
+          r,
+          [
+            {
+              productId: pid,
+              isSubMaterial: isSub,
+              name: r.name,
+              boxes,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate: String(po.deliveryDate || '').slice(0, 10) || addDaysYmd(od, leadDays),
+              isConfirmed: true,
+            },
+          ],
+          true
+        );
+      }
+
+      if (r.isDormant || r.isReplaced || !(Number(r.dailyUsage) > 0) || isSubHidden) return;
+      const rolling = buildRollingWeekPlan({
+        row: r,
+        startDate: baseDate,
+        minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5,
+        arrivalMode: 'afternoon',
+        usageMultiplier: 1.0,
+        weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
+        confirmedOrderDates: [
+          ...(isConfirmedOrStagedToday ? [baseDate] : []),
+          ...Array.from(confirmedFutureDates),
+        ],
+        useWarehouseBuffer: strategyMode !== 'tight',
+      });
+
+      for (let i = 1; i < rolling.days.length; i++) {
+        const d = rolling.days[i];
+        if (!d || d.isConfirmed || !d.isAllowedOrderDay || d.recommendedBoxes <= 0) continue;
+        if (confirmedFutureDates.has(d.orderDate)) continue;
+        pushItem(
+          d.orderDate,
+          r,
+          [
+            {
+              productId: pid,
+              isSubMaterial: isSub,
+              name: r.name,
+              boxes: d.recommendedBoxes,
+              packUnit: r.packUnit,
+              unit: 'box',
+              boxPrice: m.boxPrice,
+              deliveryDate: d.arrivalDate || addDaysYmd(d.orderDate, leadDays),
+              isConfirmed: false,
+            },
+          ],
+          false
+        );
+      }
+    });
+
+    const suppliersByDate: Record<string, BatchDispatchSupplier[]> = {};
+    const dateTabs: BatchDispatchDateTab[] = [];
+    horizonDates.forEach((dStr, idx) => {
+      const list = Array.from(mapByDate.get(dStr)?.values() || []);
+      suppliersByDate[dStr] = list;
+      if (idx === 0 || list.length > 0) {
+        dateTabs.push({
+          date: dStr,
+          weekday: getWeekdayCharYmd(dStr),
+          supplierCount: list.length,
+          isToday: idx === 0,
+          holidayName: getKrHolidayName(dStr),
+        });
+      }
+    });
+
+    return { dateTabs, suppliersByDate };
+  }, [
+    showBatchDispatchModal,
+    currentDayDate,
+    orderDate,
+    rows,
+    dayIdx,
+    stagedOrders,
+    effectiveShowSubMaterials,
+    simUseWeekdayPattern,
+    liveBomMeta.weekdayFactors,
+    getRowMetrics,
+    strategyMode,
+  ]);
 
   const virtual10DayPlans = useMemo(() => {
     if (!showShortageScanModal) return [];
@@ -7570,12 +7863,12 @@ export const MatOrderDayView: React.FC = () => {
                           const stripRollingPlan = buildRollingWeekPlan({
                             row: r,
                             startDate: simStartDate,
-                            minSafetyDays: 1.5,
+                            minSafetyDays: strategyMode === 'tight' ? 1.0 : strategyMode === 'safety' ? 2.0 : 1.5,
                             arrivalMode: 'afternoon',
                             usageMultiplier: 1.0,
                             weekdayFactors: simUseWeekdayPattern ? liveBomMeta.weekdayFactors : undefined,
                             confirmedOrderDates: stripConfirmedDates,
-                            useWarehouseBuffer: true,
+                            useWarehouseBuffer: strategyMode !== 'tight',
                           });
                           const stripRollingDays = stripRollingPlan.days.filter((d) => {
                             const isSun = d.weekday === '일';
@@ -7600,40 +7893,59 @@ export const MatOrderDayView: React.FC = () => {
                             >
                               <td colSpan={14} className="pl-[4.6%] pr-2 pt-0 pb-2">
                                 <div className="flex items-center gap-2 w-full">
-                                  {/* 좌측: 차분한 상태 지표 */}
-                                  <button
-                                    type="button"
-                                    onClick={() => setSimTargetRowId(r.id)}
-                                    className={`shrink-0 w-[92px] xl:w-[110px] inline-flex items-center gap-1 text-[11px] xl:text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
-                                      isShort
-                                        ? 'text-rose-700 font-bold'
-                                        : isWarn
-                                        ? 'text-amber-700 font-semibold'
-                                        : 'text-slate-500 font-medium'
-                                    }`}
-                                    title={
-                                      fix?.message
-                                        ? `${fix.message}\n클릭하면 10일 상세 시뮬레이션 창을 엽니다.`
-                                        : '클릭하면 10일 상세 시뮬레이션 창을 엽니다.'
-                                    }
-                                  >
-                                    <span
-                                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  {/* 좌측: 차분한 상태 지표 + 원클릭 영상 재생 */}
+                                  <div className="shrink-0 w-[124px] xl:w-[144px] flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSimAutoPlay(false);
+                                        setSimTargetRowId(r.id);
+                                      }}
+                                      className={`min-w-0 inline-flex items-center gap-1 text-[11px] xl:text-[11.5px] cursor-pointer group text-left whitespace-nowrap ${
                                         isShort
-                                          ? 'bg-rose-500'
+                                          ? 'text-rose-700 font-bold'
                                           : isWarn
-                                          ? 'bg-amber-400'
-                                          : 'bg-emerald-500/80'
+                                          ? 'text-amber-700 font-semibold'
+                                          : 'text-slate-500 font-medium'
                                       }`}
-                                    />
-                                    <span className="group-hover:underline">
-                                      {isShort
-                                        ? `${firstShortDay?.date.slice(5) || ''}(${firstShortDay?.weekday || ''}) 쇼트`
-                                        : isWarn
-                                        ? `${firstWarnDay?.date.slice(5) || ''}(${firstWarnDay?.weekday || ''}) 주의`
-                                        : '10일 안전'}
-                                    </span>
-                                  </button>
+                                      title={
+                                        fix?.message
+                                          ? `${fix.message}\n클릭하면 10일 상세 시뮬레이션 창을 엽니다.`
+                                          : '클릭하면 10일 상세 시뮬레이션 창을 엽니다.'
+                                      }
+                                    >
+                                      <span
+                                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                          isShort
+                                            ? 'bg-rose-500'
+                                            : isWarn
+                                            ? 'bg-amber-400'
+                                            : 'bg-emerald-500/80'
+                                        }`}
+                                      />
+                                      <span className="group-hover:underline">
+                                        {isShort
+                                          ? `${firstShortDay?.date.slice(5) || ''}(${firstShortDay?.weekday || ''}) 쇼트`
+                                          : isWarn
+                                          ? `${firstWarnDay?.date.slice(5) || ''}(${firstWarnDay?.weekday || ''}) 주의`
+                                          : '10일 안전'}
+                                      </span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSimAutoPlay(true);
+                                        setSimTargetRowId(r.id);
+                                      }}
+                                      className="shrink-0 inline-flex items-center gap-0.5 rounded-md border border-indigo-200 bg-indigo-50/90 hover:bg-indigo-600 hover:text-white hover:border-indigo-600 text-indigo-700 px-1.5 py-0.5 text-[10px] font-extrabold transition cursor-pointer whitespace-nowrap"
+                                      title="추천 발주량 vs 미발주 10일 시뮬레이션 애니메이션 재생"
+                                      aria-label={`${r.name} 시뮬레이션 재생`}
+                                    >
+                                      <Play className="w-2.5 h-2.5 fill-current" />
+                                      <span>재생</span>
+                                    </button>
+                                  </div>
 
                                   {/* 중앙: 재고 수위 파형이 반영된 일체형 10일 게이지 트랙 */}
                                   <div
@@ -9373,96 +9685,116 @@ export const MatOrderDayView: React.FC = () => {
         );
       })()}
 
-      {/* ── 오늘 발주 전송 모음 모달 (채널별 일괄 복사·전송 체크) ── */}
+      {/* ── 오늘 발주 전송 모음 모달 (채널별 + 날짜별 예상 발주서 미리보기·확정) ── */}
+      {(() => {
+        const activeDispatchDate =
+          dispatchTargetDate && batchDispatchData.suppliersByDate[dispatchTargetDate]
+            ? dispatchTargetDate
+            : currentDayDate || orderDate;
+        const activeDispatchSuppliers =
+          batchDispatchData.suppliersByDate[activeDispatchDate] || [];
+        return (
       <OrderBatchDispatchModal
         isOpen={showBatchDispatchModal}
-        orderDate={currentDayDate || orderDate}
+        orderDate={activeDispatchDate}
+        dateTabs={batchDispatchData.dateTabs}
+        onSelectOrderDate={setDispatchTargetDate}
+        strategyLabel={
+          strategyMode === 'tight'
+            ? '타이트 1.0일 · 버퍼 없음'
+            : strategyMode === 'safety'
+            ? '안전 2.0일 × 창고버퍼'
+            : '표준 1.5일 × 창고버퍼'
+        }
         onClose={() => setShowBatchDispatchModal(false)}
-        suppliers={(() => {
-          if (!showBatchDispatchModal) return [];
-          const bySupplier = new Map<string, BatchDispatchSupplier>();
-          const visibleRowIds = new Set(baseDayRows.map(({ r }) => r.id));
-          rows.forEach((r) => {
-            const m = getRowMetrics(r, dayIdx);
-            const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
-            const defaultDeliveryDate = addDaysYmd(currentDayDate || orderDate, leadDays);
-            const stagedEntries = getStagedEntriesForRow(stagedOrders, currentDayDate, r.id);
-            const isConfirmedOrStaged =
-              stagedEntries.length > 0 ||
-              (m.isConfirmedOnTargetDay && m.confirmedTodayLegs.length > 0);
-            // 화면 필터가 걸려 있어도 기확정·담김 품목은 발주서 모달에서 누락되지 않도록 항상 포함
-            if (!isConfirmedOrStaged && !visibleRowIds.has(r.id)) return;
-
-            const itemPayloads: BatchDispatchSupplier['items'] = [];
-            let isConfirmed = false;
-
-            if (stagedEntries.length > 0) {
-              isConfirmed = true;
-              for (const st of stagedEntries) {
-                itemPayloads.push({
-                  name: r.name,
-                  boxes: st.qty,
-                  packUnit: r.packUnit,
-                  unit: 'box',
-                  boxPrice: m.boxPrice,
-                  deliveryDate: st.deliveryDate || defaultDeliveryDate,
-                  isConfirmed: true,
-                });
-              }
-            } else if (m.isConfirmedOnTargetDay && m.confirmedTodayLegs.length > 0) {
-              isConfirmed = true;
-              for (const leg of m.confirmedTodayLegs) {
-                if (leg.boxes <= 0) continue;
-                itemPayloads.push({
-                  name: r.name,
-                  boxes: leg.boxes,
-                  packUnit: r.packUnit,
-                  unit: 'box',
-                  boxPrice: m.boxPrice,
-                  deliveryDate: leg.deliveryDate || defaultDeliveryDate,
-                  isConfirmed: true,
-                });
-              }
-            } else if (m.dayQty > 0) {
-              itemPayloads.push({
-                name: r.name,
-                boxes: m.dayQty,
-                packUnit: r.packUnit,
-                unit: 'box',
-                boxPrice: m.boxPrice,
-                deliveryDate: defaultDeliveryDate,
-                isConfirmed: false,
-              });
-            }
-
-            if (itemPayloads.length === 0) return;
-
-            const existing = bySupplier.get(r.supplier);
-            if (existing) {
-              existing.items.push(...itemPayloads);
-              if (isConfirmed) existing.isConfirmed = true;
-            } else {
-              bySupplier.set(r.supplier, {
-                supplier: r.supplier,
-                info: resolveOrderMethodInfo({
-                  orderMethod: r.orderMethod,
-                  supplier: r.supplier,
-                  warehouse: r.warehouse,
-                  productName: r.name,
-                  partnerRemark: r.partnerRemark,
-                  partnerTel: r.partnerTel,
-                  partnerEmail: r.partnerEmail,
-                  partnerContact: r.partnerContact,
-                }),
-                partnerEmail: r.partnerEmail,
-                items: itemPayloads,
-                isConfirmed,
-              });
-            }
+        onConfirmSupplier={async (sup) => {
+          const targetDate = activeDispatchDate;
+          const payloadItems = sup.items
+            .filter((it) => it.isConfirmed === false && Number(it.boxes) > 0 && it.productId)
+            .map((it) => ({
+              productId: it.productId!,
+              productCode: '',
+              productName: it.name,
+              orderQty: Number(it.boxes) || 0,
+              unit: it.unit || 'box',
+              unitPrice: Number(it.boxPrice) || 0,
+              totalAmount: Math.round((Number(it.boxes) || 0) * (Number(it.boxPrice) || 0)),
+              partnerName: sup.supplier,
+              ...(it.deliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(it.deliveryDate)
+                ? { deliveryDate: it.deliveryDate }
+                : {}),
+            }));
+          if (payloadItems.length === 0) {
+            return { ok: false, message: '확정할 미확정 품목이 없습니다.' };
+          }
+          const res = await fetch('/api/gfs/order-result', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderDate: targetDate,
+              mergeMode: 'merge',
+              memo: '발주서 전송센터 예상발주 확정',
+              items: payloadItems,
+            }),
           });
-          return Array.from(bySupplier.values());
-        })()}
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success) {
+            return { ok: false, message: json?.error || `발주 확정 실패 (HTTP ${res.status})` };
+          }
+          await Promise.all([loadConfirmedPo(), loadOrderSheet(), loadInboundPending()]);
+          const totalBx = payloadItems.reduce((s, x) => s + x.orderQty, 0);
+          return {
+            ok: true,
+            message: `[${sup.supplier}] ${targetDate} · ${payloadItems.length}품목 · ${totalBx}박스 확정 완료`,
+          };
+        }}
+        onConfirmAllUnconfirmed={async (targets) => {
+          const targetDate = activeDispatchDate;
+          const payloadItems = targets.flatMap((sup) =>
+            sup.items
+              .filter((it) => it.isConfirmed === false && Number(it.boxes) > 0 && it.productId)
+              .map((it) => ({
+                productId: it.productId!,
+                productCode: '',
+                productName: it.name,
+                orderQty: Number(it.boxes) || 0,
+                unit: it.unit || 'box',
+                unitPrice: Number(it.boxPrice) || 0,
+                totalAmount: Math.round((Number(it.boxes) || 0) * (Number(it.boxPrice) || 0)),
+                partnerName: sup.supplier,
+                ...(it.deliveryDate && /^\d{4}-\d{2}-\d{2}$/.test(it.deliveryDate)
+                  ? { deliveryDate: it.deliveryDate }
+                  : {}),
+              }))
+          );
+          if (payloadItems.length === 0) {
+            return { ok: false, message: '일괄 확정할 미확정 품목이 없습니다.' };
+          }
+          const res = await fetch('/api/gfs/order-result', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              orderDate: targetDate,
+              mergeMode: 'merge',
+              memo: '발주서 전송센터 예상발주 일괄 확정',
+              items: payloadItems,
+            }),
+          });
+          const json = await res.json().catch(() => null);
+          if (!res.ok || !json?.success) {
+            return { ok: false, message: json?.error || `일괄 확정 실패 (HTTP ${res.status})` };
+          }
+          await Promise.all([loadConfirmedPo(), loadOrderSheet(), loadInboundPending()]);
+          const totalBx = payloadItems.reduce((s, x) => s + x.orderQty, 0);
+          return {
+            ok: true,
+            message: `${targetDate} · ${targets.length}곳 (${payloadItems.length}품목 · ${totalBx}박스) 일괄 확정 완료`,
+          };
+        }}
+        suppliers={activeDispatchSuppliers}
       />
+        );
+      })()}
 
       <ManualSplitOrderModal
         target={manualSplitTarget}
@@ -9486,8 +9818,13 @@ export const MatOrderDayView: React.FC = () => {
         return (
           <ItemSimulationDrawer
             open={simRow !== null}
-            onClose={() => setSimTargetRowId(null)}
+            onClose={() => {
+              setSimTargetRowId(null);
+              setSimAutoPlay(false);
+            }}
             row={simRow}
+            autoPlayReplay={simAutoPlay}
+            strategyMode={strategyMode}
             startDate={simStartDate}
             weekDates={weekDates}
             unconfirmedWeekBoxes={simInputs.unconfirmedWeekBoxes}

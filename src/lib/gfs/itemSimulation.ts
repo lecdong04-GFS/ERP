@@ -10,6 +10,7 @@ import {
   PendingPoDetail,
   SheetRowInput,
 } from '@/lib/gfs/orderCalc';
+import { getKrHolidayName, isKrHoliday } from '@/lib/gfs/krHolidays';
 
 export type SimulationArrivalMode = 'afternoon' | 'morning';
 
@@ -88,11 +89,19 @@ export function resolveOrderArrivalDate(
   return rawArrival;
 }
 
-function toPoBoxes(po: PendingPoDetail, packUnit: number): number {
+function toPoBoxes(po: PendingPoDetail, packUnit: number, baseUnit?: string | null): number {
   const remain = Math.max(0, Number(po.remainQty) || 0);
   if (remain <= 0) return 0;
   const u = String(po.unit || '').trim().toLowerCase();
-  if (u === 'box' || u === '박스' || u === 'bx' || u === 'ctn' || u === '') {
+  const base = String(baseUnit || '').trim().toLowerCase();
+  if (
+    u === 'box' ||
+    u === '박스' ||
+    u === 'bx' ||
+    u === 'ctn' ||
+    u === '' ||
+    (u === '포' && (base === 'kg' || base === 'g') && packUnit > 1)
+  ) {
     return remain;
   }
   const pack = packUnit > 0 ? packUnit : 1;
@@ -326,7 +335,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
   const poMap = new Map<string, number>();
   for (const po of row.pendingDetails || []) {
     if (excludedSet.has(po.purchaseOrderId)) continue;
-    const boxes = toPoBoxes(po, packUnit);
+    const boxes = toPoBoxes(po, packUnit, row.unit);
     if (boxes <= 0) continue;
     const rawDeliv = normalizeDateYmd(po.deliveryDate);
     // 오늘 이전 예정이었으나 아직 미입고인 잔량은 오늘(startDate) 입고 후보로 매핑
@@ -352,7 +361,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     const orderDate = weekDates[i];
     if (!orderDate || orderDate < startDate) continue;
     const dowMon0 = getMon0Dow(orderDate);
-    const isAllowed = Boolean(allowedOrderDays[dowMon0]);
+    const isAllowed = Boolean(allowedOrderDays[dowMon0]) && !isKrHoliday(orderDate);
     const isConfirmed = Boolean(confirmedDayFlags[i]);
     if (isAllowed && !isConfirmed && earliestOrderIdx < 0) {
       earliestOrderIdx = i;
@@ -385,7 +394,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     for (let d = 0; d < horizonDays + 7; d++) {
       const od = addDaysYmd(futureScanStart, d);
       if (od > horizonEnd) break;
-      if (!allowedOrderDays[getMon0Dow(od)]) continue;
+      if (!allowedOrderDays[getMon0Dow(od)] || isKrHoliday(od)) continue;
       const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
       if (arr) {
         earliestFutureOrderDate = od;
@@ -427,7 +436,7 @@ export function simulateItemInventory(params: SimulateItemParams): ItemSimulatio
     for (let i = 0; i < weekDates.length; i++) {
       const od = weekDates[i];
       if (!od || od < startDate) continue;
-      if (!allowedOrderDays[getMon0Dow(od)] || confirmedDayFlags[i]) continue;
+      if (!allowedOrderDays[getMon0Dow(od)] || confirmedDayFlags[i] || isKrHoliday(od)) continue;
       const arr = resolveOrderArrivalDate(od, leadDays, arrivalMask);
       if (arr && canCoverDate(arr)) {
         fixOrderIdx = i;
@@ -659,7 +668,7 @@ export function simulateVirtualOrderPlan(
   const poMap = new Map<string, number>();
   for (const po of row.pendingDetails || []) {
     if (excludedSet.has(po.purchaseOrderId)) continue;
-    const boxes = toPoBoxes(po, packUnit);
+    const boxes = toPoBoxes(po, packUnit, row.unit);
     if (boxes <= 0) continue;
     const rawDeliv = normalizeDateYmd(po.deliveryDate);
     const effDate = rawDeliv && rawDeliv >= startDate ? rawDeliv : startDate;
@@ -677,6 +686,8 @@ export function simulateVirtualOrderPlan(
     for (let d = 0; d < horizonDays + 14; d++) {
       const od = addDaysYmd(startDate, d);
       if (confirmedSet.has(od)) continue;
+      // GFS 운영 원칙: 대한민국 공휴일에는 발주를 하지 않음 (단, 입고는 365일 정상 수령)
+      if (isKrHoliday(od)) continue;
       const dow = getMon0Dow(od);
       const isAllowed = hasAllowedOrderDay ? Boolean(allowedOrderDays[dow]) : dow < 5;
       if (!isAllowed) continue;
@@ -821,6 +832,8 @@ export interface RollingWeekPlanDay {
   arrivalWeekday: string;
   isAllowedOrderDay: boolean;
   isConfirmed: boolean;
+  /** 대한민국 공휴일명 (발주 휴무일 표시용 — 입고는 정상 수령) */
+  holidayName?: string | null;
   recommendedBoxes: number;
   estAmount: number;
 }
@@ -913,7 +926,8 @@ export function buildRollingWeekPlan(params: {
     const od = addDaysYmd(baseDate, i);
     const weekday = getWeekdayCharYmd(od);
     const dow = getMon0Dow(od);
-    const isAllowed = Boolean(allowedOrderDays[dow]);
+    const holidayName = getKrHolidayName(od);
+    const isAllowed = Boolean(allowedOrderDays[dow]) && !holidayName;
     const isConfirmed = confirmedSet.has(od);
     const arr = isAllowed ? resolveOrderArrivalDate(od, leadDays, arrivalMask) : '';
     const recommendedBoxes = isConfirmed || !isAllowed ? 0 : Math.max(0, byOrderDate[od] || 0);
@@ -927,6 +941,7 @@ export function buildRollingWeekPlan(params: {
       arrivalWeekday: arr ? getWeekdayCharYmd(arr) : '',
       isAllowedOrderDay: isAllowed,
       isConfirmed,
+      holidayName,
       recommendedBoxes,
       estAmount,
     });
