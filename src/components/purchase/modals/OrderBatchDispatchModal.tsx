@@ -54,6 +54,8 @@ interface Props {
   /** 발주일 탭 안내에 표시할 현재 전략 설명 */
   strategyLabel?: string;
   suppliers: BatchDispatchSupplier[];
+  /** 오늘(선택일) 발주 수량이 0인 활성 거래처 메타 목록 (토글 시 표시) */
+  emptySuppliers?: BatchDispatchSupplier[];
   onClose: () => void;
   /** 미확정 거래처 1곳의 예상발주 품목을 실제 발주서(PO)로 확정 */
   onConfirmSupplier?: (supplier: BatchDispatchSupplier) => Promise<{ ok: boolean; message: string }>;
@@ -91,6 +93,7 @@ export function OrderBatchDispatchModal({
   onSelectOrderDate,
   strategyLabel,
   suppliers,
+  emptySuppliers,
   onClose,
   onConfirmSupplier,
   onConfirmAllUnconfirmed,
@@ -98,6 +101,7 @@ export function OrderBatchDispatchModal({
   const [channelTab, setChannelTab] = useState<'ALL' | OrderChannelKind>('ALL');
   const [onlyConfirmed, setOnlyConfirmed] = useState(false);
   const [excludeSubMaterials, setExcludeSubMaterials] = useState(false);
+  const [showZeroOrder, setShowZeroOrder] = useState(false);
   const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
   const [selectedSupplierName, setSelectedSupplierName] = useState<string | null>(null);
   const [selectedDeliveryDate, setSelectedDeliveryDate] = useState<string>('ALL');
@@ -169,7 +173,7 @@ export function OrderBatchDispatchModal({
   };
 
   const scopedSuppliers = useMemo(() => {
-    return suppliers
+    const withOrders = suppliers
       .filter((s) => !onlyConfirmed || s.isConfirmed)
       .map((s) => ({
         ...s,
@@ -180,7 +184,18 @@ export function OrderBatchDispatchModal({
         }),
       }))
       .filter((s) => s.items.length > 0);
-  }, [suppliers, onlyConfirmed, excludeSubMaterials]);
+
+    if (!showZeroOrder || onlyConfirmed || !emptySuppliers || emptySuppliers.length === 0) {
+      return withOrders;
+    }
+
+    const existingNames = new Set(withOrders.map((s) => s.supplier));
+    const extras = emptySuppliers
+      .filter((s) => s.supplier && !existingNames.has(s.supplier))
+      .map((s) => ({ ...s, items: [] as OrderGuideItem[], isConfirmed: false }));
+
+    return [...withOrders, ...extras];
+  }, [suppliers, emptySuppliers, onlyConfirmed, excludeSubMaterials, showZeroOrder]);
 
   const visibleSuppliers = useMemo(() => {
     const filtered =
@@ -189,6 +204,9 @@ export function OrderBatchDispatchModal({
         : scopedSuppliers.filter((s) => s.info.channel === channelTab);
 
     return [...filtered].sort((a, b) => {
+      const az = a.items.length === 0 ? 1 : 0;
+      const bz = b.items.length === 0 ? 1 : 0;
+      if (az !== bz) return az - bz;
       const sa = sentMap[a.supplier] ? 1 : 0;
       const sb = sentMap[b.supplier] ? 1 : 0;
       if (sa !== sb) return sa - sb;
@@ -235,7 +253,7 @@ export function OrderBatchDispatchModal({
   }, [activeSupplier, selectedDeliveryDate, deliveryDateGroups.length]);
 
   const poDoc = useMemo<GfsPoDocumentData | null>(() => {
-    if (!activeSupplier) return null;
+    if (!activeSupplier || activeItems.length === 0) return null;
     return {
       orderDate,
       supplier: activeSupplier.supplier,
@@ -257,7 +275,7 @@ export function OrderBatchDispatchModal({
 
   if (!isOpen) return null;
 
-  const sentCount = scopedSuppliers.filter((s) => sentMap[s.supplier]).length;
+  const sentCount = scopedSuppliers.filter((s) => s.items.length > 0 && sentMap[s.supplier]).length;
   const unconfirmedSuppliers = scopedSuppliers.filter((s) =>
     s.items.some((it) => it.isConfirmed === false)
   );
@@ -429,7 +447,7 @@ export function OrderBatchDispatchModal({
                 발주서 전송 센터 ({orderDate})
               </h2>
               <span className="px-2.5 py-0.5 rounded-full text-[12px] font-bold bg-slate-900 text-white tabular-nums">
-                전송 {sentCount} / {scopedSuppliers.length}곳
+                전송 {sentCount} / {scopedSuppliers.filter((s) => s.items.length > 0).length}곳
               </span>
             </div>
 
@@ -474,6 +492,19 @@ export function OrderBatchDispatchModal({
                 className="w-3.5 h-3.5 rounded border-amber-400 accent-amber-600 cursor-pointer"
               />
               부자재 제외
+            </label>
+
+            <label
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-slate-600 cursor-pointer select-none"
+              title="선택한 발주일에 발주 수량이 0인 활성 거래처도 함께 표시합니다"
+            >
+              <input
+                type="checkbox"
+                checked={showZeroOrder}
+                onChange={(e) => setShowZeroOrder(e.target.checked)}
+                className="w-3.5 h-3.5 rounded border-slate-300 cursor-pointer"
+              />
+              0박스 포함
             </label>
 
             {onConfirmAllUnconfirmed && unconfirmedSuppliers.length > 0 && (
@@ -638,7 +669,11 @@ export function OrderBatchDispatchModal({
                           <span>
                             {sup.items.length}품목 · <strong className="text-slate-800">{totalBoxes}박스</strong>
                           </span>
-                          {sup.items.some((it) => it.isConfirmed === false) ? (
+                          {sup.items.length === 0 ? (
+                            <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                              발주없음
+                            </span>
+                          ) : sup.items.some((it) => it.isConfirmed === false) ? (
                             <span className="px-1.5 py-[1px] rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                               예상
                             </span>
@@ -664,8 +699,8 @@ export function OrderBatchDispatchModal({
                   <button
                     type="button"
                     onClick={handleCopyPoImage}
-                    disabled={copyingImage}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-bold shadow-2xs transition cursor-pointer disabled:opacity-60"
+                    disabled={copyingImage || activeItems.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[13px] font-bold shadow-2xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <ImageIcon className="w-4 h-4" />
                     <span>{copyingImage ? '이미지 생성 중...' : '발주서 이미지 복사 (카톡 ⌘V)'}</span>
@@ -674,7 +709,8 @@ export function OrderBatchDispatchModal({
                   <button
                     type="button"
                     onClick={handleDownloadPng}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer"
+                    disabled={activeItems.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>PNG 저장</span>
@@ -683,7 +719,8 @@ export function OrderBatchDispatchModal({
                   <button
                     type="button"
                     onClick={handlePrintPdf}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer"
+                    disabled={activeItems.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[12.5px] font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>인쇄 / PDF</span>
@@ -692,7 +729,8 @@ export function OrderBatchDispatchModal({
                   <button
                     type="button"
                     onClick={handleCopyText}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12.5px] font-bold transition cursor-pointer"
+                    disabled={activeItems.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 text-[12.5px] font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     <span>텍스트 복사</span>
@@ -711,7 +749,7 @@ export function OrderBatchDispatchModal({
                   )}
                 </div>
 
-                {activeSupplier && (
+                {activeSupplier && activeItems.length > 0 && (
                   <div className="flex items-center gap-2">
                     {onConfirmSupplier && activeUnconfirmedItems.length > 0 && (
                       <button
@@ -788,7 +826,30 @@ export function OrderBatchDispatchModal({
               )}
 
               {/* 공식 발주서 실시간 미리보기 (업로드 양식 1:1 재현) */}
-              {poDoc && (
+              {activeSupplier && activeItems.length === 0 ? (
+                <div className="flex-1 overflow-auto p-8 flex items-center justify-center">
+                  <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center shadow-xs">
+                    <div className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 mb-3">
+                      {activeSupplier.info.channel}
+                      {activeSupplier.info.cutoffTime ? ` · ${activeSupplier.info.cutoffTime} 마감` : ''}
+                    </div>
+                    <h3 className="text-[18px] font-black text-slate-900">
+                      {activeSupplier.supplier}
+                    </h3>
+                    <p className="mt-2 text-[13.5px] font-semibold text-slate-600">
+                      <span className="font-mono text-slate-900">{orderDate}</span> 기준 발주 예정 품목이 없습니다 (0박스).
+                    </p>
+                    <p className="mt-1.5 text-[12px] text-slate-500">
+                      상단 <strong className="text-indigo-700">발주일 선택</strong>에서 다른 날짜 탭을 눌러 향후 예상 발주서를 확인하실 수 있습니다.
+                    </p>
+                    {activeSupplier.partnerEmail && (
+                      <div className="mt-4 pt-3 border-t border-slate-100 text-[11.5px] text-slate-500">
+                        담당 이메일: <span className="font-mono text-slate-700">{activeSupplier.partnerEmail}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : poDoc && (
                 <div className="flex-1 overflow-auto p-5 flex justify-center items-start">
                   <div className="w-full max-w-[860px] bg-white border border-slate-300 shadow-sm p-6 text-slate-900">
                     <h3 className="text-center text-[24px] font-bold tracking-[0.35em] mb-5">

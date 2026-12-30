@@ -435,8 +435,8 @@ export function buildReceivingLedgerPrintHtml(options: ReceivingLedgerPrintOptio
               <td class="c">${escapeHtml(r.unit || 'box')}</td>
               <td class="c qty-cell">${Number(r.totalQty || 0).toLocaleString()}</td>
               <td class="c qty-cell">${escapeHtml(shortageText)}</td>
-              <td class="c mono"></td>
-              <td class="c mono"></td>
+              <td class="c mono">${escapeHtml(r.expiryDate || '')}</td>
+              <td class="c mono">${escapeHtml(r.carTemp || '')}</td>
               <td class="c">${formatOx(r.markStatus)}</td>
               <td class="c">${formatOx(r.lookStatus)}</td>
               <td class="c">${formatOx(r.carClean)}</td>

@@ -23,6 +23,7 @@ import {
 import { useTabs } from '@/context/TabContext';
 import { getMenuItemById } from '@/config/menuConfig';
 import type { PrepaidVendorGroup, PrepaidRiskLevel } from '@/lib/gfs/prepaidVendors';
+import { PrepaidPaymentRequestTab } from '@/components/inventory/components/PrepaidPaymentRequestTab';
 
 interface PendingPoItem {
   orderNo: string;
@@ -149,6 +150,7 @@ const VENDOR_BADGE_STYLE: Record<string, string> = {
   'SPC(삼립)': 'bg-orange-50 text-orange-800 border-orange-300',
   사조대림: 'bg-indigo-50 text-indigo-800 border-indigo-300',
   으뜸농산: 'bg-lime-50 text-lime-800 border-lime-300',
+  NS유통: 'bg-violet-50 text-violet-800 border-violet-300',
 };
 
 const HATCH_BLUE_BG: React.CSSProperties = {
@@ -501,11 +503,11 @@ function buildPrintHtml(
     </div>
   </div>
 
-  <!-- 2페이지: 선지급 원재료 7개사 -->
+  <!-- 2페이지: 선지급 원재료 8개사 -->
   <div class="page page-break">
     <div class="title-box">
       <h1>선지급 업체 재고 및 일 사용량 (${escHtml(dateLabel)} 기준)</h1>
-      <div class="title-sub">2페이지: 선지급 원재료 7개사 · 데이터 기준: ${escHtml(sourceLabel)} · 출력: ${escHtml(printedAt)}</div>
+      <div class="title-sub">2페이지: 선지급 원재료 8개사 · 데이터 기준: ${escHtml(sourceLabel)} · 출력: ${escHtml(printedAt)}</div>
     </div>
     <table class="raw-table">
       <thead>
@@ -546,6 +548,7 @@ function buildPrintHtml(
 
 export const PrepaidVendorStockView: React.FC = () => {
   const { openTab } = useTabs();
+  const [viewTab, setViewTab] = useState<'stock' | 'request'>('stock');
   const [asOfDate, setAsOfDate] = useState<string>(() => kstToday());
   const [source, setSource] = useState<'live' | 'snapshot'>('live');
   const [groupFilter, setGroupFilter] = useState<'all' | PrepaidVendorGroup>('all');
@@ -864,24 +867,53 @@ export const PrepaidVendorStockView: React.FC = () => {
               <h1 className="text-[21px] font-black text-slate-900 tracking-tight">
                 선지급업체 재고 및 일 사용량
               </h1>
-              <span className="px-2.5 py-0.5 rounded-full text-[12.5px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono">
-                {formatDateDot(asOfDate)} ({getWeekdayKor(asOfDate)})
-              </span>
-              {data && (
-                <span
-                  className={`px-2.5 py-0.5 rounded-full text-[12px] font-bold border ${
-                    data.source === 'snapshot'
-                      ? 'bg-amber-50 text-amber-800 border-amber-300'
-                      : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+              <div className="flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-[12.5px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setViewTab('stock')}
+                  className={`px-3 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    viewTab === 'stock'
+                      ? 'bg-slate-900 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {data.source === 'snapshot'
-                    ? `조사표 기준 (${data.snapshotItemCount}종)`
-                    : '실시간 현재고'}
-                </span>
+                  재고 · 일 사용량
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewTab('request')}
+                  className={`px-3 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    viewTab === 'request'
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  선지급 요청서 (결재)
+                </button>
+              </div>
+              {viewTab === 'stock' && (
+                <>
+                  <span className="px-2.5 py-0.5 rounded-full text-[12.5px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono">
+                    {formatDateDot(asOfDate)} ({getWeekdayKor(asOfDate)})
+                  </span>
+                  {data && (
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[12px] font-bold border ${
+                        data.source === 'snapshot'
+                          ? 'bg-amber-50 text-amber-800 border-amber-300'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                      }`}
+                    >
+                      {data.source === 'snapshot'
+                        ? `조사표 기준 (${data.snapshotItemCount}종)`
+                        : '실시간 현재고'}
+                    </span>
+                  )}
+                </>
               )}
             </div>
 
+            {viewTab === 'stock' && (
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-[13px]">
                 <Calendar className="w-4 h-4 text-indigo-600" />
@@ -965,9 +997,11 @@ export const PrepaidVendorStockView: React.FC = () => {
                 <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             </div>
+            )}
           </div>
 
           {/* Vivid 4 KPI Cards (Clickable Triage Filters) */}
+          {viewTab === 'stock' && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2.5 border-t border-slate-100">
             <button
               type="button"
@@ -1121,8 +1155,16 @@ export const PrepaidVendorStockView: React.FC = () => {
               </div>
             </button>
           </div>
+          )}
         </div>
 
+        {viewTab === 'request' ? (
+          <PrepaidPaymentRequestTab
+            catalogRows={allRows}
+            onToast={showToast}
+          />
+        ) : (
+        <>
         {/* 2. 필터 툴바 */}
         <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 shadow-2xs shrink-0 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -1131,7 +1173,7 @@ export const PrepaidVendorStockView: React.FC = () => {
                 [
                   ['all', `전체 (${summary?.totalItems ?? 0})`],
                   ['eprinting', `이프린팅 · 롤 (${summary?.eprintingCount ?? 0})`],
-                  ['raw', `원재료 · 7개사 (${summary?.rawCount ?? 0})`],
+                  ['raw', `원재료 · 8개사 (${summary?.rawCount ?? 0})`],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -1814,6 +1856,8 @@ export const PrepaidVendorStockView: React.FC = () => {
             </aside>
           )}
         </div>
+        </>
+        )}
 
         {/* Add Product Modal */}
         {addOpen && (

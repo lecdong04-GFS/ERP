@@ -2088,11 +2088,13 @@ export const MatOrderDayView: React.FC = () => {
       return {
         dateTabs: [] as BatchDispatchDateTab[],
         suppliersByDate: {} as Record<string, BatchDispatchSupplier[]>,
+        allSuppliersMeta: [] as BatchDispatchSupplier[],
       };
     }
 
     const horizonDates = Array.from({ length: 7 }, (_, i) => addDaysYmd(baseDate, i));
     const mapByDate = new Map<string, Map<string, BatchDispatchSupplier>>();
+    const allSuppliersMetaMap = new Map<string, BatchDispatchSupplier>();
     for (const dStr of horizonDates) {
       mapByDate.set(dStr, new Map());
     }
@@ -2131,6 +2133,24 @@ export const MatOrderDayView: React.FC = () => {
     };
 
     rows.forEach((r) => {
+      if (r.supplier && !r.isDormant && !r.isReplaced && !allSuppliersMetaMap.has(r.supplier)) {
+        allSuppliersMetaMap.set(r.supplier, {
+          supplier: r.supplier,
+          info: resolveOrderMethodInfo({
+            orderMethod: r.orderMethod,
+            supplier: r.supplier,
+            warehouse: r.warehouse,
+            productName: r.name,
+            partnerRemark: r.partnerRemark,
+            partnerTel: r.partnerTel,
+            partnerEmail: r.partnerEmail,
+            partnerContact: r.partnerContact,
+          }),
+          partnerEmail: r.partnerEmail,
+          items: [],
+          isConfirmed: false,
+        });
+      }
       const m = getRowMetrics(r, dayIdx);
       const leadDays = Math.max(1, Number(r.leadDays) || parseLeadTimeDays(r.orderCycle || 'D+1'));
       const pid = Number(r.productId ?? r.id) || undefined;
@@ -2304,7 +2324,11 @@ export const MatOrderDayView: React.FC = () => {
       }
     });
 
-    return { dateTabs, suppliersByDate };
+    return {
+      dateTabs,
+      suppliersByDate,
+      allSuppliersMeta: Array.from(allSuppliersMetaMap.values()),
+    };
   }, [
     showBatchDispatchModal,
     currentDayDate,
@@ -9792,6 +9816,7 @@ export const MatOrderDayView: React.FC = () => {
           };
         }}
         suppliers={activeDispatchSuppliers}
+        emptySuppliers={batchDispatchData.allSuppliersMeta}
       />
         );
       })()}

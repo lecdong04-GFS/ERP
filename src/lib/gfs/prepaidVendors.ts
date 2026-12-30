@@ -37,9 +37,9 @@ export interface PrepaidMetaStore {
 }
 
 /**
- * 선지급업체 재고 및 일 사용량 — 통합 마스터 (8개 업체 · 35개 품목)
+ * 선지급업체 재고 및 일 사용량 — 통합 마스터 (9개 업체 · 36개 품목)
  * - 이프린팅(e-printing): 22종 (롤 단위)
- * - 선지급 원재료 7개사: 13종 (박스/봉·통·병 단위)
+ * - 선지급 원재료 8개사: 14종 (박스/봉·통·병 단위)
  */
 export const PREPAID_VENDOR_ITEMS: PrepaidVendorItemDef[] = [
   // ── 이프린팅 (22종) ───────────────────────────────────────────
@@ -352,7 +352,7 @@ export const PREPAID_VENDOR_ITEMS: PrepaidVendorItemDef[] = [
     defaultShiftStatus: 'X',
   },
 
-  // ── 선지급 원재료 7개사 (13종) ─────────────────────────────────
+  // ── 선지급 원재료 8개사 (14종) ─────────────────────────────────
   {
     key: 'raw-01',
     group: 'raw',
@@ -532,6 +532,20 @@ export const PREPAID_VENDOR_ITEMS: PrepaidVendorItemDef[] = [
     unitMode: 'boxBag',
     pieceUnitLabel: '봉',
     defaultDeliveryCycle: 'D-2',
+    shiftFieldLabel: '익일 2편밀어주기',
+    defaultShiftStatus: '',
+  },
+  {
+    key: 'raw-14',
+    group: 'raw',
+    vendorNo: 9,
+    vendorName: 'NS유통',
+    productId: 1587,
+    productCode: '30003810',
+    displayName: '[냉동] 동원)동그랑땡(710g*10봉)',
+    unitMode: 'boxBag',
+    pieceUnitLabel: '봉',
+    defaultDeliveryCycle: '화/금',
     shiftFieldLabel: '익일 2편밀어주기',
     defaultShiftStatus: '',
   },
