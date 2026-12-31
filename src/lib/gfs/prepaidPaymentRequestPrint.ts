@@ -57,12 +57,14 @@ export function buildPrepaidPaymentRequestPrintHtml(
 
   const [label1, label2] = sheet.approvalLabels || ['담당', '대표이사'];
 
-  const activeItems = sheet.items.filter(
-    (it) =>
-      it.vendorName.trim() ||
-      it.productName.trim() ||
-      datesToShow.some((d) => (Number(it.dailyQty[d]) || 0) > 0)
+  // 출력 대상 일자에 수량이 입력된 해당 항목만 표시 (전체 0이면 이름이 있는 행만 fallback)
+  const qtyItems = sheet.items.filter((it) =>
+    datesToShow.some((d) => (Number(it.dailyQty[d]) || 0) > 0)
   );
+  const activeItems =
+    qtyItems.length > 0
+      ? qtyItems
+      : sheet.items.filter((it) => it.vendorName.trim() || it.productName.trim());
 
   // Build rows with monthly cumulative + per-date columns
   let sumMonthQty = 0;
@@ -131,20 +133,8 @@ export function buildPrepaidPaymentRequestPrintHtml(
     })
     .join('');
 
-  // Pad to minimum 12 rows so the approval sheet looks crisp like the Excel form
-  const minRows = 12;
-  const padCount = Math.max(0, minRows - activeItems.length);
-  const padRowsHtml = Array.from({ length: padCount })
-    .map(
-      () => `
-        <tr class="pad-row">
-          <td></td><td></td><td></td><td></td><td></td>
-          <td class="month-col"></td><td class="month-col"></td><td class="month-col"></td><td class="month-col"></td>
-          ${datesToShow.map(() => '<td></td><td></td>').join('')}
-        </tr>
-      `
-    )
-    .join('');
+  // 해당 항목만 깔끔하게 출력 (빈 줄 패딩 없음)
+  const padRowsHtml = '';
 
   const dateHeaderTop = datesToShow
     .map((d) => `<th colspan="2" class="date-th">${escapeHtml(fmtDateDot(d))}</th>`)
@@ -189,7 +179,7 @@ export function buildPrepaidPaymentRequestPrintHtml(
   <meta charset="utf-8" />
   <title>거래처 선지급 요청서${escapeHtml(titleSuffix)}</title>
   <style>
-    @page { size: A4 landscape; margin: 10mm; }
+    @page { size: A4 landscape; margin: 16mm 18mm; }
     * { box-sizing: border-box; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
@@ -221,7 +211,7 @@ export function buildPrepaidPaymentRequestPrintHtml(
       margin: 0 auto;
       background: #fff;
       border: 2px solid #0f172a;
-      padding: 16px 18px;
+      padding: 22px 26px;
     }
     table.ledger {
       width: 100%;
@@ -306,7 +296,7 @@ export function buildPrepaidPaymentRequestPrintHtml(
     @media print {
       body { background: #fff; padding: 0; }
       .toolbar { display: none; }
-      .sheet { border-width: 1.5px; max-width: none; padding: 10px 12px; }
+      .sheet { border-width: 1.5px; max-width: none; padding: 14px 18px; }
     }
   </style>
 </head>

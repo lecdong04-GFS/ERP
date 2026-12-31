@@ -54,6 +54,7 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
   const [dirty, setDirty] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [printFocusDate, setPrintFocusDate] = useState<string>('ALL');
+  const [showOnlyFilled, setShowOnlyFilled] = useState<boolean>(false);
 
   const loadMonth = useCallback(async (targetMonth: string) => {
     setLoading(true);
@@ -110,6 +111,7 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
   };
 
   const handleAddBlankRow = () => {
+    setShowOnlyFilled(false);
     setItems((prev) => [
       ...prev,
       {
@@ -149,6 +151,7 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
       onToast('새로 추가할 선지급 원재료 품목이 없습니다.');
       return;
     }
+    setShowOnlyFilled(false);
     setItems((prev) => [...prev, ...additions]);
     setDirty(true);
     onToast(`선지급 원재료 ${additions.length}품목을 불러왔습니다.`);
@@ -225,6 +228,13 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
     }
     return { monthQty, monthSupply, monthVat, monthTotal, byDate };
   }, [items, dates]);
+
+  const visibleItems = useMemo(() => {
+    if (!showOnlyFilled) return items;
+    const targetDates =
+      printFocusDate !== 'ALL' && dates.includes(printFocusDate) ? [printFocusDate] : dates;
+    return items.filter((it) => targetDates.some((d) => (Number(it.dailyQty[d]) || 0) > 0));
+  }, [items, dates, showOnlyFilled, printFocusDate]);
 
   const handlePrint = () => {
     const html = buildPrepaidPaymentRequestPrintHtml(
@@ -339,6 +349,19 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
             <span>{saving ? '저장 중...' : 'DB 저장'}</span>
           </button>
 
+          <label
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[12px] font-bold cursor-pointer select-none whitespace-nowrap"
+            title="수량이 입력된 해당 항목만 화면에 표시합니다 (A4 출력 시에는 항상 해당 항목만 출력)"
+          >
+            <input
+              type="checkbox"
+              checked={showOnlyFilled}
+              onChange={(e) => setShowOnlyFilled(e.target.checked)}
+              className="accent-amber-600 cursor-pointer"
+            />
+            <span>해당 항목만</span>
+          </label>
+
           <select
             value={printFocusDate}
             onChange={(e) => setPrintFocusDate(e.target.value)}
@@ -452,14 +475,18 @@ export const PrepaidPaymentRequestTab: React.FC<Props> = ({ catalogRows, onToast
             </tr>
           </thead>
           <tbody>
-            {items.length === 0 ? (
+            {visibleItems.length === 0 ? (
               <tr>
                 <td colSpan={10 + dates.length * 2} className="py-12 text-center text-slate-400 text-[13.5px]">
-                  상단 <strong>[선지급 품목 불러오기]</strong> 또는 <strong>[행 추가]</strong>를 눌러 선지급 요청서를 작성하세요.
+                  {showOnlyFilled && items.length > 0 ? (
+                    <>수량이 입력된 해당 항목이 없습니다. 상단 <strong>[해당 항목만]</strong> 체크를 해제해 수량을 입력해 주세요.</>
+                  ) : (
+                    <>상단 <strong>[선지급 품목 불러오기]</strong> 또는 <strong>[행 추가]</strong>를 눌러 선지급 요청서를 작성하세요.</>
+                  )}
                 </td>
               </tr>
             ) : (
-              items.map((it, idx) => {
+              visibleItems.map((it, idx) => {
                 let mQty = 0;
                 let mSupply = 0;
                 let mVat = 0;
